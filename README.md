@@ -1,6 +1,6 @@
 # MomongaCode
 
-MomongaCode is an open-source coding agent for the terminal built around **verifiable boundaries**: a built-in **Z3 SMT solver** (WASM), **44 TLA+ specifications** (`284M+` TLC states checked), and an **OS-enforced sandbox with an SNI-verifying egress proxy**. It runs with local or hosted models and lets you inspect every prompt token live with `/inspect`. The command is `momonga`.
+MomongaCode is an open-source terminal coding agent engineered to work reliably on **local models**—even inside tight `4K–16K` context windows—and run faster and cheaper when you switch to hosted models. It auto-detects Ollama and LM Studio, slashes context waste with an AST `CodeGraph` and deferred tools, and lets you inspect every prompt token and cache hit live with `/inspect`. The command is `momonga`.
 
 ![MomongaCode demo](docs/assets/momongacode-demo.gif)
 
@@ -22,39 +22,36 @@ Both installers verify release checksums against an embedded Ed25519 public key 
 
 ## Quickstart
 
-Start `momonga` in any folder, connect a model with `/login` or `/model` (a subscription account, `Use Google Antigravity` via `agy` / `momonga acp`, an API key, or a local server like Ollama—see [Getting Started](https://momongacode.com/docs/getting-started)), and try prompts that show what makes MomongaCode different:
+Start `momonga` in any folder and connect a local server (Ollama, LM Studio, or Apple's `fm`) with `/model`—or sign in with `/login` for a subscription account (`Use Google Antigravity` via `agy` / `momonga acp`, ChatGPT, Grok, or Claude Code) or an API key (see [Getting Started](https://momongacode.com/docs/getting-started)). Then try prompts built around tight context discipline:
 
-- **Explore without burning tokens (`CodeGraph`):**
+- **Map a codebase without blowing your context window (`CodeGraph`):**
   > Map this repository's architecture with CodeGraph first without reading every file, then explain the main entry points.
-- **Inspect tokens & prompt cache live (`/inspect`):**
+- **See every token and cache hit live (`/inspect`):**
   Press `Ctrl+X i` (or run `/inspect`) right after a turn to see the exact prompt prefix, token breakdown, and cache hits.
-- **Run a real Z3 proof in plain language (`PolicyVerify`):**
-  > Verify this folder's permission rules with Z3 and show any reachable secrets.
+- **Stay local by default, escalate only when stuck (`/advisor` & `/model`):**
+  Run everyday edits free on a local model, consult a stronger hosted model only for hard architectural questions with `/advisor`, or switch models mid-session with `/model`.
 
-You can also run a one-shot prompt from the shell with `momonga -p "explain what this repository does"`. Want to test before connecting a model? `/sandbox check` and `/policy verify --file .claude/settings.json` also run completely offline.
+You can also run a one-shot prompt from the shell with `momonga -p "explain what this repository does"`.
 
 ## Why MomongaCode?
 
-- **Hierarchical Code Graph & AST/Symbol Delta Context (`/context graph` & `CodeGraph`).** Build a prompt-cacheable L0 symbol and import skeleton across TypeScript/JavaScript, Python, Go, and Rust (with optional live LSP `documentSymbol` enrichment), per-symbol signature/body SHA-256 hashes, and transitive reverse-importer contract deltas against `git HEAD` (`momonga context graph --since-head`) to slash structural exploration tokens.
-- **Z3-Proved Sovereign Split-Execution (`/advisor --sovereign` & `AdvisorConsult`).** Consult a frontier analysis model (`models.roles.analysis`) without leaking confidential code: MomongaCode strips comments/literals, anonymizes paths (`MOD_001..MOD_NNN`), alpha-renames private identifiers (`SYM_001..SYM_NNN`), proves QF_SLIA non-interference with Z3 on a worker thread before any outbound call (failing closed on refutation), and rehydrates symbols locally.
-- **Proof-Carrying PR Bundles & `<100ms` Universal Offline CI Gate (`/trace attest-pr` & `/trace verify-pr`).** Sign self-contained Ed25519 PR bundles (`momonga trace attest-pr --out pr-proof.json`) binding git HEAD, diff SHA-256, PoEM HMAC execution ledger, post-mutation verified checks, Z3 8-property policy proofs, taint provenance, and Sovereign Split-Execution receipts—and gate merges offline in `<100ms` without a daemon, Z3 runtime, or model (`momonga trace verify-pr pr-proof.json --check-git --require-checks --require-z3 --require-untainted`).
-- **Built-in Z3 & TLA+ verification.** Prove permission rules, skill contracts, and taint reachability with Z3—just ask in plain language (*"Verify this folder's permission rules with Z3"*) or run `/policy verify` (including offline `--file` checks for external settings and counterexample replay against the real TypeScript decision function), backed by `44` TLA+ specs (`579` configurations, `284,320,150` TLC states). See [Formal verification](https://momongacode.com/docs/formal-verification) for real defects caught by verification.
-- **OS-enforced sandbox & honest threat model.** Seatbelt (macOS), bubblewrap (Linux), and Windows MXC (`PowerShell` tool), paired with a per-command SNI-verifying egress proxy, HMAC-chained execution ledgers (`/trace verify`), Ed25519-signed execution attestations (`/trace attest`, offline `/trace verify-attestation`), and live host checks (`/sandbox check`). See [Threat model](https://momongacode.com/docs/threat-model) for what is enforced and what is accepted by design.
-- **3-OS Desktop Computer Use & autonomous GUI E2E verification loop.** Native accessibility-tree and screenshot control across macOS, Windows (UIA + SendInput), and Linux (X11/Wayland + AT-SPI2) with live takeover (`/computer-use`). Ask the agent to verify a live desktop UI (`ComputerVerify`), run `/computer-use verify`, or declare `gui-e2e:<spec-path>` completion conditions so runs feed accessibility diagnostics back to fix failures and seal screenshot SHA-256 digests into the execution ledger.
-- **Runtime security, local guard models & Z3-verified self-evolving skills.** Enforce VIGIL trace contracts and SkillGuard dynamic confinement (`/skills inspect`), distill clean untainted runs into least-privilege skills proven by Z3 before saving (`/skills evolve`, or ask *"Turn our last run into a Z3-verified skill"*), run built-in local classifiers for `auto` mode (`/auto-mode`) and automatic memory review (`/memory auto model`), and use choice-only judging models (`system-one`) with post-turn completion conditions.
-- **Natural-language access to verification, diagnostics & workflow tools.** Core verification, diagnostics, and workflow capabilities are built-in AI tools (`CodeGraph`, `PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`, `SessionFork`, `WorktreeManage`, `McpInspect`, `AdvisorConsult`, `JobWatch`), paired with `/context graph`, `/undo`, `/fork`, `/worktree`, `/delegate`, `/mcp status`, `/mcp reap`, `/advisor`, and `/jobs watch`—while `/undo` and resource bounds remain strictly person-only and mutating session/worktree/MCP actions require human approval.
-- **Live token & cache inspection.** Prompt cache prefix stability, tool deferral, and concise output formatters are on by default. Inspect wire-level prompt-cache prefix diffs live with `/inspect` (`Ctrl+X i`), ask the agent via `CostInspect`, or measure runs with `momonga eval`.
-- **Provenance-sealed memory & capability-aware prompts.** Taint-tracked, HMAC-sealed memories (`/memory verify` or `MemoryVerify`) decay automatically and check freshness against bound files and commits. System prompts adapt deterministically to each server and model's capabilities without model-name branches.
+- **Built for tight local context windows (`4K–16K+`).** Core editing tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`, `Bash`) remain available even at a `4096`-token window, optional tools defer behind `LoadTools` with concise descriptions, and `context.observedCapacity` tracks real effective capacity from live responses instead of letting bloated prompts choke small models.
+- **Cut exploration tokens 50–80% with `CodeGraph` (`/context graph`).** Extract multi-language L0 symbol and import skeletons (with optional LSP enrichment), per-symbol SHA-256 hashes, and transitive reverse-importer deltas against `git HEAD` so local and hosted models understand architecture before reading full files.
+- **Stop local-model loops and noisy outputs automatically.** Built-in output formatters (`log`, `json`, `grep`, `identicalOutput`) trim noisy command output before it enters context, loop guidance catches repeated failing tool calls before a run spirals, and budgeted compaction keeps long sessions clean.
+- **Auto-detected local servers & capability-aware prompts.** Connect to Ollama, LM Studio, managed local servers (such as Apple's `fm`), OpenAI-compatible servers, or hosted APIs and subscriptions. System prompts adapt deterministically from measured capabilities (such as `parallelToolCalls` and window size) without hardcoded model-name branches.
+- **Live wire-level token & prompt-cache inspection (`/inspect`).** Prompt-cache prefix stability is on by default. Inspect exact prompt prefixes, per-category token spend, and cache hits live with `/inspect` (`Ctrl+X i`), `/cost --breakdown`, or `momonga eval`—cutting hosted bills alongside local memory pressure.
+- **Local-first hybrid workflow, OS sandbox & optional verification.** Run everyday coding locally with structured, file-checked repository memory and optional offline CPU guard models, escalate hard questions with `/advisor` (with optional Z3-proved identifier anonymization via `--sovereign`), and run commands inside an OS sandbox (Seatbelt on macOS, bubblewrap on Linux, Windows MXC for `PowerShell`) with an egress proxy. See [Formal verification](https://momongacode.com/docs/formal-verification) and [Threat model](https://momongacode.com/docs/threat-model) for the deeper Z3, TLA+, and ledger guarantees.
 
 ## Documentation
 
 Full guides and reference documentation live on the official website:
 
+- [Getting Started](https://momongacode.com/docs/getting-started)
 - [Documentation & Guide](https://momongacode.com/docs/)
-- [Formal verification](https://momongacode.com/docs/formal-verification)
 - [Configuration](https://momongacode.com/docs/configuration)
 - [Judging models](https://momongacode.com/docs/judging-models)
 - [CLI & Settings Reference](https://momongacode.com/docs/reference/)
+- [Formal verification](https://momongacode.com/docs/formal-verification)
 - [Threat model](https://momongacode.com/docs/threat-model)
 
 ## Contributing

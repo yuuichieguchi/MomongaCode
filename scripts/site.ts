@@ -175,14 +175,11 @@ const insertAfterHeading = (html: string, id: string, snippet: string): string =
 
 const withDiagrams = (url: string, html: string): string => {
   if (url === '/docs/architecture') return insertAfterHeading(html, 'architecture', architectureDiagram());
+  if (url === '/docs/formal-verification') return insertAfterHeading(html, 'formal-verification', formalVerificationDiagram());
   if (url === '/docs/why-momongacode') {
     return insertAfterHeading(
       insertAfterHeading(
-        insertAfterHeading(
-          insertAfterHeading(html, 'formal-verification--verifiable-isolation', formalVerificationDiagram()),
-          'adaptive-agent-memory--context-orchestration',
-          memoryLoopDiagram(),
-        ),
+        insertAfterHeading(html, 'adaptive-agent-memory--context-orchestration', memoryLoopDiagram()),
         'evidence-taint-and-cryptographic-seals',
         memoryProvenanceDiagram(),
       ),

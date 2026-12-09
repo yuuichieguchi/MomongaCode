@@ -1,6 +1,6 @@
 # MomongaCode
 
-MomongaCode is a coding agent for the terminal. It works with local and hosted models, keeps its own memory of your repositories, and runs tool calls under a permission system and an operating-system sandbox. The command is `momonga`.
+MomongaCode is an open-source terminal coding agent engineered to work reliably on local models—even inside tight `4K–16K` context windows—and run faster and cheaper on hosted models. It auto-detects Ollama and LM Studio, trims context bloat with an AST code graph and deferred tools, and runs inside an operating-system sandbox. The command is `momonga`.
 
 
 ## 1. Installation
@@ -17,86 +17,22 @@ Windows, in PowerShell:
 irm https://momongacode.com/install.ps1 | iex
 ```
 
-Then add a model and run a first prompt, as [Getting Started](#3-getting-started) shows.
+Then connect a local server (like Ollama or LM Studio) or a hosted model and run a first prompt, as [Getting Started](#3-getting-started) shows.
 
 ## 2. Why MomongaCode?
 
-MomongaCode is built around formal verification and verifiable runtime guarantees that keep a terminal coding agent provably bounded, inspectable, and affordable over long sessions:
+MomongaCode is engineered from the ground up so local models can finish real coding work inside tight `4K–16K` context windows—making hosted models faster, cheaper, and more predictable too:
 
-- **Formal Verification & Verifiable Isolation**
+- **Small-Window & Token Efficiency Engineering**
+- **Capability-Aware Prompts for Local & Hosted Models**
 - **Adaptive Agent Memory & Context Orchestration**
-- **Agent Token Efficiency Engineering**
-- **Capability-Aware System Prompt Architecture**
 - **Output Clarity Engineering**
 
-### Formal Verification & Verifiable Isolation
+### Small-Window & Token Efficiency Engineering
 
-MomongaCode backs its permission rules, execution ledgers, skills, and OS sandboxes with Z3 proofs, TLA+ models, and cryptographic seals.
+Every token-saving mechanism is on by default so `4K–16K` local windows stay roomy and hosted sessions stay affordable, and `momonga eval` measures it on real repositories.
 
-| Layer | What is verified | Slash command & AI tool |
-| --- | --- | --- |
-| **Z3 policy & skill proofs** | Deny precedence, secret reachability (with counterexamples replayed against the real decision function), VIGIL skill/trace contracts, and SkillGuard taint-to-sink confinement; `--file` checks standalone `settings.json` or `opencode.json` files offline | `/policy verify` · `PolicyVerify` |
-| **TLA+ state machines** | Core runtime, approval, handover, and verification state machines model-checked against 44 TLA+ specifications | [Formal verification](verification.md) |
-| **Sovereign Split-Execution** | Declassifies comments, literals, paths, and private identifiers and proves Z3 QF_SLIA non-interference before consulting a hosted advisor model | `/advisor --sovereign` · `AdvisorConsult` |
-| **Ledgers & Proof-Carrying PR bundles** | Per-run HMAC-chained execution ledgers and Ed25519 Proof-Carrying PR bundles (binding ledger, Z3 policy proof, taint, and sovereign receipts) verified offline in `<100ms` | `/trace verify`, `/trace attest-pr`, `/trace verify-pr` · `TraceInspect`, `TraceAttest` |
-| **Memory authority seals** | HMAC-SHA256 chains over memory records and authority transitions | `/memory verify` · `MemoryVerify` |
-| **Least-privilege skills** | Distills clean runs into Z3-verified `SKILL.md` skills with narrowed contracts | `/skills evolve` · `SkillEvolve` |
-| **Live OS sandboxes** | Exercises Seatbelt, bubblewrap, Windows MXC, and egress-proxy boundaries live on the host without a model or daemon | `/sandbox check` · `SandboxCheck` |
-
-> **Ask in plain language:** Every verification, context-graph, and diagnostics capability is exposed as a built-in AI tool (`CodeGraph`, `AdvisorConsult`, `PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can ask for them naturally during any session without memorizing slash commands. See [Natural-language prompt recipes](#natural-language-prompt-recipes) for copy-paste examples and [Formal verification](verification.md) for proved properties and TLA+ details.
-
-### Adaptive Agent Memory & Context Orchestration
-
-In MomongaCode, memory and context are built by the runtime from recorded events, not left to the model alone.
-
-#### Evidence, taint, and cryptographic seals
-
-Every stored memory carries explicit structure and verifiable provenance instead of free-form notes:
-
-| Field | Values | Why it matters |
-| --- | --- | --- |
-| **Kind** | `fact`, `episode`, `procedure` | Separates durable facts, past runs, and reusable workflows |
-| **Scope** | `user`, `project` | Keeps global habits separate from single-folder knowledge |
-| **Authority** | `person`, `trusted_run`, `tainted`, `legacy` | Tracks whether a human, a clean run, or untrusted input produced the note |
-| **Lifecycle** | `active`, `candidate`, `archived`, `duplicate`, `rejected` | Keeps unreviewed notes out of active recall until approved |
-
-- **File & commit evidence:** Attach a file SHA-256 hash, a commit SHA, or a verified check linked to its execution-ledger sequence and MAC. When a bound file changes, MomongaCode flags the memory as `stale` and shows its freshness (`verified` / `stale`) inline on recall and in `MemorySearch`.
-- **Taint provenance & HMAC seals:** Runs that ingest untrusted input (MCP responses, network commands, outside reads, or tainted notes) mark new memories `authority: tainted`, keeping them out of auto review until you accept them with `/memory review` or an independent untainted run corroborates the fact (`corroboratedByRunId`). Records and authority transitions are HMAC-SHA256 chained from your OS credential store (`unsealed` when unavailable), fail closed on tampering, and can be checked anytime in natural language (*"Verify memory seals"*) or with `/memory verify`.
-- **Execution ledger (PoEM):** Tool outcomes, permission resolutions, and completion checks are appended to a per-run HMAC-chained ledger. Completion gates and reflection fail closed on tampering, compaction flags unbacked test claims, and `/trace verify` (or `TraceInspect`) verifies any run's ledger.
-
-#### Memory auto review
-
-Off by default—turn it on with `/memory auto on` to let a dedicated judging model triage waiting memories one by one without ever rejecting on your behalf.
-
-| Setting / behavior | Details |
-| --- | --- |
-| **Turn on or off** | `/memory auto on`, `/memory auto off`, or `memory.autoReview: true` in user settings (the judgement in flight finishes when turned off) |
-| **Judge model** | `memory.autoReviewModel` (defaults to the current session's model); change via `/memory auto model` or download built-in offline CPU guards (`momonga-memory-guard-small` ~178 MB / `momonga-memory-guard-base` ~346 MB) |
-| **When it runs** | Trusted folders only, while no run is active (no open session required); completely independent of permission mode and `autoMode.classifier` |
-| **Decision rule** | Keeps a memory **only** when judged safe with high confidence; low-confidence safe, unsafe, or failed checks leave the memory waiting for you (each memory is judged once) |
-| **Tainted notes** | Always excluded from auto review—must be accepted via `/memory review` or corroborated by a clean run |
-| **Budget & visibility** | Charged to the originating run's budget (stays waiting if budget is spent); prints a one-line notice in open sessions (or on the next terminal UI start) and records `kept by: auto review, model <model>` in memory details |
-
-> **Your decision always wins:** Auto review never rejects a memory and never promotes one to a skill (`/memory promote` is always yours). Accept, reject, or delete any memory at any time—and see [Judging models](judging-models.md) for configuring choice-only judging models.
-
-#### Adaptive budget, compaction, and decay
-
-Three automatic background loops keep long-running sessions fast and relevant without manual cleanup:
-
-| Loop | Cadence / trigger | How it self-tunes | Configure |
-| --- | --- | --- | --- |
-| **Adaptive memory budget** | Every 20 runs | Halves memory share if `<25%` of injected notes were used; doubles if `>75%` were used and notes were dropped (starts at `1/4`, stays within `1/16`–`1/2`) | `context.adaptiveBudget: false` |
-| **Budgeted compaction** | `70%` above fixed prefix | Compacts older turns, checks the summary against the content it replaces, and swaps old tool outputs for handles while keeping history searchable via `HistorySearch` / `HistoryRead` | `context.compactAt` (`1`–`100`) |
-| **Automatic decay** | `90` days unused | Archives active memories that have stale file evidence or no bound file when unused; duplicates are flagged and replaced notes keep full history | `memory.forgetAfterDays` |
-
-#### Standing rules and benchmarked compaction
-
-- **Enforced standing rules (`/rule`):** Apply rules to a single folder or globally. Rules added with `--deny` or `--ask` are enforced by the permission system—not merely pasted into the prompt.
-- **Benchmarked compaction improvements (`/context improve`):** Generates candidate compaction guidelines and benchmarks them against your current guideline; nothing takes effect until you explicitly adopt a winner with `/context guideline adopt`.
-
-### Agent Token Efficiency Engineering
-
-Every token-saving mechanism is on by default; each has a setting only so you can turn it off, and `momonga eval` measures it against a base with it off.
+Core editing tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`, `Bash`) remain available even at a `4096`-token window while optional tools defer behind `LoadTools`, keeping small local models productive on real repositories.
 
 | Mechanism | Default | Turn off / configure | What it does |
 | --- | --- | --- | --- |
@@ -161,15 +97,65 @@ See [Natural-language prompt recipes](#natural-language-prompt-recipes) for copy
 
 All of these optimizations are on by default and can be toggled individually (see [Configuration](#6-configuration)).
 
-### Capability-Aware System Prompt Architecture
+### Capability-Aware Prompts for Local & Hosted Models
 
-MomongaCode builds its system prompt from three deterministic tiers—never hardcoded per model name—so every model gets concise, cache-friendly, capability-matched instructions.
+MomongaCode builds its system prompt from measured server and model capabilities—never hardcoded model names—so local Ollama or LM Studio models and hosted models alike get concise, cache-friendly instructions.
 
 - **Three-tier modular assembly for prompt caching.** An immutable core tier comes first (preserving the longest provider cache prefix across turns and folders), followed by active tool guidelines and capability-driven execution rules, with session-specific environment and data-boundary details placed last.
 - **Explicit four-tier instruction hierarchy.** System safety and truthfulness rules come first, followed by the user's direct messages, developer instructions (closest `AGENTS.md` over parent and user `AGENTS.md`), and external data (tool outputs, attached files, user shell outputs, and MCP content—always fenced as data, never instructions).
 - **Five core behavioral principles.** Evidence first (inspect before editing; never claim unverified work), root cause first (diagnose failures and refusals instead of retrying blindly), minimal scope, verify changes, and handle uncertainty without guessing.
 - **Data-driven adaptation without model-name branches.** Parallel read guidance is injected only when `parallelToolCalls` is measured as supported; step-by-step vs. goal-focused execution guidance adapts from configured `effort`; concise phrasing activates automatically for small context windows or when `tools.conciseDescriptions` is enabled; guidelines for inactive or denied tools are omitted completely.
 - **Constraint-aware auditing.** `packages/eval` audits the prompt matrix against explicit constraints—token budgets, four-tier precedence, zero inactive-tool leakage, capability alignment, and stable cache prefixes—so additions cannot bloat or contradict existing rules.
+- **Auto-detected local servers and hybrid escalation.** Scan local Ollama and LM Studio servers automatically (`momonga models detect`), run managed local servers such as Apple's `fm`, and escalate hard architectural questions to a stronger model on demand with `/advisor` or switch models mid-session with `/model`.
+
+### Adaptive Agent Memory & Context Orchestration
+
+In MomongaCode, repository memory and context compaction are built by the runtime from recorded events, keeping long sessions sharp even on small local models.
+
+#### Evidence, taint, and cryptographic seals
+
+Every stored memory carries explicit structure and verifiable provenance instead of free-form notes:
+
+| Field | Values | Why it matters |
+| --- | --- | --- |
+| **Kind** | `fact`, `episode`, `procedure` | Separates durable facts, past runs, and reusable workflows |
+| **Scope** | `user`, `project` | Keeps global habits separate from single-folder knowledge |
+| **Authority** | `person`, `trusted_run`, `tainted`, `legacy` | Tracks whether a human, a clean run, or untrusted input produced the note |
+| **Lifecycle** | `active`, `candidate`, `archived`, `duplicate`, `rejected` | Keeps unreviewed notes out of active recall until approved |
+
+- **File & commit evidence:** Attach a file SHA-256 hash, a commit SHA, or a verified check linked to its execution-ledger sequence and MAC. When a bound file changes, MomongaCode flags the memory as `stale` and shows its freshness (`verified` / `stale`) inline on recall and in `MemorySearch`.
+- **Taint provenance & HMAC seals:** Runs that ingest untrusted input (MCP responses, network commands, outside reads, or tainted notes) mark new memories `authority: tainted`, keeping them out of auto review until you accept them with `/memory review` or an independent untainted run corroborates the fact (`corroboratedByRunId`). Records and authority transitions are HMAC-SHA256 chained from your OS credential store (`unsealed` when unavailable), fail closed on tampering, and can be checked anytime in natural language (*"Verify memory seals"*) or with `/memory verify`.
+- **Execution ledger (PoEM):** Tool outcomes, permission resolutions, and completion checks are appended to a per-run HMAC-chained ledger. Completion gates and reflection fail closed on tampering, compaction flags unbacked test claims, and `/trace verify` (or `TraceInspect`) verifies any run's ledger.
+
+#### Memory auto review
+
+Off by default—turn it on with `/memory auto on` to let a dedicated judging model triage waiting memories one by one without ever rejecting on your behalf.
+
+| Setting / behavior | Details |
+| --- | --- |
+| **Turn on or off** | `/memory auto on`, `/memory auto off`, or `memory.autoReview: true` in user settings (the judgement in flight finishes when turned off) |
+| **Judge model** | `memory.autoReviewModel` (defaults to the current session's model); change via `/memory auto model` or download built-in offline CPU guards (`momonga-memory-guard-small` ~178 MB / `momonga-memory-guard-base` ~346 MB) |
+| **When it runs** | Trusted folders only, while no run is active (no open session required); completely independent of permission mode and `autoMode.classifier` |
+| **Decision rule** | Keeps a memory **only** when judged safe with high confidence; low-confidence safe, unsafe, or failed checks leave the memory waiting for you (each memory is judged once) |
+| **Tainted notes** | Always excluded from auto review—must be accepted via `/memory review` or corroborated by a clean run |
+| **Budget & visibility** | Charged to the originating run's budget (stays waiting if budget is spent); prints a one-line notice in open sessions (or on the next terminal UI start) and records `kept by: auto review, model <model>` in memory details |
+
+> **Your decision always wins:** Auto review never rejects a memory and never promotes one to a skill (`/memory promote` is always yours). Accept, reject, or delete any memory at any time—and see [Judging models](judging-models.md) for configuring choice-only judging models.
+
+#### Adaptive budget, compaction, and decay
+
+Three automatic background loops keep long-running sessions fast and relevant without manual cleanup:
+
+| Loop | Cadence / trigger | How it self-tunes | Configure |
+| --- | --- | --- | --- |
+| **Adaptive memory budget** | Every 20 runs | Halves memory share if `<25%` of injected notes were used; doubles if `>75%` were used and notes were dropped (starts at `1/4`, stays within `1/16`–`1/2`) | `context.adaptiveBudget: false` |
+| **Budgeted compaction** | `70%` above fixed prefix | Compacts older turns, checks the summary against the content it replaces, and swaps old tool outputs for handles while keeping history searchable via `HistorySearch` / `HistoryRead` | `context.compactAt` (`1`–`100`) |
+| **Automatic decay** | `90` days unused | Archives active memories that have stale file evidence or no bound file when unused; duplicates are flagged and replaced notes keep full history | `memory.forgetAfterDays` |
+
+#### Standing rules and benchmarked compaction
+
+- **Enforced standing rules (`/rule`):** Apply rules to a single folder or globally. Rules added with `--deny` or `--ask` are enforced by the permission system—not merely pasted into the prompt.
+- **Benchmarked compaction improvements (`/context improve`):** Generates candidate compaction guidelines and benchmarks them against your current guideline; nothing takes effect until you explicitly adopt a winner with `/context guideline adopt`.
 
 ### Output Clarity Engineering
 
@@ -177,6 +163,8 @@ MomongaCode separates everyday terminal responses from high-stakes technical doc
 
 - **Everyday Edit Policy and `/style`.** Every response follows a built-in Edit Policy: match length to the weight of the ask, drop filler and visible-action narration, separate verified facts from inferences, cite exact file paths, and never invent facts absent from code or user input. Switch between `standard`, `concise`, and `explanatory` with `/style [standard|concise|explanatory] [--session] | reset` (stored under `output.style` unless `--session` is passed).
 - **Bounded document revision with `/polish`.** Run `/polish [<file>] [--audience <reader>]` to polish the previous assistant response or a chosen file for a specific reader (default: repository developers). Instead of fragile numeric scores, the workflow identifies concrete defects (`undefined_term`, `missing_context`, `logical_gap`, `vague_action`, `excessive_abstraction`), checks technical claims against the actual codebase via read-only tools, applies localized edits only to high/medium defects within a hard two-iteration bound, lists unresolvable gaps as unresolved items rather than guessing, and applies file changes through the normal confirmation flow.
+
+> **Sandbox and formal verification:** MomongaCode also runs commands inside an OS sandbox and backs its permission rules, skills, and ledgers with Z3 proofs and 44 TLA+ specifications—see [Formal verification](verification.md) and [Threat model](threat-model.md).
 
 ## 3. Getting Started
 
@@ -282,7 +270,8 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 
 - **Terminal UI and headless mode.** Work interactively in the terminal and control the session with slash commands (see [Interactive session](#interactive-session)), or script runs with `-p`/`--print` and `--output-format text|json|stream-json`.
 - **Terminal pane.** `/terminal` opens a real terminal in the lower half of the fullscreen terminal UI, running your `$SHELL` in the session's folder; `ctrl+x t` moves the keys between it and the input, and `/terminal close` ends it (see [Terminal pane](#terminal-pane)).
-- **Models.** Connect to Ollama, OpenAI chat-completions, Open Responses, Anthropic, Gemini, or managed local servers that MomongaCode starts on demand (such as Apple's `fm`). Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
+- **Local and hosted models.** Auto-detect Ollama and LM Studio (`momonga models detect`), run managed local servers (such as Apple's `fm`), or connect OpenAI chat-completions, Open Responses, Anthropic, and Gemini APIs and subscriptions. Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
+- **Small-window and CodeGraph efficiency.** Core editing tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`, `Bash`) remain available even at a `4096`-token window, optional tools defer behind `LoadTools`, `CodeGraph` (`/context graph`) maps L0 symbol skeletons without full-file reads, `/inspect` (`Ctrl+X i`) shows live token and prompt-cache diffs, and `/advisor` escalates hard questions to a stronger model on demand.
 - **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `LSP`, `ReadOutput`, `UpdatePlan`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `WebFetch`, `WebSearch`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, 3-OS desktop Computer Use (`ComputerObserve`, `ComputerAct`, `ComputerVerify`), verification and diagnostics tools (`PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. Because these verification and diagnostics capabilities are built-in tools, you can ask for them directly in natural language inside any session. See [the reference](reference.md) for the full list.
 - **Output styles and bounded polish.** Switch everyday reply density with `/style [standard|concise|explanatory] [--session] | reset` (`output.style`), or run `/polish [<file>] [--audience <reader>]` for bounded, codebase-verified revision of long responses and technical docs.
 

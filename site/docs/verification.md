@@ -2,6 +2,18 @@
 
 MomongaCode embeds formal verification directly in the runtime and CLI: a built-in Z3 SMT solver for permission rules, skill contracts, taint reachability, and Sovereign Split-Execution non-interference, 44 TLA+ specifications checked with TLC, Ed25519 Proof-Carrying PR bundles verified offline, and live operating-system sandbox checks.
 
+| Layer | What is verified | Slash command & AI tool |
+| --- | --- | --- |
+| **Z3 policy & skill proofs** | Deny precedence, secret reachability (with counterexamples replayed against the real decision function), VIGIL skill/trace contracts, and SkillGuard taint-to-sink confinement; `--file` checks standalone `settings.json` or `opencode.json` files offline | `/policy verify` · `PolicyVerify` |
+| **TLA+ state machines** | Core runtime, approval, handover, and verification state machines model-checked against 44 TLA+ specifications | See section 3 below |
+| **Sovereign Split-Execution** | Declassifies comments, literals, paths, and private identifiers and proves Z3 QF_SLIA non-interference before consulting a hosted advisor model | `/advisor --sovereign` · `AdvisorConsult` |
+| **Ledgers & Proof-Carrying PR bundles** | Per-run HMAC-chained execution ledgers and Ed25519 Proof-Carrying PR bundles (binding ledger, Z3 policy proof, taint, and sovereign receipts) verified offline in `<100ms` | `/trace verify`, `/trace attest-pr`, `/trace verify-pr` · `TraceInspect`, `TraceAttest` |
+| **Memory authority seals** | HMAC-SHA256 chains over memory records and authority transitions | `/memory verify` · `MemoryVerify` |
+| **Least-privilege skills** | Distills clean runs into Z3-verified `SKILL.md` skills with narrowed contracts | `/skills evolve` · `SkillEvolve` |
+| **Live OS sandboxes** | Exercises Seatbelt, bubblewrap, Windows MXC, and egress-proxy boundaries live on the host without a model or daemon | `/sandbox check` · `SandboxCheck` |
+
+> **Ask in plain language:** Every verification, context-graph, and diagnostics capability is exposed as a built-in AI tool (`CodeGraph`, `AdvisorConsult`, `PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can ask for them naturally during any session without memorizing slash commands. See [Natural-language prompt recipes](guide.md#natural-language-prompt-recipes) for copy-paste examples.
+
 ## 1. Z3 permission verification
 
 MomongaCode compiles Z3 to WebAssembly inside the binary and checks permission rule sets across all modelled paths, commands, and MCP tools before a run starts or on demand from the shell.
