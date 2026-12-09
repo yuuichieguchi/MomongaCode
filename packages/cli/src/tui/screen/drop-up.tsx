@@ -16,7 +16,7 @@ export type DropUpAlign = 'left' | 'right';
 
 export type DropUpTruncate = 'end' | 'middle';
 
-export type DropUpItem = { readonly id: string; readonly label: string; readonly active: boolean; readonly disabled?: boolean; readonly truncate?: DropUpTruncate };
+export type DropUpItem = { readonly id: string; readonly label: string; readonly active: boolean; readonly mark?: string; readonly disabled?: boolean; readonly truncate?: DropUpTruncate };
 
 export const firstEnabledDropUpIndex = (items: readonly DropUpItem[], preferred?: number): number | undefined => {
   if (preferred !== undefined && preferred >= 0 && preferred < items.length && items[preferred]?.disabled !== true) return preferred;
@@ -306,7 +306,8 @@ export function DropUpView({ items, index, top, placement, screenOffset, filled,
         const textStyle = item.disabled === true ? { dimColor: true, ...bodyStyle } : selected ? selectedStyle : bodyStyle;
         const suffix = arrows ? (item.disabled === true ? NO_SUBMENU_ARROW : SUBMENU_ARROW) : '';
         const itemTruncate = item.truncate ?? truncate;
-        const body = `${item.active ? ACTIVE_MARK : INACTIVE_MARK}${paddedText(escapeTerminalLine(item.label), textWidth, itemTruncate)}${suffix}`;
+        const mark = item.mark ?? (item.active ? ACTIVE_MARK : INACTIVE_MARK);
+        const body = `${mark}${paddedText(escapeTerminalLine(item.label), textWidth, itemTruncate)}${suffix}`;
         const line = paddedText(body, contentWidth);
         return (
           <Text key={item.id} wrap="truncate">

@@ -7,6 +7,7 @@ export const SEARCH_ROW = 'Search this computer for model servers';
 export const TYPE_ADDRESS_ROW = 'Type the address of a model server';
 export const SERVICE_ROW = 'Use a service with an API key';
 export const PROGRAM_ROW = 'Run a program as a model server';
+export const SIGN_IN_SUBSCRIPTION_ROW = 'Sign in with a subscription';
 export const BACK_ROW = 'Back';
 
 export const builtInServerRow = (label: string): string => `Use ${label}`;

@@ -69,7 +69,7 @@ import { HistoryView, cutRows } from './screen/history-view.tsx';
 import type { ViewSource } from './screen/viewport.ts';
 import { CascadingDropUpView, DropUpTooltipView, DropUpView, cascadingDropUpHitAt, cascadingDropUpPlacement, cascadingDropUpTooltipPlacement, dropUpHitAt, dropUpPlacement, firstEnabledDropUpIndex, infoModelTooltipPlacement, nextEnabledDropUpIndex, singlePaneModelItems } from './screen/drop-up.tsx';
 import type { CascadingDropUpPlacement, DropUpItem, DropUpKind, DropUpPlacement, DropUpTooltipSource } from './screen/drop-up.tsx';
-import { allConfiguredMissingFromServer, applyAcpAccountRow, applyPlanCatalog, applyProviderError, applyServiceModels, buildModelDropUpProviders, entriesOwnedByProvider, insertAcpDropUpProvider, unkeyedListableLocalAddresses } from './screen/model-drop-up.ts';
+import { applyAcpAccountRow, applyPlanCatalog, applyProviderError, applyServiceModels, buildModelDropUpProviders, entriesOwnedByProvider, hasModelProviders, initialModelDropUpProviderIndex, insertAcpDropUpProvider, unkeyedListableLocalAddresses } from './screen/model-drop-up.ts';
 import type { ModelDropUpAction, ModelDropUpModelItem, ModelDropUpProvider } from './screen/model-drop-up.ts';
 import { addProposalOf, foundProposalOf, isLocalServer, kindOf, listedEntryOf, modelsEditOf, serverChoosesWindow, serviceModelsOf } from '../commands/models.ts';
 import type { ModelsEdit } from '../commands/models.ts';
@@ -582,6 +582,7 @@ export function App(props: AppProps) {
     login: (args) => flows.login(args),
     logout: () => flows.logout(),
     modelPicker: (current) => flows.modelPicker(current),
+    addModelWay: (way) => flows.addModelWay(way),
     providerFlow: (profile) => flows.providerFlow(profile),
     catalogPicker: (profile, account) => flows.catalogPicker(profile, account),
     welcome: (listed) => flows.welcome(listed),
@@ -1523,7 +1524,7 @@ export function App(props: AppProps) {
         profile.kind === 'acpAgent' && !providers.some((provider) => provider.id === `acp:${profile.id}`) ? [profile] : [],
       );
       const checkedAcpIds = new Set<string>();
-      if (providers.length === 0 && uncheckedAcpProfiles.length > 0) {
+      if (!hasModelProviders(providers) && uncheckedAcpProfiles.length > 0) {
         const checked = await raceBounded(timers, DROP_UP_CATALOG_BOUND_MS, controller.signal, async () =>
           Promise.allSettled(uncheckedAcpProfiles.map(async (profile) => ({ profile, row: await backend.plan.agentRow(profile, listed) }))),
         ).catch((): PromiseSettledResult<{ readonly profile: AgentProfileView; readonly row: AgentAccountView }>[] => []);
@@ -1537,18 +1538,7 @@ export function App(props: AppProps) {
       }
       dropUpCheckRef.current = undefined;
       dropUpEditRef.current = edit;
-      if (allConfiguredMissingFromServer(providers, entriesRef.current)) {
-        setDropUp(undefined);
-        setHint('No configured model is on its server · /model');
-        return;
-      }
-      if (providers.length === 0) {
-        setDropUp(undefined);
-        setHint('No models available · /login');
-        return;
-      }
-      const activeProviderIndex = providers.findIndex((provider) => provider.active && provider.disabled !== true);
-      const providerIndex = firstEnabledDropUpIndex(providers, activeProviderIndex >= 0 ? activeProviderIndex : undefined) ?? 0;
+      const providerIndex = initialModelDropUpProviderIndex(providers, entriesRef.current);
       const selectedProvider = providers[providerIndex];
       const modelItems = selectedProvider?.models ?? [];
       const modelIndex = initialModelIndexOf(modelItems);
@@ -1660,6 +1650,30 @@ export function App(props: AppProps) {
       return;
     }
     runFlow(async () => {
+      if (action.kind === 'add-sign-in') {
+        await flows.addModelWay({ kind: 'sign-in' });
+        return;
+      }
+      if (action.kind === 'add-search') {
+        await flows.addModelWay({ kind: 'search' });
+        return;
+      }
+      if (action.kind === 'add-address') {
+        await flows.addModelWay({ kind: 'address' });
+        return;
+      }
+      if (action.kind === 'add-service') {
+        await flows.addModelWay({ kind: 'service' });
+        return;
+      }
+      if (action.kind === 'add-program') {
+        await flows.addModelWay({ kind: 'program' });
+        return;
+      }
+      if (action.kind === 'add-built-in') {
+        await flows.addModelWay({ kind: 'built-in', serverId: action.serverId });
+        return;
+      }
       if (action.kind === 'plan-catalog') {
         const created = await waitFor(SAVING_PHASE, () => backend.plan.addTarget(action.account, { profile: action.profile, slug: action.slug }));
         await switchModelThen(created.model, undefined, () => writeStart({ backend, info: note, wait: waitFor }, created.model));
