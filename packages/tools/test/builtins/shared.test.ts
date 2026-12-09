@@ -128,7 +128,7 @@ describe('createBuiltinTools', () => {
       createBuiltinTools(TEST_BUILTIN_TOOL_OFFER).map((tool: AnyTool) => [tool.name, Object.keys((tool.inputSchema['properties'] ?? {}) as Record<string, unknown>).sort()]),
     );
     expect(properties).toEqual({
-      Read: ['file_path', 'limit', 'offset'],
+      Read: ['file_path', 'limit', 'offset', 'outline'],
       Write: ['content', 'file_path'],
       Edit: ['file_path', 'new_string', 'old_string', 'replace_all'],
       EnterPlanMode: ['reason'],

@@ -9,7 +9,7 @@ export { WORKING_STATE_MESSAGE_MIN_TOKENS, criticalIdentifiersOf, renderWorkingS
 export type { WorkingStateOptions } from './working-state.ts';
 export { buildContext, evictionPassFor, maxInputFor, measureLayers, measurePinned, toolsDroppedMessage } from './build-context.ts';
 export type { DroppedToolGroup, EvictionPass, MaxInputBounds } from './build-context.ts';
-export { FORMATTER_VERSIONS, formatGrep, formatJson, formatLog, formatToolOutput, formattedHeader, formattingViolations } from './formatters/index.ts';
+export { FORMATTER_VERSIONS, formatGrep, formatJson, formatLog, formatTestOutput, formatToolOutput, formattedHeader, formattingViolations } from './formatters/index.ts';
 export type { FormattedOutput, FormattingViolation } from './formatters/index.ts';
 export { fitToTokens, outputRenderOf, readClauseOf } from './tool-output.ts';
 export type { TokenCount } from './tool-output.ts';
@@ -76,6 +76,7 @@ export {
   detectCodeGraphLanguage,
   diffCodeGraphs,
   normalizeGraphPath,
+  outlineSourceFile,
 } from './code-graph.ts';
 export type {
   BuiltCodeGraph,

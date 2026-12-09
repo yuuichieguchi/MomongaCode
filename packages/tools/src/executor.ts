@@ -126,6 +126,7 @@ type BatchCore = BatchCallbacks & {
   lsp?: LspHost;
   planMode?: PlanModeHost;
   computerUse?: ComputerUseToolHost;
+  outlineFile?: (filePath: string, content: string, maxLines?: number) => string | undefined;
 };
 
 export type ExecutionBatchInput = BatchCore & {
@@ -1723,6 +1724,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
           ...(batch.lsp === undefined ? {} : { lsp: batch.lsp }),
           ...(batch.planMode === undefined ? {} : { planMode: batch.planMode }),
           ...(batch.computerUse === undefined ? {} : { computerUse: batch.computerUse }),
+          ...(batch.outlineFile === undefined ? {} : { outlineFile: batch.outlineFile }),
           ...(batch.interactive === undefined ? {} : { interactive: batch.interactive }),
           ...(resume === undefined ? {} : { resume }),
           ...(marker === undefined ? {} : { markerFd: marker.handle.fd, markerSettle: marker.settle, spawnMarker: scope.spawnMarker }),

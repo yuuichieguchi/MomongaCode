@@ -95,9 +95,10 @@ export type McpInspectInput = {
 };
 
 export type AdvisorConsultInput = {
-  question: string;
+  question?: string;
   context?: string;
   focusFiles?: string[];
+  fromStall?: boolean;
   sovereign?: boolean;
   dryRun?: boolean;
 };
@@ -654,12 +655,13 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     kind: 'read',
     sideEffect: 'read_only',
     description:
-      'Consults the configured analysis/advisor model (models.roles.analysis, falling back to the session model) for architectural review, debugging hypotheses, or trade-off analysis without handing over tool execution, charging tokens to the current run budget. Set sovereign: true to enable Z3-proved Sovereign Split-Execution, which strips comments/literals, alpha-renames private identifiers, proves non-interference with Z3 before egress, and rehydrates identifiers locally. Set dryRun: true to run the Z3 non-interference proof and preview the declassified outbound payload offline without calling a model or spending tokens.',
-    conciseDescription: 'Consults the advisor model (models.roles.analysis), with optional Z3-proved Sovereign Split-Execution.',
+      'Consults the configured analysis/advisor model (models.roles.analysis, falling back to the session model) for architectural review, debugging hypotheses, or trade-off analysis without handing over tool execution, charging tokens to the current run budget. Set fromStall: true to automatically gather compressed recent tool failures, stall notices, touched files, and L0 symbol outlines from the current session (requires models.roles.analysis unless dryRun: true). Set sovereign: true to enable Z3-proved Sovereign Split-Execution, which strips comments/literals, alpha-renames private identifiers, proves non-interference with Z3 before egress, and rehydrates identifiers locally. Set dryRun: true to run the Z3 non-interference proof and preview the declassified outbound payload offline without calling a model or spending tokens.',
+    conciseDescription: 'Consults the advisor model (models.roles.analysis), with stall escalation and Sovereign Split-Execution.',
     conciseParameterDescriptions: {
       question: 'Question for the advisor',
       context: 'Optional supporting context',
       focusFiles: 'Relative files to attach',
+      fromStall: 'Auto-attach stall failures, files, and outlines',
       sovereign: 'Z3-proved Sovereign Split-Execution',
       dryRun: 'Prove Z3 non-interference and preview offline',
     },
@@ -669,15 +671,16 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
         question: { type: 'string', minLength: 1, description: 'Specific architectural, security, or debugging question for the advisor model' },
         context: { type: 'string', minLength: 1, description: 'Optional code snippets, constraints, or hypotheses to include in the consultation' },
         focusFiles: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1 }, description: 'Optional relative workspace file paths to read and attach as grounded context (up to 5 files)' },
+        fromStall: { type: 'boolean', description: 'When true, automatically extract recent failed tool outputs, stall notices, touched files, and L0 symbol outlines from the current session run' },
         sovereign: { type: 'boolean', description: 'When true, declassify identifiers/literals, prove non-interference with Z3 before sending, and rehydrate symbols locally' },
         dryRun: { type: 'boolean', description: 'When true, run Sovereign Z3 non-interference proof and return the declassified outbound payload offline without calling a model or spending budget' },
       },
-      required: ['question'],
+      required: [],
       additionalProperties: false,
     },
     timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
     title: (input) =>
-      `AdvisorConsult${input.sovereign || input.dryRun ? ' (sovereign)' : ''}${input.dryRun ? ' [dry-run]' : ''}: ${input.question.slice(0, 48)}`,
+      `AdvisorConsult${input.fromStall ? ' (from-stall)' : ''}${input.sovereign || input.dryRun ? ' (sovereign)' : ''}${input.dryRun ? ' [dry-run]' : ''}: ${(input.question ?? (input.fromStall ? 'stall escalation' : '')).slice(0, 48)}`,
     locations: (input, ctx) =>
       Array.isArray(input.focusFiles)
         ? input.focusFiles.filter((file) => file.trim() !== '').map((file) => ({ path: path.resolve(ctx.cwd, file.trim()) }))

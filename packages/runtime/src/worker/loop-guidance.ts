@@ -13,6 +13,14 @@ export type LoopGuidanceFacts = {
   failedCommands: readonly string[];
 };
 
+export type StallGuidanceFacts = {
+  kind: 'execute_error' | 'edit_failure';
+  count: number;
+  summary: string;
+  files: readonly string[];
+  advisorAvailable: boolean;
+};
+
 export type CallResult = 'completed' | 'failed';
 
 const CUT_MARK = '...';
@@ -36,6 +44,25 @@ export const loopGuidanceItem = (facts: LoopGuidanceFacts): InputItem => {
     ...bullets(facts.distinctCalls.map(callText)),
     ...(facts.failedCommands.length === 0 ? [] : ['Commands that failed and have not succeeded since:', ...bullets(facts.failedCommands.map(commandText))]),
     'Change your approach instead of repeating this call.',
+  ];
+  return { type: 'message', role: 'user', content: lines.join('\n') };
+};
+
+export const stallGuidanceItem = (facts: StallGuidanceFacts): InputItem => {
+  const headline =
+    facts.kind === 'edit_failure'
+      ? `Stall warning from the runtime: Edit has failed ${facts.count} times in a row on the same file. Another repeated failure will stop the run.`
+      : `Stall warning from the runtime: command executions have failed ${facts.count} times in a row with the same error without resolving the failure. Another repeated failure will stop the run.`;
+  const lines = [
+    headline,
+    `Latest failure: ${cut(facts.summary)}`,
+    ...(facts.files.length === 0 ? [] : [`Files involved: ${facts.files.join(', ')}`]),
+    facts.kind === 'edit_failure'
+      ? 'Re-read the relevant section with Read (or Read with outline=true to locate the symbols) before retrying Edit.'
+      : 'Stop making speculative tweaks and diagnose the root cause directly before re-running.',
+    ...(facts.advisorAvailable
+      ? ['If you need a fresh architectural review, call AdvisorConsult with fromStall: true to escalate the failure context.']
+      : []),
   ];
   return { type: 'message', role: 'user', content: lines.join('\n') };
 };

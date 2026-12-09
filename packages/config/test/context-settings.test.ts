@@ -7,7 +7,7 @@ import { distrusting, localSettingsPath, makeTree, projectSettingsPath, trusting
 
 const DEFAULT_MANIFESTS = ['package.json', 'pnpm-lock.yaml', 'Cargo.toml', 'pyproject.toml', 'go.mod', 'Package.swift', 'Makefile'];
 
-const TOKEN_ON = { compactAt: 70, cachePrefix: true, outputFormatters: ['log', 'json', 'grep', 'identicalOutput'], loopGuidance: true, observedCapacity: true, unboundedOutputReserve: true };
+const TOKEN_ON = { compactAt: 70, cachePrefix: true, outputFormatters: ['log', 'json', 'grep', 'test', 'identicalOutput'], loopGuidance: true, observedCapacity: true, unboundedOutputReserve: true };
 
 const resolvedWith = async (settings: Record<string, unknown>) => {
   const tree = makeTree();

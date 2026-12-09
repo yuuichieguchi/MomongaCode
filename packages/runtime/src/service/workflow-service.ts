@@ -7,7 +7,9 @@ import {
   buildHierarchicalCodeGraph,
   detectCodeGraphLanguage,
   diffCodeGraphs,
+  formatTestOutput,
   normalizeGraphPath,
+  outlineSourceFile,
 } from '@momonga/context';
 import type { CodeGraphSourceFile, ExternalLspSymbol } from '@momonga/context';
 import {
@@ -948,8 +950,26 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     return { reaped, remainingConnected, summary };
   };
 
-  const resolveAdvisorModel = async (session: Session, signal: AbortSignal): Promise<string> => {
-    if (options.modelListing === undefined) return session.model;
+  const STALL_NOTICE_CODES = new Set(['tool_stall_warned', 'tool_stall_detected', 'tool_loop_warned', 'tool_loop_detected']);
+  const DEFAULT_STALL_QUESTION =
+    'Diagnose the root cause of the repeated failure below and propose a concrete alternative fix strategy.';
+
+  const resolveAdvisorModel = async (
+    session: Session,
+    signal: AbortSignal,
+    opts?: { requireAnalysisRole?: boolean },
+  ): Promise<string> => {
+    if (options.modelListing === undefined) {
+      if (opts?.requireAnalysisRole === true) {
+        throw new ApiError({
+          status: 409,
+          type: 'conflict',
+          code: 'advisor_role_unconfigured',
+          message: 'Stall escalation requires models.roles.analysis to be configured (or pass --dry-run to preview offline).',
+        });
+      }
+      return session.model;
+    }
     const listing = await options.modelListing(signal);
     const analysisRole = listing.roles?.analysis;
     if (analysisRole !== undefined) {
@@ -958,13 +978,32 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         return resolved.canon;
       }
     }
+    if (opts?.requireAnalysisRole === true) {
+      throw new ApiError({
+        status: 409,
+        type: 'conflict',
+        code: 'advisor_role_unconfigured',
+        message: 'Stall escalation requires models.roles.analysis to be configured (or pass --dry-run to preview offline).',
+      });
+    }
     return session.model;
+  };
+
+  const toRelativeWorkspaceFile = (workspaceRoot: string, candidate: string): string | undefined => {
+    const trimmed = candidate.trim();
+    if (trimmed === '') return undefined;
+    const resolved = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(workspaceRoot, trimmed);
+    if (!isPathWithin(workspaceRoot, resolved)) return undefined;
+    const rel = path.relative(workspaceRoot, resolved).replace(/\\/g, '/');
+    return rel === '' || rel === '.' || rel.startsWith('..') ? undefined : rel;
   };
 
   const consultAdvisor: WorkflowService['consultAdvisor'] = async (sessionId, request, signal) => {
     const session = store.getSession(sessionId);
     if (session === undefined) throw notFound(`session ${sessionId} does not exist`);
-    if (request.question.trim() === '') {
+    const fromStall = request.fromStall === true;
+    const rawQuestion = (request.question ?? '').trim();
+    if (!fromStall && rawQuestion === '') {
       throw invalidRequest('Advisor question must not be empty.', 'question');
     }
     const requestedFocusFiles = request.focusFiles ?? [];
@@ -972,8 +1011,15 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       throw invalidRequest('At most 5 focusFiles may be attached to an advisor consultation.', 'focusFiles');
     }
 
+    const runs = store.listRuns(store.rootSessionId(session.id));
+    const anchorRun =
+      (request.runId !== undefined ? store.getRun(request.runId) : undefined) ??
+      runs.at(-1);
+
     const rawFiles: { path: string; content: string }[] = [];
     const fileBlocks: string[] = [];
+    const attachedSet = new Set<string>();
+
     for (const relFile of requestedFocusFiles) {
       const trimmed = relFile.trim();
       if (trimmed === '') {
@@ -1006,9 +1052,120 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         );
       }
       const clipped = content.slice(0, ADVISOR_MAX_FILE_CHARS);
-      rawFiles.push({ path: trimmed, content: clipped });
-      fileBlocks.push(`### File: ${trimmed}\n\`\`\`\n${clipped}\n\`\`\``);
+      if (!attachedSet.has(trimmed)) {
+        attachedSet.add(trimmed);
+        rawFiles.push({ path: trimmed, content: clipped });
+        fileBlocks.push(`### File: ${trimmed}\n\`\`\`\n${clipped}\n\`\`\``);
+      }
     }
+
+    let combinedContext = request.context !== undefined && request.context.trim() !== '' ? request.context.trim() : undefined;
+    if (fromStall) {
+      const stallSections: string[] = [];
+      const candidateFiles: string[] = [];
+      const failedEntries: string[] = [];
+      const noticeEntries: string[] = [];
+
+      if (anchorRun !== undefined) {
+        const tailStart = Math.max(0, anchorRun.lastSeq - 2000);
+        const events = store.readRunEvents(anchorRun.id, tailStart, 2000);
+        const callsById = new Map<string, Extract<(typeof events)[number], { type: 'tool.call' }>>();
+        const failures: { callName: string; detail: string; output: string }[] = [];
+
+        for (const event of events) {
+          if (event.type === 'tool.call') {
+            callsById.set(event.callId, event);
+            if (isRecord(event.rawInput) && typeof event.rawInput['file_path'] === 'string') {
+              const rel = toRelativeWorkspaceFile(session.cwd, event.rawInput['file_path']);
+              if (rel !== undefined) candidateFiles.push(rel);
+            }
+            for (const loc of event.locations ?? []) {
+              const rel = toRelativeWorkspaceFile(session.cwd, loc.path);
+              if (rel !== undefined) candidateFiles.push(rel);
+            }
+            continue;
+          }
+          if (event.type === 'tool.completed') {
+            for (const f of event.files ?? []) {
+              const rel = toRelativeWorkspaceFile(session.cwd, f.path);
+              if (rel !== undefined) candidateFiles.push(rel);
+            }
+            if (event.status === 'failed') {
+              const call = callsById.get(event.callId);
+              const cmd =
+                call !== undefined && isRecord(call.rawInput) && typeof call.rawInput['command'] === 'string'
+                  ? ` \`${call.rawInput['command']}\``
+                  : call !== undefined && isRecord(call.rawInput) && typeof call.rawInput['file_path'] === 'string'
+                    ? ` (${call.rawInput['file_path']})`
+                    : '';
+              const formatted = formatTestOutput(event.output) ?? event.output.trim();
+              failures.push({
+                callName: call?.name ?? 'Tool',
+                detail: cmd,
+                output: formatted.slice(0, 2000),
+              });
+            }
+            continue;
+          }
+          if (event.type === 'notice' && event.code !== undefined && STALL_NOTICE_CODES.has(event.code)) {
+            noticeEntries.push(`- [${event.code}] ${event.message}`);
+          }
+        }
+
+        for (const failure of failures.slice(-4)) {
+          failedEntries.push(`### Failed ${failure.callName}${failure.detail}\n\`\`\`\n${failure.output}\n\`\`\``);
+        }
+      }
+
+      const uniqueAutoFiles: string[] = [];
+      for (let idx = candidateFiles.length - 1; idx >= 0; idx -= 1) {
+        const rel = candidateFiles[idx]!;
+        if (!attachedSet.has(rel) && !uniqueAutoFiles.includes(rel)) {
+          uniqueAutoFiles.unshift(rel);
+        }
+      }
+
+      for (const rel of uniqueAutoFiles) {
+        if (rawFiles.length >= 5) break;
+        const absPath = path.resolve(session.cwd, rel);
+        const fileStat = await files.stat(absPath).catch(() => undefined);
+        if (fileStat === undefined || !fileStat.isFile()) continue;
+        const content = await files.readTextFile(absPath).catch(() => undefined);
+        if (content === undefined || content.includes('\u0000')) continue;
+        const clipped = content.slice(0, ADVISOR_MAX_FILE_CHARS);
+        attachedSet.add(rel);
+        rawFiles.push({ path: rel, content: clipped });
+        fileBlocks.push(`### File: ${rel}\n\`\`\`\n${clipped}\n\`\`\``);
+      }
+
+      if (failedEntries.length === 0 && noticeEntries.length === 0 && combinedContext === undefined && rawFiles.length === 0) {
+        throw invalidRequest('No recent stall or failed tool calls found in this session to escalate.', 'fromStall');
+      }
+
+      if (noticeEntries.length > 0) {
+        stallSections.push(`### Stall Notices\n${noticeEntries.slice(-4).join('\n')}`);
+      }
+      if (failedEntries.length > 0) {
+        stallSections.push(failedEntries.join('\n\n'));
+      }
+      const outlines = rawFiles
+        .map((file) => {
+          const outline = outlineSourceFile(file.path, file.content, 40);
+          return outline === undefined ? undefined : `### L0 Outline: ${file.path}\n\`\`\`\n${outline}\n\`\`\``;
+        })
+        .filter((item): item is string => item !== undefined);
+      if (outlines.length > 0) {
+        stallSections.push(outlines.join('\n\n'));
+      }
+
+      const stallContext = stallSections.join('\n\n');
+      if (stallContext !== '') {
+        combinedContext = combinedContext === undefined ? stallContext : `${combinedContext}\n\n${stallContext}`;
+      }
+    }
+
+    const question = rawQuestion === '' ? DEFAULT_STALL_QUESTION : rawQuestion;
+    const attachedFiles = rawFiles.map((file) => file.path);
 
     const dryRun = request.dryRun === true;
     const sovereignMode = request.sovereign === true || (dryRun && request.sovereign !== false);
@@ -1024,8 +1181,8 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         .map(([, val]) => val.trim());
       const verified = await verifier(
         {
-          question: request.question.trim(),
-          ...(request.context !== undefined && request.context.trim() !== '' ? { context: request.context.trim() } : {}),
+          question,
+          ...(combinedContext !== undefined ? { context: combinedContext } : {}),
           files: rawFiles,
           workspaceRoot: session.cwd,
           ...(envSecrets.length === 0 ? {} : { envSecrets }),
@@ -1049,9 +1206,9 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       sovereignReceipt = verified.receipt;
       rehydrateAdvice = verified.rehydrate;
     } else {
-      const promptParts: string[] = [`## Question\n${request.question.trim()}`];
-      if (request.context !== undefined && request.context.trim() !== '') {
-        promptParts.push(`## Provided Context\n${request.context.trim()}`);
+      const promptParts: string[] = [`## Question\n${question}`];
+      if (combinedContext !== undefined) {
+        promptParts.push(`## Provided Context\n${combinedContext}`);
       }
       if (fileBlocks.length > 0) {
         promptParts.push(`## Workspace Files\n${fileBlocks.join('\n\n')}`);
@@ -1063,6 +1220,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       return {
         model: sovereignMode ? 'z3-sovereign-dry-run' : 'advisor-dry-run',
         advice: outboundText,
+        ...(attachedFiles.length === 0 ? {} : { attachedFiles }),
         inputTokens: 0,
         outputTokens: 0,
         totalTokens: 0,
@@ -1076,7 +1234,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       throw serviceUnavailable('gateway_unavailable', 'Model gateway is not available for advisor consultation.');
     }
     const gateway = options.gateway;
-    const model = await resolveAdvisorModel(session, signal);
+    const model = await resolveAdvisorModel(session, signal, { requireAnalysisRole: fromStall });
     const listed = await gateway.model(model, { signal });
     const member = listed.chain[0];
     if (member === undefined) {
@@ -1087,11 +1245,6 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       ADVISOR_MAX_OUTPUT_TOKENS,
       Math.max(256, Math.min(capabilities.maxOutputTokens, outputReserveFor(capabilities))),
     );
-
-    const runs = store.listRuns(store.rootSessionId(session.id));
-    const anchorRun =
-      (request.runId !== undefined ? store.getRun(request.runId) : undefined) ??
-      runs.at(-1);
 
     const inputItems: InputItem[] = [
       {
@@ -1271,6 +1424,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     return {
       model: displayModel,
       advice: advice === '' ? '(Advisor returned an empty response.)' : advice,
+      ...(attachedFiles.length === 0 ? {} : { attachedFiles }),
       ...recordedUsage,
       ...(sovereignMode && sovereignReceipt !== undefined ? { sovereign: true, sovereignReceipt } : {}),
     };

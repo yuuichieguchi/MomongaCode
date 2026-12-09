@@ -324,6 +324,24 @@ describe('Workflow CLI formatters and TUI slash commands (/undo, /fork, /worktre
       expect.any(AbortSignal),
     );
 
+    await registry.find('advisor')!.run('--from-stall', ctx);
+    expect(consultAdvisor).toHaveBeenLastCalledWith(
+      {
+        fromStall: true,
+      },
+      expect.any(AbortSignal),
+    );
+
+    await registry.find('advisor')!.run('--from-stall --dry-run Why is this stuck?', ctx);
+    expect(consultAdvisor).toHaveBeenLastCalledWith(
+      {
+        question: 'Why is this stuck?',
+        fromStall: true,
+        dryRun: true,
+      },
+      expect.any(AbortSignal),
+    );
+
     await expect(
       advisorConsultCommand({} as never, {} as never, '   ', { focusFiles: [], json: false }),
     ).rejects.toThrow(/pass a question for the advisor model/);

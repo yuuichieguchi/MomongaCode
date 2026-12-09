@@ -13,8 +13,9 @@ import { responseFailureDisposition, terminalOf } from './gateway-policy.ts';
 import { outputBoundOf } from './output-bound.ts';
 import { isRecord } from './json.ts';
 import { buildNext, cancelIfInterrupted, recoverRejectedCompaction } from './context-step.ts';
-import { loopSignatureOf } from './loop-detection.ts';
-import { loopGuidanceFactsOf, loopGuidanceItem } from './loop-guidance.ts';
+import { loopSignatureOf, stallSignatureOf } from './loop-detection.ts';
+import type { StallDetection } from './loop-detection.ts';
+import { loopGuidanceFactsOf, loopGuidanceItem, stallGuidanceItem } from './loop-guidance.ts';
 import type { CallResult } from './loop-guidance.ts';
 import { streamModel } from './model-stream.ts';
 import type { StreamedModel } from './model-stream.ts';
@@ -86,6 +87,7 @@ export const decideAfterResponse = async (ctx: ClaimContext): Promise<Flow> => {
     const gated = await stopGate(ctx);
     return gated === 'allow' ? terminals.finish('COMPLETED') : gated;
   }
+  const isExecute = (toolName: string): boolean => ctx.toolSet.get(toolName)?.kind === 'execute';
   const repeatedSignature = loopSignatureOf(journal.state, ctx.limits.loopThreshold);
   const warning: RunEventPayload[] = [];
   if (repeatedSignature !== undefined) {
@@ -106,6 +108,51 @@ export const decideAfterResponse = async (ctx: ClaimContext): Promise<Flow> => {
         { type: 'notice', level: 'warning', message: `The model repeated the same tool call with the same results ${repeats} times in a row, so the run stops.`, code: 'tool_loop_detected' },
       ]);
       return terminals.finish('STOPPED', { stopReason: 'loop' });
+    }
+  } else {
+    const stall = stallDetectionFor(ctx, isExecute);
+    if (stall !== undefined) {
+      if (!ctx.token.loopGuidance) {
+        journal.append([
+          {
+            type: 'notice',
+            level: 'warning',
+            message: `The model repeated the same failure outcome ${stall.count} times in a row, so the run stops.`,
+            code: 'tool_stall_detected',
+          },
+        ]);
+        return terminals.finish('STOPPED', { stopReason: 'loop' });
+      }
+      const warnedEvent =
+        journal.state.loopWarned?.signature === stall.signature
+          ? ctx.options.store.readRunEventsOfTypes(ctx.run.id, ['loop.warned']).at(-1)
+          : undefined;
+      if (warnedEvent === undefined) {
+        warning.push(
+          { type: 'loop.warned', signature: stall.signature },
+          {
+            type: 'notice',
+            level: 'warning',
+            message: `The model hit the same failure outcome ${stall.count} times in a row, so it is warned and another repeated failure stops the run.`,
+            code: 'tool_stall_warned',
+          },
+        );
+      } else {
+        const guidedResponse = ctx.options.store
+          .readRunEventsOfTypes(ctx.run.id, ['model.responded'])
+          .find((event) => event.seq > warnedEvent.seq);
+        if (guidedResponse !== undefined && stall.lastFailureSeq > guidedResponse.seq) {
+          journal.append([
+            {
+              type: 'notice',
+              level: 'warning',
+              message: `The model continued hitting the same failure outcome after stall guidance (${stall.count} failures), so the run stops.`,
+              code: 'tool_stall_detected',
+            },
+          ]);
+          return terminals.finish('STOPPED', { stopReason: 'loop' });
+        }
+      }
     }
   }
   await recordCalls(ctx, warning);
@@ -377,6 +424,11 @@ const observationOf = (body: CreateResponseBody): InputObservation | undefined =
   return { input: body.input, tools: body.tools ?? [] };
 };
 
+const stallDetectionFor = (ctx: ClaimContext, isExecute: (toolName: string) => boolean): StallDetection | undefined => {
+  const events = ctx.options.store.readRunEventsOfTypes(ctx.run.id, ['tool.call', 'tool.completed']);
+  return stallSignatureOf({ events, threshold: ctx.limits.loopThreshold, isExecute });
+};
+
 const loopGuidancePending = (ctx: ClaimContext): boolean => {
   if (!ctx.token.loopGuidance || ctx.journal.state.loopWarned === undefined) return false;
   const { store } = ctx.options;
@@ -390,6 +442,20 @@ const loopGuidanceTrailing = (ctx: ClaimContext): InputItem[] => {
   if (!loopGuidancePending(ctx)) return [];
   const { state } = ctx.journal;
   if (state.loopWarned === undefined) throw new Error(`run ${ctx.run.id} has no loop warning to write guidance for`);
+  const isExecute = (toolName: string): boolean => ctx.toolSet.get(toolName)?.kind === 'execute';
+  if (state.loopWarned.signature.startsWith('stall:')) {
+    const stall = stallDetectionFor(ctx, isExecute);
+    if (stall === undefined || stall.signature !== state.loopWarned.signature) return [];
+    return [
+      stallGuidanceItem({
+        kind: stall.kind,
+        count: stall.count,
+        summary: stall.summary,
+        files: stall.files,
+        advisorAvailable: ctx.roles.analysis !== undefined,
+      }),
+    ];
+  }
   const statuses = new Map<string, CallResult>(Object.entries(state.callResults));
   const ours = new Map<string, string>(
     state.history.flatMap((entry) => (entry.item.type === 'function_call_output' && entry.callId !== undefined ? [[entry.item.call_id, entry.callId] as const] : [])),
@@ -403,7 +469,7 @@ const loopGuidanceTrailing = (ctx: ClaimContext): InputItem[] => {
           const callId = ours.get(providerCallId);
           return callId === undefined ? undefined : statuses.get(callId);
         },
-        isExecute: (toolName) => ctx.toolSet.get(toolName)?.kind === 'execute',
+        isExecute,
       }),
     ),
   ];

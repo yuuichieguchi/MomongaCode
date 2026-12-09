@@ -123,6 +123,7 @@ export type ToolContext = ReconcileContext & {
   lsp?: LspHost;
   planMode?: PlanModeHost;
   computerUse?: ComputerUseToolHost;
+  outlineFile?: (filePath: string, content: string, maxLines?: number) => string | undefined;
 };
 
 export type OutputCall = { readonly callId: string; readonly tool: string };

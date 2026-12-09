@@ -6,7 +6,8 @@ import { defineTool, ToolExecutionError } from '../types.ts';
 import type { PreconditionContext } from '../types.ts';
 import { NotUtf8Error, assertReadAndUnchanged, assertSameLocation, looksBinary, readUtf8File, regularFileProblem, updateLedgerAfterWrite, sha256OfFile, statIfExists, writeFileAtomically } from './files.ts';
 import { diffOfReplacements } from './applied-diff.ts';
-import type { TextReplacement } from './applied-diff.ts';
+import { computeNormalizedReplacement, lineAtOffset } from './edit-match.ts';
+import type { EditReplacement } from './edit-match.ts';
 import { numberedLines, splitLines } from './format.ts';
 import { accessedPathOf, canonicalPathOf, resolvedPathOf, shownPath } from './paths.ts';
 import { approvalOfPreparedWrite, parsePreparedWrite, reconcileWrite } from './prepared.ts';
@@ -17,60 +18,10 @@ type EditInput = { file_path: string; old_string: string; new_string: string; re
 
 const CONTEXT_LINES = 4;
 
-type Replacement = { updated: string; firstStart: number; lastEnd: number; replaced: TextReplacement[] };
-
-const occurrencesOf = (content: string, needle: string): number[] => {
-  const found: number[] = [];
-  for (let index = content.indexOf(needle); index !== -1; index = content.indexOf(needle, index + needle.length)) found.push(index);
-  return found;
-};
-
-const replaceAt = (content: string, positions: readonly number[], oldString: string, newString: string): Replacement => {
-  let updated = '';
-  let cursor = 0;
-  let firstStart = 0;
-  let lastEnd = 0;
-  positions.forEach((position, index) => {
-    updated += content.slice(cursor, position);
-    if (index === 0) firstStart = updated.length;
-    updated += newString;
-    lastEnd = updated.length;
-    cursor = position + oldString.length;
-  });
-  updated += content.slice(cursor);
-  return { updated, firstStart, lastEnd, replaced: positions.map((position) => ({ position, length: oldString.length, text: newString })) };
-};
-
-const computeReplacement = (content: string, input: EditInput, shown: string): Replacement => {
-  let oldString = input.old_string;
-  let newString = input.new_string;
-  let positions = occurrencesOf(content, oldString);
-  if (positions.length === 0 && content.includes('\r\n')) {
-    oldString = oldString.replaceAll('\n', '\r\n');
-    newString = newString.replaceAll('\n', '\r\n');
-    positions = occurrencesOf(content, oldString);
-  }
-  if (positions.length === 0) {
-    throw new ToolExecutionError(
-      `old_string was not found in ${shown}. It must match the file exactly, including whitespace and indentation.`,
-    );
-  }
-  if (positions.length > 1 && input.replace_all !== true) {
-    throw new ToolExecutionError(`found ${positions.length} matches; add surrounding context to make old_string unique or set replace_all`);
-  }
-  return replaceAt(content, positions, oldString, newString);
-};
-
-const lineAt = (text: string, position: number): number => {
-  let line = 1;
-  for (let index = text.indexOf('\n'); index !== -1 && index < position; index = text.indexOf('\n', index + 1)) line += 1;
-  return line;
-};
-
-const snippetOf = (replacement: Replacement): string => {
+const snippetOf = (replacement: EditReplacement): string => {
   const lines = splitLines(replacement.updated);
-  const firstLine = lineAt(replacement.updated, replacement.firstStart);
-  const lastLine = lineAt(replacement.updated, Math.max(replacement.firstStart, replacement.lastEnd - 1));
+  const firstLine = lineAtOffset(replacement.updated, replacement.firstStart);
+  const lastLine = lineAtOffset(replacement.updated, Math.max(replacement.firstStart, replacement.lastEnd - 1));
   const from = Math.max(1, firstLine - CONTEXT_LINES);
   const to = Math.min(lines.length, lastLine + CONTEXT_LINES);
   return numberedLines(lines.slice(from - 1, to), from);
@@ -82,7 +33,7 @@ const editableTextOf = (files: Pick<FileSystem, 'readFile'>, file: string, shown
     throw error;
   });
 
-type PlannedEdit = { path: string; preHash: string; postHash: string; text: string; replacement: Replacement };
+type PlannedEdit = { path: string; preHash: string; postHash: string; text: string; replacement: EditReplacement };
 
 const planEdit = async (input: EditInput, ctx: PreconditionContext): Promise<PlannedEdit> => {
   if (input.old_string === '') throw new ToolExecutionError('old_string must not be empty; use Write to create or replace a file');
@@ -97,7 +48,7 @@ const planEdit = async (input: EditInput, ctx: PreconditionContext): Promise<Pla
   if (await looksBinary(ctx.files, target)) throw new ToolExecutionError(`${shown} is a binary file and cannot be edited as text`);
   const text = await editableTextOf(ctx.files, target, shown);
   const preHash = await assertReadAndUnchanged(ctx.files, ctx.session, target, shown);
-  const replacement = computeReplacement(text, input, shown);
+  const replacement = computeNormalizedReplacement(text, input, shown);
   return { path: target, preHash, postHash: sha256Hex(replacement.updated), text, replacement };
 };
 
@@ -151,7 +102,7 @@ export const editTool = defineTool<EditInput>({
       throw new ToolExecutionError(`${shown} has changed since it was last read; Read it again before modifying it`);
     }
     const original = await editableTextOf(ctx.files, plan.path, shown);
-    const replacement = computeReplacement(original, input, shown);
+    const replacement = computeNormalizedReplacement(original, input, shown);
     if (sha256Hex(replacement.updated) !== plan.postHash) throw new ToolExecutionError('Edit result does not match the prepared state');
     const warning = await writeFileAtomically({
       writer: writerChildOf(ctx),
@@ -164,9 +115,13 @@ export const editTool = defineTool<EditInput>({
       onRenamed: () => updateLedgerAfterWrite(ctx.files, ctx.session, plan.path, plan.postHash),
     });
     const diagSuffix = await postWriteDiagnosticsSuffix(ctx.lsp, plan.path, replacement.updated, ctx.session.cwd, ctx.signal);
+    const strategyNote =
+      replacement.strategy === 'trailing_whitespace' || replacement.strategy === 'indent_shifted'
+        ? `\nMatched with normalized whitespace (${replacement.strategy}).`
+        : '';
     return {
       status: 'completed',
-      output: `The file ${shown} has been updated. Here is the result of running cat -n on a snippet of the edited file:\n${snippetOf(replacement)}${warning === undefined ? '' : `\n${warning}`}${diagSuffix}`,
+      output: `The file ${shown} has been updated. Here is the result of running cat -n on a snippet of the edited file:\n${snippetOf(replacement)}${strategyNote}${warning === undefined ? '' : `\n${warning}`}${diagSuffix}`,
       files: [{ path: plan.path, sha256: plan.postHash, access: 'write' }],
       ...plan.diff,
     };

@@ -1686,16 +1686,18 @@ export const isSovereignProofReceipt = (value: unknown): value is SovereignProof
 };
 
 export type AdvisorConsultRequest = {
-  question: string;
+  question?: string;
   context?: string;
   runId?: string;
   focusFiles?: string[];
+  fromStall?: boolean;
   sovereign?: boolean;
   dryRun?: boolean;
 };
 export type AdvisorConsultResponse = {
   model: string;
   advice: string;
+  attachedFiles?: string[];
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
@@ -3030,10 +3032,11 @@ export const RUN_API_SCHEMAS = {
         context: { type: 'string', maxLength: PROMPT_TEXT_MAX_CHARS },
         runId: { type: 'string', minLength: 1 },
         focusFiles: { type: 'array', maxItems: 5, items: { type: 'string', minLength: 1 } },
+        fromStall: boolean,
         sovereign: boolean,
         dryRun: boolean,
       },
-      ['question'],
+      [],
     ),
   ),
   AdvisorConsultResponse: root(
@@ -3041,6 +3044,7 @@ export const RUN_API_SCHEMAS = {
       {
         model: string,
         advice: string,
+        attachedFiles: { type: 'array', items: string },
         inputTokens: nonNegativeInteger,
         outputTokens: nonNegativeInteger,
         totalTokens: nonNegativeInteger,

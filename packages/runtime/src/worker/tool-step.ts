@@ -1,5 +1,5 @@
 import { defaultSecuritySettings, settingsLayerOfRule } from '@momonga/config';
-import { PinnedOverflowError, formatToolOutput, formattedHeader, readersOffered } from '@momonga/context';
+import { PinnedOverflowError, formatToolOutput, formattedHeader, outlineSourceFile, readersOffered } from '@momonga/context';
 import { canonicalJson, hostPaths, isRecord, unixSocketPolicyOf, parseBoundedJson, spanValueOfJsonText } from '@momonga/foundation';
 import {
   AGENT_TOOL_NAME,
@@ -669,6 +669,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       onLeaseLost: ctx.control.noteLeaseLost,
       outputFit: ctx.outputFit,
       reconcileFit: ctx.reconcileFit,
+      outlineFile: outlineSourceFile,
       traceparentFor: (callId) => {
         const existing = spans.get(callId);
         if (existing !== undefined) return { traceparent: existing.traceparent };

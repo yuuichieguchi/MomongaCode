@@ -2004,3 +2004,25 @@ export const diffCodeGraphs = (
     cachedSymbolsReusedCount,
   };
 };
+
+/**
+ * Extracts a concise L0 symbol outline with 1-based line ranges for a single source file.
+ * Returns undefined when the file extension has no AST/structural extractor or yields no symbols.
+ */
+export const outlineSourceFile = (filePath: string, content: string, maxLines = 60): string | undefined => {
+  if (maxLines <= 0) return undefined;
+  const language = detectCodeGraphLanguage(filePath);
+  if (language === undefined) return undefined;
+  const graph = buildHierarchicalCodeGraph([{ path: filePath, content }]);
+  const mod = graph.modules[0];
+  if (mod === undefined || mod.symbols.length === 0) return undefined;
+  const formatted = mod.symbols.map((sym) => {
+    const vis = sym.exported ? 'export ' : '';
+    const sig = sym.signature.trim();
+    const header = `${vis}${sym.kind} ${sym.name} [L${sym.startLine}-L${sym.endLine}]`;
+    return sig === '' || sig === sym.name ? `- ${header}` : `- ${header}: ${sig}`;
+  });
+  if (formatted.length <= maxLines) return formatted.join('\n');
+  const kept = Math.max(1, maxLines - 1);
+  return [...formatted.slice(0, kept), `... (+${formatted.length - kept} more symbols)`].join('\n');
+};

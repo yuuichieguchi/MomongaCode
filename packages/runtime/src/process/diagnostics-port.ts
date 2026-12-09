@@ -901,9 +901,10 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
             const res = await options.workflow.consultAdvisor(
               session.id,
               {
-                question: input.question,
+                ...(input.question === undefined ? {} : { question: input.question }),
                 ...(input.context === undefined ? {} : { context: input.context }),
                 ...(input.focusFiles === undefined ? {} : { focusFiles: input.focusFiles }),
+                ...(input.fromStall === true ? { fromStall: true } : {}),
                 ...(input.sovereign === true ? { sovereign: true } : {}),
                 ...(input.dryRun === true ? { dryRun: true } : {}),
                 runId: currentRunId,
@@ -912,13 +913,17 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
             );
             const costLabel = res.costUsd === null ? '' : `, $${res.costUsd.toFixed(4)}`;
             const modeLabel = res.dryRun === true ? 'Advisor (dry-run)' : 'Advisor';
+            const filesLine =
+              res.attachedFiles !== undefined && res.attachedFiles.length > 0
+                ? `\n[Attached files: ${res.attachedFiles.join(', ')}]`
+                : '';
             const sovereignLine =
               res.sovereign === true && res.sovereignReceipt !== undefined
                 ? `\n[Sovereign Z3 ${res.sovereignReceipt.status}: ${res.sovereignReceipt.checkedConfidentialCount} confidential term(s) checked, ${res.sovereignReceipt.alphaRenamedSymbolsCount} symbol(s) alpha-renamed, ${res.sovereignReceipt.redactedLiteralsCount} literal(s) redacted, sha256=${res.sovereignReceipt.payloadSha256.slice(0, 16)}]`
                 : '';
             return {
               ok: true,
-              output: `[${modeLabel}: ${res.model} (${res.totalTokens} tok${costLabel})]${sovereignLine}\n${res.advice}`,
+              output: `[${modeLabel}: ${res.model} (${res.totalTokens} tok${costLabel})]${filesLine}${sovereignLine}\n${res.advice}`,
             };
           } catch (error) {
             return { ok: false, output: error instanceof Error ? error.message : String(error) };

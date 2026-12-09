@@ -71,7 +71,7 @@ describe('the core areas on by default (design core-on 6, test 11)', () => {
       expect(pins?.['token']).toEqual({
         cachePrefix: true,
         conciseDescriptions: true,
-        outputFormatters: ['log', 'json', 'grep', 'identicalOutput'],
+        outputFormatters: ['log', 'json', 'grep', 'test', 'identicalOutput'],
         loopGuidance: true,
         observedCapacity: true,
         deferred: [],

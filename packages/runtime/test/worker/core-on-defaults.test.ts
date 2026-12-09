@@ -9,7 +9,7 @@ import { callsStep, textStep } from './scripts.ts';
 
 const SESSION = { id: 'sess-1', cwd: '/work/a' } as unknown as Session;
 const ROOT_RUN = { id: 'run-root', parentRunId: null } as unknown as Run;
-const EVERY_FORMATTER = ['log', 'json', 'grep', 'identicalOutput'];
+const EVERY_FORMATTER = ['log', 'json', 'grep', 'test', 'identicalOutput'];
 const WORK_TOOLS = ['Echo', 'Counter', 'Write'];
 
 const defaultsEnv = async (): Promise<Env> => {

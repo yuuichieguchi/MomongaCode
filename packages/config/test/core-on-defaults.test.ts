@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_BASH_DRAIN_IDLE_MS, defaultContextSettings, defaultMemorySettings, defaultToolsSettings, loadSettings, loadUserSettings } from '@momonga/config';
 import { makeTree, projectSettingsPath, trusting, userSettingsPath, writeJson } from './helpers.ts';
 
-const EVERY_FORMATTER = ['log', 'json', 'grep', 'identicalOutput'];
+const EVERY_FORMATTER = ['log', 'json', 'grep', 'test', 'identicalOutput'];
 
 const ON_CONTEXT = {
   adaptiveBudget: true,

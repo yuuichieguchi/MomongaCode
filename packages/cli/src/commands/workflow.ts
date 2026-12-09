@@ -88,11 +88,15 @@ export const formatWorktreeResponse = (res: WorktreeActionResponse): string => {
 export const formatAdvisorResponse = (res: AdvisorConsultResponse): string => {
   const costText = res.costUsd === null ? '' : `, $${res.costUsd.toFixed(4)}`;
   const headerLabel = res.dryRun === true ? 'Advisor (dry-run)' : 'Advisor';
+  const filesText =
+    res.attachedFiles !== undefined && res.attachedFiles.length > 0
+      ? `\n[Attached files: ${res.attachedFiles.map(escapeTerminalLine).join(', ')}]`
+      : '';
   const sovereignText =
     res.sovereign === true && res.sovereignReceipt !== undefined
       ? `\n[Sovereign Z3 ${res.sovereignReceipt.status}: ${res.sovereignReceipt.checkedConfidentialCount} confidential term(s) checked, ${res.sovereignReceipt.alphaRenamedSymbolsCount} symbol(s) alpha-renamed, ${res.sovereignReceipt.redactedLiteralsCount} literal(s) redacted, sha256=${escapeTerminalLine(res.sovereignReceipt.payloadSha256.slice(0, 16))}]`
       : '';
-  return `[${headerLabel}: ${escapeTerminalLine(res.model)} (${res.totalTokens} tokens${costText})]${sovereignText}\n${res.advice}`;
+  return `[${headerLabel}: ${escapeTerminalLine(res.model)} (${res.totalTokens} tokens${costText})]${filesText}${sovereignText}\n${res.advice}`;
 };
 
 export const parseUndoScope = (raw: string | undefined): UndoScope | undefined => {
@@ -186,6 +190,7 @@ export const advisorConsultCommand = async (
   question: string,
   options: {
     sessionId?: string;
+    fromStall?: boolean;
     context?: string;
     focusFiles: readonly string[];
     sovereign?: boolean;
@@ -194,7 +199,8 @@ export const advisorConsultCommand = async (
   },
 ): Promise<number> => {
   const trimmed = question.trim();
-  if (trimmed === '') throw new UsageError('pass a question for the advisor model');
+  const fromStall = options.fromStall === true;
+  if (!fromStall && trimmed === '') throw new UsageError('pass a question for the advisor model');
   if (options.focusFiles.length > 5) throw new UsageError('at most 5 --file arguments may be attached');
   if (options.focusFiles.some((file) => file.trim() === '')) throw new UsageError('--file path must not be empty');
   return withRuntime(ports, paths, async (client) => {
@@ -202,9 +208,10 @@ export const advisorConsultCommand = async (
     const res = await client.consultAdvisor(
       sessionId,
       {
-        question: trimmed,
+        ...(trimmed === '' ? {} : { question: trimmed }),
         ...(options.context === undefined ? {} : { context: options.context }),
         ...(options.focusFiles.length === 0 ? {} : { focusFiles: [...options.focusFiles] }),
+        ...(fromStall ? { fromStall: true } : {}),
         ...(options.sovereign === true ? { sovereign: true } : {}),
         ...(options.dryRun === true ? { dryRun: true } : {}),
       },

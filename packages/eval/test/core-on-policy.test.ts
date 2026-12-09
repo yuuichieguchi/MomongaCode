@@ -101,7 +101,7 @@ describe('parsing and resolving a policy overlay (design core-on 3.2, test 7)', 
 
   it('refuses an overlay that restates every default: the candidate of the gate is the run with no overlay', () => {
     const { autoCompact: _setByEachCase, ...context } = RESOLVED_ON.context;
-    const restated = JSON.stringify({ ...RESOLVED_ON, context: { ...context, outputFormatters: ['log', 'json', 'grep', 'identicalOutput'] } });
+    const restated = JSON.stringify({ ...RESOLVED_ON, context: { ...context, outputFormatters: ['log', 'json', 'grep', 'test', 'identicalOutput'] } });
     expect(() => parsePolicyOverlay(restated, 'policy.json')).toThrow(/restate their defaults/);
   });
 

@@ -2512,6 +2512,13 @@
         ]
       },
       {
+        "name": "MAX_FAILURE_KEY_CHARS",
+        "file": "packages/runtime/src/worker/loop-detection.ts",
+        "lacks": [
+          "row"
+        ]
+      },
+      {
         "name": "LOOP_GUIDANCE_CALL_CHARS",
         "file": "packages/runtime/src/worker/loop-guidance.ts",
         "lacks": [
@@ -2708,6 +2715,20 @@
       {
         "name": "PLAN_PREVIEW_MAX_CHARS",
         "file": "packages/tools/src/builtins/plan-mode.ts",
+        "lacks": [
+          "row"
+        ]
+      },
+      {
+        "name": "MIN_BODY_BUDGET_CHARS",
+        "file": "packages/tools/src/builtins/read.ts",
+        "lacks": [
+          "row"
+        ]
+      },
+      {
+        "name": "OUTLINE_MAX_SOURCE_BYTES",
+        "file": "packages/tools/src/builtins/read.ts",
         "lacks": [
           "row"
         ]

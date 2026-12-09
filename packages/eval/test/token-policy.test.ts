@@ -38,7 +38,7 @@ const reportWith = (policy: unknown = RESOLVED_ON_POLICY, codeDigest = MAIN_CODE
   buildReportAs({ dataset, transcripts: transcripts.map((transcript) => ({ ...transcript, policy: policy as PolicyOverlay, codeDigest })), model: 'real', seed: 1 });
 
 const EVERY_KEY: PolicyOverlay = {
-  context: { cachePrefix: true, outputFormatters: ['log', 'json', 'grep', 'identicalOutput'], loopGuidance: true, observedCapacity: true },
+  context: { cachePrefix: true, outputFormatters: ['log', 'json', 'grep', 'test', 'identicalOutput'], loopGuidance: true, observedCapacity: true },
   tools: { deferral: true, conciseDescriptions: true },
   memory: { repositoryFacts: true },
 };

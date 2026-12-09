@@ -9,7 +9,7 @@ import { runShellCommand } from './shell-commands.ts';
 
 export const UNDO_USAGE = 'usage: /undo [turns] [--scope both|files|messages] [--dry-run]';
 export const FORK_USAGE = 'usage: /fork [--from-run <run-id>] [--keep-turns <n>] [--no-summary] [--name <label>] [--stay] [--dry-run]';
-export const ADVISOR_USAGE = 'usage: /advisor [--sovereign] [--dry-run] [--context <text>] [--file <path>] <question>';
+export const ADVISOR_USAGE = 'usage: /advisor [--from-stall] [--sovereign] [--dry-run] [--context <text>] [--file <path>] [question]';
 
 export const undoCommand: SlashCommand = {
   name: 'undo',
@@ -203,8 +203,8 @@ export const worktreeSlashCommand: SlashCommand = {
 
 export const advisorSlashCommand: SlashCommand = {
   name: 'advisor',
-  usage: '[--sovereign] [--dry-run] [--context <text>] [--file <path>] <question>',
-  description: 'consult the configured analysis advisor model, optionally with Z3-proved Sovereign Split-Execution',
+  usage: '[--from-stall] [--sovereign] [--dry-run] [--context <text>] [--file <path>] [question]',
+  description: 'consult the configured analysis advisor model, with optional stall escalation and Sovereign Split-Execution',
   run: async (args, context) => {
     if (context.sessions.current() === undefined) {
       context.info(NEEDS_SESSION_NOTE);
@@ -222,6 +222,7 @@ export const advisorSlashCommand: SlashCommand = {
     const focusFiles: string[] = [];
     const questionWords: string[] = [];
     let extraContext: string | undefined;
+    let fromStall = false;
     let sovereign = false;
     let dryRun = false;
     let literalAfterDoubleDash = false;
@@ -236,7 +237,9 @@ export const advisorSlashCommand: SlashCommand = {
         literalAfterDoubleDash = true;
         continue;
       }
-      if (word === '--sovereign') {
+      if (word === '--from-stall') {
+        fromStall = true;
+      } else if (word === '--sovereign') {
         sovereign = true;
       } else if (word === '--dry-run') {
         dryRun = true;
@@ -266,7 +269,7 @@ export const advisorSlashCommand: SlashCommand = {
       return;
     }
     const question = questionWords.join(' ').trim();
-    if (question === '') {
+    if (!fromStall && question === '') {
       context.info(ADVISOR_USAGE);
       return;
     }
@@ -275,13 +278,16 @@ export const advisorSlashCommand: SlashCommand = {
         ? 'proving Z3 non-interference offline (dry-run)'
         : sovereign
           ? 'proving Z3 non-interference and consulting advisor model'
-          : 'consulting advisor model';
+          : fromStall
+            ? 'escalating stall context to advisor model'
+            : 'consulting advisor model';
       const res = await context.wait(waitLabel, (signal) =>
         context.backend.consultAdvisor!(
           {
-            question,
+            ...(question === '' ? {} : { question }),
             ...(extraContext === undefined ? {} : { context: extraContext }),
             ...(focusFiles.length === 0 ? {} : { focusFiles }),
+            ...(fromStall ? { fromStall: true } : {}),
             ...(sovereign ? { sovereign: true } : {}),
             ...(dryRun ? { dryRun: true } : {}),
           },

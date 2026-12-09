@@ -16,7 +16,7 @@ const rejectedWith = async (settings: Record<string, unknown>, fragment: string 
   await expect(loadUserSettings({ planProfiles: PLAN_PROFILES, env: process.env, home: tree.home, signal: new AbortController().signal })).rejects.toThrow(fragment);
 };
 
-const DEFAULT_CONTEXT = { adaptiveBudget: true, autoCompact: true, compactAt: 70, cachePrefix: true, outputFormatters: ['log', 'json', 'grep', 'identicalOutput'], loopGuidance: true, observedCapacity: true, unboundedOutputReserve: true };
+const DEFAULT_CONTEXT = { adaptiveBudget: true, autoCompact: true, compactAt: 70, cachePrefix: true, outputFormatters: ['log', 'json', 'grep', 'test', 'identicalOutput'], loopGuidance: true, observedCapacity: true, unboundedOutputReserve: true };
 
 const ON_TOOLS = { deferral: true, conciseDescriptions: true, ripgrep: 'bundled', bash: { defaultTimeoutMs: 120_000, maxTimeoutMs: 600_000, onTimeout: 'background', backgroundTimeoutMs: 1_800_000, maxBackgroundTimeoutMs: 7_200_000, drainIdleMs: DEFAULT_BASH_DRAIN_IDLE_MS }, search: { timeoutMs: 60_000 }, operations: { timeoutMs: 120_000 } };
 
@@ -37,7 +37,7 @@ describe('token settings defaults', () => {
 describe('token settings values', () => {
   it('resolves every key the user sets', async () => {
     const settings = await resolvedWith({
-      context: { cachePrefix: true, outputFormatters: ['log', 'json', 'grep', 'identicalOutput'], loopGuidance: true, observedCapacity: true, unboundedOutputReserve: true },
+      context: { cachePrefix: true, outputFormatters: ['log', 'json', 'grep', 'test', 'identicalOutput'], loopGuidance: true, observedCapacity: true, unboundedOutputReserve: true },
       tools: { deferral: true, conciseDescriptions: true },
       memory: { repositoryFacts: true },
     });
@@ -46,7 +46,7 @@ describe('token settings values', () => {
       autoCompact: true,
       compactAt: 70,
       cachePrefix: true,
-      outputFormatters: ['log', 'json', 'grep', 'identicalOutput'],
+      outputFormatters: ['log', 'json', 'grep', 'test', 'identicalOutput'],
       loopGuidance: true,
       observedCapacity: true,
       unboundedOutputReserve: true,
