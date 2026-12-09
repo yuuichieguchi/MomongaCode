@@ -15,6 +15,7 @@ import type {
   SkillPolicySpec,
   StreamEvent,
   VigilTraceCondition,
+  CodeGraphOracleViolationView,
 } from '@momonga/protocol';
 import type { AgentStateView, MemoryView, ModelQuote, PermissionMode, RuleVerdict, TargetAnswers } from '@momonga/protocol';
 
@@ -168,6 +169,37 @@ export type SessionMessagingPort = {
 };
 
 export type DiagnosticsSet = { tools: readonly AnyTool[] };
+
+export type CodeGraphOracleStopGateResult =
+  | { readonly kind: 'passed'; readonly activeRulesCount: number }
+  | { readonly kind: 'skipped'; readonly reason: 'warming_up' | 'no_active_rules' | 'non_git' }
+  | {
+      readonly kind: 'rejected_rolled_back';
+      readonly violations: readonly CodeGraphOracleViolationView[];
+      readonly revertedCount: number;
+      readonly attempt: number;
+      readonly maxAttempts: number;
+    }
+  | {
+      readonly kind: 'exhausted';
+      readonly violations: readonly CodeGraphOracleViolationView[];
+      readonly attempt: number;
+      readonly maxAttempts: number;
+    };
+
+export type CodeGraphOraclePort = {
+  checkStopGate(
+    input: {
+      readonly runId: string;
+      readonly cwd: string;
+      readonly priorRejections: number;
+      readonly maxRetries: number;
+      readonly sinceSeq: number;
+      readonly hasNewEdits: boolean;
+    },
+    signal: AbortSignal,
+  ): Promise<CodeGraphOracleStopGateResult>;
+};
 
 export type DiagnosticsPort = {
   load(session: Session, runId: string, signal: AbortSignal): Promise<DiagnosticsSet>;

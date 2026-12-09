@@ -1196,6 +1196,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           governance: governancePort,
           sessionMessaging: sessionMessagingPort,
           diagnostics: diagnosticsPort,
+          codeGraphOracle: { checkStopGate: (input, signal) => workflowService.checkStopGateOracles(input, signal) },
           agents: agentsPort,
           agentSessions,
           tools: toolRuntime.port,

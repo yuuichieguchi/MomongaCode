@@ -504,7 +504,7 @@ export { CLIENT_ID_HEADER, CLIENT_KINDS, CLIENT_SOURCES, CLIENT_STARTED_AT_PATTE
 export type { AttachClientRequest, ClientKind, ClientSource, DetachClientRequest, MoveClientRequest, SessionEndReason } from './run-api.ts';
 export { BUILT_IN_AGENT_SCOPE, PERSON_CAPABILITY_HEADER, SURFACE_HEADER, COMPLETION_DECLARATION_SCHEMA, MANDATE_BUDGET_SCHEMA, MANDATE_SCOPE_SCHEMA, CLIENT_ATTACHED_EVENT, DAEMON_CURRENT_EVENT, DAEMON_STOPPING_EVENT, STREAM_FAILED_EVENT, EVENT_TYPES, RUN_API_SCHEMAS, SESSION_SANDBOX_NETWORKS, MAX_APPROVAL_TTL_MS, MAX_MANDATE_TIME_MS, MAX_RUN_TIMEOUT_MS, PROMPT_BODY_MAX_BYTES, PROMPT_IMAGE_MAX_BYTES, base64ByteLength, isOpaqueEvent, PATTERN_RULES, runApiSchemaName, toPublicRunEvent, MODEL_COST_SCHEMA } from './run-api.ts';
 export type { ClientAttachedFrame, DaemonCurrentFrame, SessionSummariesResponse, SessionSummaryActivity, SessionSummaryView, StreamFailedFrame } from './run-api.ts';
-export { CODE_GRAPH_SYMBOL_CHANGES, CODE_GRAPH_SYMBOL_KINDS, CODE_GRAPH_SYMBOL_SOURCES, INBOX_WITHDRAW_OUTCOMES, JOB_WATCH_OUTCOMES, MCP_AUTHORIZATION_STATUSES, MCP_AUTH_STATES, MCP_REAP_REASONS, MODEL_KINDS, SOVEREIGN_PROOF_STATUSES, UNDO_FILE_ACTIONS, UNDO_SCOPES, WORKTREE_ACTIONS, attachmentSummaryOf, isSovereignProofReceipt, modelKindOf } from './run-api.ts';
+export { CODE_GRAPH_ORACLE_ACTIONS, CODE_GRAPH_ORACLE_KINDS, CODE_GRAPH_ORACLE_LIFECYCLES, CODE_GRAPH_ORACLE_ORIGINS, CODE_GRAPH_ORACLE_STORE_FORMAT, CODE_GRAPH_SYMBOL_CHANGES, CODE_GRAPH_SYMBOL_KINDS, CODE_GRAPH_SYMBOL_SOURCES, INBOX_WITHDRAW_OUTCOMES, JOB_WATCH_OUTCOMES, MCP_AUTHORIZATION_STATUSES, MCP_AUTH_STATES, MCP_REAP_REASONS, MODEL_KINDS, SOVEREIGN_PROOF_STATUSES, UNDO_FILE_ACTIONS, UNDO_SCOPES, WORKTREE_ACTIONS, attachmentSummaryOf, isSovereignProofReceipt, modelKindOf } from './run-api.ts';
 export type { AttachmentSummary, InboxAddResponse, InboxResponse, InboxWithdrawOutcome, InboxWithdrawResponse, ModelKind, UserShellFrame, UserShellPendingResponse, UserShellRequest, CompactSessionRequest, CarriedScreen, SessionScreen, MarkWarningsShownRequest, MarkWarningsShownResponse, StartWarningsResponse, CloseTerminalResponse, OpenTerminalRequest, OpenTerminalResponse, TerminalResponse, TerminalsResponse, TerminalView } from './run-api.ts';
 export type {
   AdvisorConsultRequest,
@@ -515,12 +515,26 @@ export type {
   CodeGraphEdgeView,
   CodeGraphModuleView,
   CodeGraphMutatedSymbolView,
+  CodeGraphOracleAction,
+  CodeGraphOracleKind,
+  CodeGraphOracleLifecycle,
+  CodeGraphOracleOrigin,
+  CodeGraphOracleRuleView,
+  CodeGraphOracleViolationView,
   CodeGraphRequest,
   CodeGraphResponse,
   CodeGraphSymbolChange,
   CodeGraphSymbolKind,
   CodeGraphSymbolSource,
   CodeGraphSymbolView,
+  OracleCheckRequest,
+  OracleCheckResponse,
+  OracleEvolveRequest,
+  OracleEvolveResponse,
+  OracleListRequest,
+  OracleListResponse,
+  OracleMutateRequest,
+  OracleMutateResponse,
   JobView,
   JobsResponse,
   JobWatchOutcome,
@@ -1071,6 +1085,7 @@ export {
   MEMORY_SEARCH_TOOL_NAME,
   MEMORY_VERIFY_TOOL_NAME,
   OPERATION_RULE_TOOLS,
+  ORACLE_CHECK_TOOL_NAME,
   PATH_TOOL_NAMES,
   POLICY_VERIFY_TOOL_NAME,
   POWERSHELL_TOOL_NAME,

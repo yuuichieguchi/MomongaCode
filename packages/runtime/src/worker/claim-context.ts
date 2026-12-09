@@ -77,4 +77,13 @@ export type ClaimContext = {
 
 export type MeasuringWaits = { state: string; elapsedSeconds: number; stalls: number };
 
-export type RunMemory = { streak: number; interruptions: number; deadlineAt: number; narrowingsNoticed: Set<string>; measuring?: MeasuringWaits };
+export type RunMemory = {
+  streak: number;
+  interruptions: number;
+  deadlineAt: number;
+  narrowingsNoticed: Set<string>;
+  measuring?: MeasuringWaits;
+  oracleRejections?: number;
+  oracleLastRevertedSeq?: number;
+  oracleLastMutationSeq?: number;
+};

@@ -1734,6 +1734,101 @@ export type CodeGraphSymbolSource = (typeof CODE_GRAPH_SYMBOL_SOURCES)[number];
 export const CODE_GRAPH_SYMBOL_CHANGES = ['added', 'removed', 'signature_changed', 'body_changed'] as const;
 export type CodeGraphSymbolChange = (typeof CODE_GRAPH_SYMBOL_CHANGES)[number];
 
+export const CODE_GRAPH_ORACLE_KINDS = ['co_change', 'forbid_edge', 'impact_verified'] as const;
+export type CodeGraphOracleKind = (typeof CODE_GRAPH_ORACLE_KINDS)[number];
+export const CODE_GRAPH_ORACLE_LIFECYCLES = ['candidate', 'active', 'demoted'] as const;
+export type CodeGraphOracleLifecycle = (typeof CODE_GRAPH_ORACLE_LIFECYCLES)[number];
+export const CODE_GRAPH_ORACLE_ORIGINS = ['git_history', 'failure_trace'] as const;
+export type CodeGraphOracleOrigin = (typeof CODE_GRAPH_ORACLE_ORIGINS)[number];
+export const CODE_GRAPH_ORACLE_ACTIONS = ['override', 'restore'] as const;
+export type CodeGraphOracleAction = (typeof CODE_GRAPH_ORACLE_ACTIONS)[number];
+export const CODE_GRAPH_ORACLE_STORE_FORMAT = 'momonga-codegraph-oracles/1' as const;
+
+export type CodeGraphOracleRuleView = {
+  id: string;
+  kind: CodeGraphOracleKind;
+  lifecycle: CodeGraphOracleLifecycle;
+  origin: CodeGraphOracleOrigin;
+  supportCount: number;
+  falsePositiveCount: number;
+  overrideCount: number;
+  sourcePrefix?: string;
+  targetPath?: string;
+  requireExportedSignatureChange?: boolean;
+  fromPrefix?: string;
+  toPrefix?: string;
+  scopePrefix?: string;
+};
+
+export type CodeGraphOracleViolationView = {
+  ruleId: string;
+  kind: CodeGraphOracleKind;
+  message: string;
+  affectedPaths: string[];
+};
+
+export type OracleListRequest = {
+  cwd: string;
+};
+
+export type OracleListResponse = {
+  root: string;
+  storePath: string;
+  rules: CodeGraphOracleRuleView[];
+  activeCount: number;
+  demotedCount: number;
+  candidateCount: number;
+  summary: string;
+};
+
+export type OracleEvolveRequest = {
+  cwd: string;
+  maxCommits?: number;
+  maxFiles?: number;
+  dryRun?: boolean;
+};
+
+export type OracleEvolveResponse = {
+  root: string;
+  storePath: string;
+  dryRun: boolean;
+  commitsScanned: number;
+  candidatesMined: number;
+  promotedCount: number;
+  demotedCount: number;
+  rules: CodeGraphOracleRuleView[];
+  summary: string;
+};
+
+export type OracleCheckRequest = {
+  cwd: string;
+  sinceHead?: boolean;
+  maxFiles?: number;
+  includeInactive?: boolean;
+};
+
+export type OracleCheckResponse = {
+  root: string;
+  passed: boolean;
+  activeRulesCount: number;
+  violations: CodeGraphOracleViolationView[];
+  delta: CodeGraphDeltaView | null;
+  summary: string;
+};
+
+export type OracleMutateRequest = {
+  cwd: string;
+  ruleId: string;
+  action: CodeGraphOracleAction;
+};
+
+export type OracleMutateResponse = {
+  root: string;
+  storePath: string;
+  rule: CodeGraphOracleRuleView;
+  summary: string;
+};
+
 export type CodeGraphSymbolView = {
   id: string;
   name: string;
@@ -2133,6 +2228,63 @@ export type MarkWarningsShownResponse = { shown: string[] };
 export type StartWarningsResponse = { shown: { message: string; asked: boolean }[] };
 
 const carriedScreen = closed({ carry: { type: 'string', minLength: 1 } }, ['carry']);
+
+const codeGraphDeltaViewSchema = nullable(
+  closed(
+    {
+      baselineLabel: string,
+      addedModules: { type: 'array', items: string },
+      removedModules: { type: 'array', items: string },
+      modifiedModules: { type: 'array', items: string },
+      unchangedModulesCount: nonNegativeInteger,
+      mutatedSymbols: {
+        type: 'array',
+        items: closed(
+          {
+            modulePath: string,
+            symbolName: string,
+            kind: enumOf(CODE_GRAPH_SYMBOL_KINDS),
+            exported: boolean,
+            change: enumOf(CODE_GRAPH_SYMBOL_CHANGES),
+          },
+          ['modulePath', 'symbolName', 'kind', 'exported', 'change'],
+        ),
+      },
+      impactedModules: { type: 'array', items: string },
+      cachedSymbolsReusedCount: nonNegativeInteger,
+    },
+    ['baselineLabel', 'addedModules', 'removedModules', 'modifiedModules', 'unchangedModulesCount', 'mutatedSymbols', 'impactedModules', 'cachedSymbolsReusedCount'],
+  ),
+);
+
+const codeGraphOracleRuleViewSchema = closed(
+  {
+    id: string,
+    kind: enumOf(CODE_GRAPH_ORACLE_KINDS),
+    lifecycle: enumOf(CODE_GRAPH_ORACLE_LIFECYCLES),
+    origin: enumOf(CODE_GRAPH_ORACLE_ORIGINS),
+    supportCount: nonNegativeInteger,
+    falsePositiveCount: nonNegativeInteger,
+    overrideCount: nonNegativeInteger,
+    sourcePrefix: string,
+    targetPath: string,
+    requireExportedSignatureChange: boolean,
+    fromPrefix: string,
+    toPrefix: string,
+    scopePrefix: string,
+  },
+  ['id', 'kind', 'lifecycle', 'origin', 'supportCount', 'falsePositiveCount', 'overrideCount'],
+);
+
+const codeGraphOracleViolationViewSchema = closed(
+  {
+    ruleId: string,
+    kind: enumOf(CODE_GRAPH_ORACLE_KINDS),
+    message: string,
+    affectedPaths: { type: 'array', items: string },
+  },
+  ['ruleId', 'kind', 'message', 'affectedPaths'],
+);
 
 export const RUN_API_SCHEMAS = {
   AttachClientRequest: root(
@@ -3182,37 +3334,98 @@ export const RUN_API_SCHEMAS = {
             ['from', 'to', 'specifier', 'resolved', 'symbols'],
           ),
         },
-        delta: nullable(
-          closed(
-            {
-              baselineLabel: string,
-              addedModules: { type: 'array', items: string },
-              removedModules: { type: 'array', items: string },
-              modifiedModules: { type: 'array', items: string },
-              unchangedModulesCount: nonNegativeInteger,
-              mutatedSymbols: {
-                type: 'array',
-                items: closed(
-                  {
-                    modulePath: string,
-                    symbolName: string,
-                    kind: enumOf(CODE_GRAPH_SYMBOL_KINDS),
-                    exported: boolean,
-                    change: enumOf(CODE_GRAPH_SYMBOL_CHANGES),
-                  },
-                  ['modulePath', 'symbolName', 'kind', 'exported', 'change'],
-                ),
-              },
-              impactedModules: { type: 'array', items: string },
-              cachedSymbolsReusedCount: nonNegativeInteger,
-            },
-            ['baselineLabel', 'addedModules', 'removedModules', 'modifiedModules', 'unchangedModulesCount', 'mutatedSymbols', 'impactedModules', 'cachedSymbolsReusedCount'],
-          ),
-        ),
+        delta: codeGraphDeltaViewSchema,
         skeleton: nullable(string),
         summary: string,
       },
       ['root', 'graphDigest', 'scannedFilesCount', 'totalSymbolsCount', 'exportedSymbolsCount', 'edgesCount', 'rawBytes', 'skeletonBytes', 'estimatedRawTokens', 'estimatedSkeletonTokens', 'tokenReductionRatio', 'modules', 'edges', 'delta', 'skeleton', 'summary'],
+    ),
+  ),
+  OracleListRequest: root(closed({ cwd: { type: 'string', minLength: 1 } }, ['cwd'])),
+  OracleListResponse: root(
+    closed(
+      {
+        root: string,
+        storePath: string,
+        rules: { type: 'array', items: codeGraphOracleRuleViewSchema },
+        activeCount: nonNegativeInteger,
+        demotedCount: nonNegativeInteger,
+        candidateCount: nonNegativeInteger,
+        summary: string,
+      },
+      ['root', 'storePath', 'rules', 'activeCount', 'demotedCount', 'candidateCount', 'summary'],
+    ),
+  ),
+  OracleEvolveRequest: root(
+    closed(
+      {
+        cwd: { type: 'string', minLength: 1 },
+        maxCommits: boundedInteger(2, 100),
+        maxFiles: boundedInteger(1, 2000),
+        dryRun: boolean,
+      },
+      ['cwd'],
+    ),
+  ),
+  OracleEvolveResponse: root(
+    closed(
+      {
+        root: string,
+        storePath: string,
+        dryRun: boolean,
+        commitsScanned: nonNegativeInteger,
+        candidatesMined: nonNegativeInteger,
+        promotedCount: nonNegativeInteger,
+        demotedCount: nonNegativeInteger,
+        rules: { type: 'array', items: codeGraphOracleRuleViewSchema },
+        summary: string,
+      },
+      ['root', 'storePath', 'dryRun', 'commitsScanned', 'candidatesMined', 'promotedCount', 'demotedCount', 'rules', 'summary'],
+    ),
+  ),
+  OracleCheckRequest: root(
+    closed(
+      {
+        cwd: { type: 'string', minLength: 1 },
+        sinceHead: boolean,
+        maxFiles: boundedInteger(1, 2000),
+        includeInactive: boolean,
+      },
+      ['cwd'],
+    ),
+  ),
+  OracleCheckResponse: root(
+    closed(
+      {
+        root: string,
+        passed: boolean,
+        activeRulesCount: nonNegativeInteger,
+        violations: { type: 'array', items: codeGraphOracleViolationViewSchema },
+        delta: codeGraphDeltaViewSchema,
+        summary: string,
+      },
+      ['root', 'passed', 'activeRulesCount', 'violations', 'delta', 'summary'],
+    ),
+  ),
+  OracleMutateRequest: root(
+    closed(
+      {
+        cwd: { type: 'string', minLength: 1 },
+        ruleId: { type: 'string', minLength: 1 },
+        action: enumOf(CODE_GRAPH_ORACLE_ACTIONS),
+      },
+      ['cwd', 'ruleId', 'action'],
+    ),
+  ),
+  OracleMutateResponse: root(
+    closed(
+      {
+        root: string,
+        storePath: string,
+        rule: codeGraphOracleRuleViewSchema,
+        summary: string,
+      },
+      ['root', 'storePath', 'rule', 'summary'],
     ),
   ),
   ...INSPECTOR_REQUEST_SCHEMAS,

@@ -1,5 +1,5 @@
 import { isAgentAccountsResponse, malformedAnswerText } from './gateway-client.ts';
-import type { AdvisorConsultRequest, AdvisorConsultResponse, CodeGraphRequest, CodeGraphResponse, CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, JobWatchRequest, JobWatchResponse, LspStatusView, McpQuotaStatusResponse, McpReapRequest, McpReapResponse, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
+import type { AdvisorConsultRequest, AdvisorConsultResponse, CodeGraphRequest, CodeGraphResponse, CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, JobWatchRequest, JobWatchResponse, LspStatusView, McpQuotaStatusResponse, McpReapRequest, McpReapResponse, OracleCheckRequest, OracleCheckResponse, OracleEvolveRequest, OracleEvolveResponse, OracleListRequest, OracleListResponse, OracleMutateRequest, OracleMutateResponse, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -85,6 +85,10 @@ import {
   checkAdvisorConsult,
   checkJobWatch,
   checkCodeGraph,
+  checkOracleList,
+  checkOracleEvolve,
+  checkOracleCheck,
+  checkOracleMutate,
 } from './contract.ts';
 import type { CliClock } from '../ports.ts';
 import { UsageError } from '../usage-error.ts';
@@ -319,6 +323,10 @@ export type RuntimeClient = {
   consultAdvisor(sessionId: string, request: AdvisorConsultRequest, signal?: AbortSignal): Promise<AdvisorConsultResponse>;
   watchJob(sessionId: string, jobId: string, request: JobWatchRequest, signal?: AbortSignal): Promise<JobWatchResponse>;
   codeGraph(request: CodeGraphRequest, signal?: AbortSignal): Promise<CodeGraphResponse>;
+  listOracles(request: OracleListRequest, signal?: AbortSignal): Promise<OracleListResponse>;
+  evolveOracles(request: OracleEvolveRequest, signal?: AbortSignal): Promise<OracleEvolveResponse>;
+  checkOracles(request: OracleCheckRequest, signal?: AbortSignal): Promise<OracleCheckResponse>;
+  mutateOracle(request: OracleMutateRequest, signal?: AbortSignal): Promise<OracleMutateResponse>;
   guidelines(): Promise<GuidelinesResponse>;
   adoptGuideline(request: AdoptGuidelineRequest): Promise<GuidelineView>;
   rollbackGuideline(version: number): Promise<GuidelineView>;
@@ -1463,6 +1471,26 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
       const path = '/v1/code-graph';
       const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
       return checkCodeGraph(body, `POST ${path}`);
+    },
+    listOracles: async (request, signal) => {
+      const path = '/v1/oracles/list';
+      const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkOracleList(body, `POST ${path}`);
+    },
+    evolveOracles: async (request, signal) => {
+      const path = '/v1/oracles/evolve';
+      const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkOracleEvolve(body, `POST ${path}`);
+    },
+    checkOracles: async (request, signal) => {
+      const path = '/v1/oracles/check';
+      const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkOracleCheck(body, `POST ${path}`);
+    },
+    mutateOracle: async (request, signal) => {
+      const path = '/v1/oracles/mutate';
+      const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return checkOracleMutate(body, `POST ${path}`);
     },
     guidelines,
     adoptGuideline,

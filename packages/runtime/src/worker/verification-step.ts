@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { DEFAULT_ORACLE_MAX_RETRIES } from '@momonga/context';
 import { ABANDON_KILL_GRACE_MS, newCallId, reapMarkedProcesses } from '@momonga/foundation';
 import { NO_CHECK_DECLARED_CODE, VERIFICATION_FEEDBACK_PREFIX, conditionOwed, failureBeforeRound, guiE2eSpecPathOf, isGuiE2eCondition, openRoundOf } from '@momonga/protocol';
 import type { ConditionResult, PinnedCondition, RunEventPayload, VerificationOutcome } from '@momonga/protocol';
@@ -323,7 +324,79 @@ const verifyCompletion = async (ctx: ClaimContext): Promise<'proceed' | Flow> =>
   return decided.value;
 };
 
+const runCodeGraphOracleGate = async (ctx: ClaimContext): Promise<'proceed' | Flow> => {
+  const port = ctx.options.codeGraphOracle;
+  const { lastMutationSeq } = ctx.journal.state;
+  if (port === undefined || lastMutationSeq === 0) return 'proceed';
+
+  const session = ctx.options.store.getSession(ctx.run.sessionId);
+  if (session === undefined) return 'proceed';
+
+  const priorRejections = ctx.memory.oracleRejections ?? 0;
+  const sinceSeq = ctx.memory.oracleLastRevertedSeq ?? 0;
+  const hasNewEdits = lastMutationSeq > (ctx.memory.oracleLastMutationSeq ?? 0);
+
+  const outcome = await port.checkStopGate(
+    {
+      runId: ctx.run.id,
+      cwd: session.cwd,
+      priorRejections,
+      maxRetries: DEFAULT_ORACLE_MAX_RETRIES,
+      sinceSeq,
+      hasNewEdits,
+    },
+    ctx.control.signal,
+  );
+
+  if (outcome.kind === 'passed' || outcome.kind === 'skipped') {
+    return 'proceed';
+  }
+
+  if (outcome.kind === 'rejected_rolled_back') {
+    ctx.memory.oracleRejections = priorRejections + 1;
+    ctx.memory.oracleLastMutationSeq = lastMutationSeq;
+    const kinds = [...new Set(outcome.violations.map((v) => v.kind))].join(', ');
+    const firstMsg = outcome.violations[0]?.message ?? 'CodeGraph oracle violation';
+    ctx.journal.append([
+      {
+        type: 'notice',
+        level: 'warning',
+        code: 'codegraph_oracle_rejected',
+        message: `Oracle rejected (${kinds}): ${firstMsg} — rolled back ${outcome.revertedCount} file(s) (attempt ${outcome.attempt}/${outcome.maxAttempts})`,
+      },
+      {
+        type: 'user.message',
+        synthetic: 'completion_feedback',
+        text: [
+          `${VERIFICATION_FEEDBACK_PREFIX}CodeGraph Stage 1 oracle check failed, and this attempt's edits were rolled back to the clean pre-attempt workspace baseline (attempt ${outcome.attempt}/${outcome.maxAttempts}).`,
+          'Re-apply a complete fix that satisfies every oracle rule below:',
+          ...outcome.violations.map((v) => `- ${v.message}`),
+        ].join('\n'),
+      },
+    ]);
+    ctx.memory.oracleLastRevertedSeq = ctx.journal.state.lastSeq;
+    return 'continue';
+  }
+
+  const ruleList = outcome.violations.map((v) => v.ruleId).join(', ');
+  ctx.journal.append([
+    {
+      type: 'notice',
+      level: 'warning',
+      code: 'codegraph_oracle_exhausted',
+      message: [
+        `CodeGraph oracle verification failed after ${outcome.attempt}/${outcome.maxAttempts} attempt(s):`,
+        ...outcome.violations.map((v) => `- ${v.message}`),
+        `Run /oracle override <rule-id> (${ruleList}) if this structural change is intentional.`,
+      ].join('\n'),
+    },
+  ]);
+  return stopped(ctx, 'conditions_unmet');
+};
+
 export const stopGate = async (ctx: ClaimContext): Promise<'allow' | Flow> => {
+  const oracle = await runCodeGraphOracleGate(ctx);
+  if (oracle !== 'proceed') return oracle;
   const verified = await verifyCompletion(ctx);
   return verified === 'proceed' ? runStopHooks(ctx) : verified;
 };

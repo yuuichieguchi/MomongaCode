@@ -94,6 +94,10 @@ const createStubDiagnosticsPort = (): { port: DiagnosticsPort; calls: string[] }
       calls.push(`CodeGraph:sinceHead=${String(input.sinceHead === true)}`);
       return { ok: true, output: 'graph summary' };
     },
+    oracleCheck: async (input) => {
+      calls.push(`OracleCheck:sinceHead=${String(input.sinceHead !== false)}`);
+      return { ok: true, output: 'oracle summary' };
+    },
   };
   return {
     calls,

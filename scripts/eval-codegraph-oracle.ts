@@ -142,6 +142,22 @@ const callOllamaChat = async (
   };
 };
 
+const unloadOllamaModel = async (ollamaUrl: string, model: string): Promise<void> => {
+  try {
+    const res = await fetch(`${ollamaUrl}/api/generate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ model, keep_alive: 0, stream: false }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      console.error(`Warning: failed to unload Ollama model ${model} (${res.status})`);
+    }
+  } catch (error) {
+    console.error(`Warning: failed to unload Ollama model ${model}:`, error);
+  }
+};
+
 const main = async (): Promise<void> => {
   const opts = parseArgs(process.argv.slice(2));
   const selectedTasks = opts.taskIds === null
@@ -162,18 +178,23 @@ const main = async (): Promise<void> => {
     nowMs: () => Date.now(),
   };
 
-  const report = await runCodeGraphOracleExperiment(ports, {
-    model: opts.model,
-    tasks: selectedTasks,
-    arms: opts.arms,
-    maxAttempts: opts.maxAttempts,
-    onOutcome: (o) => {
-      const status = o.strictPassed ? 'STRICT_PASS' : o.falseDone ? 'FALSE_DONE' : 'FAIL';
-      console.error(
-        `[${o.taskId}][${o.arm}] ${status} attempts=${o.attempts} stage1=${o.stage1Rejections} parseErr=${o.editParseFailures} tokens=${o.promptTokens + o.completionTokens} ms=${o.elapsedMs}`,
-      );
-    },
-  });
+  let report;
+  try {
+    report = await runCodeGraphOracleExperiment(ports, {
+      model: opts.model,
+      tasks: selectedTasks,
+      arms: opts.arms,
+      maxAttempts: opts.maxAttempts,
+      onOutcome: (o) => {
+        const status = o.strictPassed ? 'STRICT_PASS' : o.falseDone ? 'FALSE_DONE' : 'FAIL';
+        console.error(
+          `[${o.taskId}][${o.arm}] ${status} attempts=${o.attempts} stage1=${o.stage1Rejections} parseErr=${o.editParseFailures} tokens=${o.promptTokens + o.completionTokens} ms=${o.elapsedMs}`,
+        );
+      },
+    });
+  } finally {
+    await unloadOllamaModel(opts.ollamaUrl, opts.model);
+  }
 
   const markdown = formatCodeGraphOracleReport(report);
   console.log(markdown);

@@ -365,6 +365,7 @@ export type {
   DiagnosticsToolsOptions,
   McpInspectInput,
   MemoryVerifyInput,
+  OracleCheckInput,
   PolicyVerifyInput,
   SandboxCheckInput,
   SessionForkInput,

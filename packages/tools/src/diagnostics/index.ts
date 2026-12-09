@@ -6,6 +6,7 @@ import {
   MCP_INSPECT_TOOL_NAME,
   MCP_REAP_REASONS,
   MEMORY_VERIFY_TOOL_NAME,
+  ORACLE_CHECK_TOOL_NAME,
   PERMISSION_MODES,
   POLICY_VERIFY_TOOL_NAME,
   SANDBOX_CHECK_TOOL_NAME,
@@ -113,6 +114,12 @@ export type CodeGraphInput = {
   useLsp?: boolean;
 };
 
+export type OracleCheckInput = {
+  sinceHead?: boolean;
+  maxFiles?: number;
+  includeInactive?: boolean;
+};
+
 export type DiagnosticsToolResult = {
   readonly ok: boolean;
   readonly output: string;
@@ -134,6 +141,7 @@ export type DiagnosticsToolPort = {
   mcpInspect(input: McpInspectInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   advisorConsult(input: AdvisorConsultInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   codeGraph(input: CodeGraphInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
+  oracleCheck(input: OracleCheckInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
 };
 
 export type DiagnosticsToolsOptions = {
@@ -774,6 +782,50 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     },
     execute: async (input, ctx) => {
       const res = await port.codeGraph(input, ctx.signal);
+      return { status: res.ok ? 'completed' : 'failed', output: res.output };
+    },
+  }),
+
+  defineTool<OracleCheckInput>({
+    name: ORACLE_CHECK_TOOL_NAME,
+    tier: 'optional',
+    deferByDefault: true,
+    kind: 'read',
+    sideEffect: 'read_only',
+    description:
+      'Evaluates the stored evolving CodeGraph structural oracle rules (.momonga/oracles.json) against the current workspace and git HEAD baseline, reporting any co-change contract omissions, forbidden layer import edges, or caller signature arity mismatches without modifying files.',
+    conciseDescription: 'Checks evolving CodeGraph structural oracles against the workspace.',
+    conciseParameterDescriptions: {
+      sinceHead: 'Compare against git HEAD',
+      maxFiles: 'Max source files to scan',
+      includeInactive: 'Include demoted or candidate rules',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sinceHead: {
+          type: 'boolean',
+          description: 'When true (default), compare workspace changes against git HEAD',
+        },
+        maxFiles: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2000,
+          description: 'Maximum number of source files to scan (default: 200)',
+        },
+        includeInactive: {
+          type: 'boolean',
+          description: 'When true, also evaluate candidate and demoted rules in read-only dry-run mode',
+        },
+      },
+      additionalProperties: false,
+    },
+    timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
+    title: (input) => `OracleCheck${input.includeInactive ? ' --include-inactive' : ''}`,
+    locations: () => [],
+    subject: () => ({ kind: 'none', tool: ORACLE_CHECK_TOOL_NAME }),
+    execute: async (input, ctx) => {
+      const res = await port.oracleCheck(input, ctx.signal);
       return { status: res.ok ? 'completed' : 'failed', output: res.output };
     },
   }),

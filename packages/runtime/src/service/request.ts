@@ -83,7 +83,11 @@ type RequestSchemaName =
   | 'McpReapRequest'
   | 'AdvisorConsultRequest'
   | 'JobWatchRequest'
-  | 'CodeGraphRequest';
+  | 'CodeGraphRequest'
+  | 'OracleListRequest'
+  | 'OracleEvolveRequest'
+  | 'OracleCheckRequest'
+  | 'OracleMutateRequest';
 
 const requestValidator = (schema: JsonSchema): ProductValidator<unknown> => defineProductSchema(`run-api/${runApiSchemaName(schema)}`, schema);
 
@@ -125,6 +129,10 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   AdvisorConsultRequest: requestValidator(RUN_API_SCHEMAS.AdvisorConsultRequest),
   JobWatchRequest: requestValidator(RUN_API_SCHEMAS.JobWatchRequest),
   CodeGraphRequest: requestValidator(RUN_API_SCHEMAS.CodeGraphRequest),
+  OracleListRequest: requestValidator(RUN_API_SCHEMAS.OracleListRequest),
+  OracleEvolveRequest: requestValidator(RUN_API_SCHEMAS.OracleEvolveRequest),
+  OracleCheckRequest: requestValidator(RUN_API_SCHEMAS.OracleCheckRequest),
+  OracleMutateRequest: requestValidator(RUN_API_SCHEMAS.OracleMutateRequest),
 };
 
 export const JSON_MEDIA_TYPES = ['application/json'] as const;

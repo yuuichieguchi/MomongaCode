@@ -2,16 +2,27 @@ import path from 'node:path';
 import { DEFAULT_MCP_IDLE_REAP_MS, DEFAULT_MCP_MAX_MEMORY_MB } from '@momonga/config';
 import {
   DEFAULT_CODE_GRAPH_MAX_FILES,
+  DEFAULT_ORACLE_MAX_COMMITS,
   MAX_CODE_GRAPH_FILE_BYTES,
   SUPPORTED_CODE_GRAPH_LANGUAGES,
+  backtestAndPromoteOracles,
   buildHierarchicalCodeGraph,
   detectCodeGraphLanguage,
   diffCodeGraphs,
+  encodeOracleStoreFile,
+  evaluateOracles,
   formatTestOutput,
+  mergeOracleRules,
+  mineOracleCandidatesFromHistory,
   normalizeGraphPath,
   outlineSourceFile,
+  parseOracleStoreFile,
+  recordOracleOverride,
+  restoreOracleRule,
+  ruleToView,
+  violationToView,
 } from '@momonga/context';
-import type { CodeGraphSourceFile, ExternalLspSymbol } from '@momonga/context';
+import type { CodeGraphSourceFile, ExternalLspSymbol, GraphOracleRule, HistoricalCommit } from '@momonga/context';
 import {
   DEFAULT_STOP_VALUES,
   MINIMAL_CHILD_PATH,
@@ -58,6 +69,14 @@ import type {
   McpServerQuotaView,
   ModelViews,
   MomongaResponseExtension,
+  OracleCheckRequest,
+  OracleCheckResponse,
+  OracleEvolveRequest,
+  OracleEvolveResponse,
+  OracleListRequest,
+  OracleListResponse,
+  OracleMutateRequest,
+  OracleMutateResponse,
   SessionForkRequest,
   SessionForkResponse,
   SessionUndoRequest,
@@ -88,6 +107,7 @@ import { billedDetailOf, carriesOutput, terminalResultOf } from '../worker/model
 import type { ModelResult } from '../worker/model-stream.ts';
 import { defaultSovereignDeclassifyVerifier } from '../process/rule-verifier.ts';
 import type { SovereignDeclassifyVerifier } from '../process/rule-verifier.ts';
+import type { CodeGraphOracleStopGateResult } from '../ports.ts';
 import type { RunServiceDefaults } from './app.ts';
 import { ApiError, conflict, invalidRequest, notFound, serviceUnavailable } from './errors.ts';
 import type { RunNotifier } from './notifier.ts';
@@ -147,6 +167,21 @@ export type WorkflowService = {
   consultAdvisor(sessionId: string, request: AdvisorConsultRequest, signal: AbortSignal): Promise<AdvisorConsultResponse>;
   watchJob(sessionId: string, jobId: string, request: JobWatchRequest, signal: AbortSignal): Promise<JobWatchResponse>;
   buildCodeGraph(request: CodeGraphRequest, signal: AbortSignal): Promise<CodeGraphResponse>;
+  listOracles(request: OracleListRequest, signal: AbortSignal): Promise<OracleListResponse>;
+  evolveOracles(request: OracleEvolveRequest, signal: AbortSignal): Promise<OracleEvolveResponse>;
+  checkOracles(request: OracleCheckRequest, signal: AbortSignal): Promise<OracleCheckResponse>;
+  mutateOracle(request: OracleMutateRequest, signal: AbortSignal): Promise<OracleMutateResponse>;
+  checkStopGateOracles(
+    input: {
+      readonly runId: string;
+      readonly cwd: string;
+      readonly priorRejections: number;
+      readonly maxRetries: number;
+      readonly sinceSeq: number;
+      readonly hasNewEdits: boolean;
+    },
+    signal: AbortSignal,
+  ): Promise<CodeGraphOracleStopGateResult>;
 };
 
 const ADVISOR_SYSTEM_PROMPT = [
@@ -380,6 +415,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
   const { store, clock, timers, files, random, lock, notifier } = options;
   const execHost = options.execCommand ?? createHostExec(options.env ?? { PATH: MINIMAL_CHILD_PATH });
   let fallbackSovereignVerifier: SovereignDeclassifyVerifier | undefined;
+  const oracleWarmups = new Map<string, Promise<void>>();
 
   const requireRootSession = (sessionId: string): Session => {
     const session = store.getSession(sessionId);
@@ -398,29 +434,25 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     return res.stdout.trim();
   };
 
-  const revertMutatedFilesOfRuns = async (
-    cwd: string,
-    targetRuns: readonly Run[],
-    dryRun: boolean,
-    signal: AbortSignal,
-  ): Promise<UndoRevertedFile[]> => {
-    type FileStep = {
-      path: string;
-      postSha256?: string;
-      hunks?: DiffHunk[];
-      diffOmitted?: string;
-      createdFile: boolean;
-    };
-    const stepsByFile = new Map<string, FileStep[]>();
+  type MutatedFileStep = {
+    path: string;
+    postSha256?: string;
+    hunks?: DiffHunk[];
+    diffOmitted?: string;
+    createdFile: boolean;
+  };
+
+  const collectMutatedSteps = (targetRuns: readonly Run[], afterSeq = 0): Map<string, MutatedFileStep[]> => {
+    const stepsByFile = new Map<string, MutatedFileStep[]>();
     for (const run of targetRuns) {
-      const events = store.readRunEvents(run.id, 0, 2000);
+      const events = store.readRunEvents(run.id, afterSeq, 2000);
       for (const event of events) {
+        if (event.seq <= afterSeq) continue;
         if (event.type !== 'tool.completed' && event.type !== 'tool.reconciled') continue;
         if (event.type === 'tool.completed' && event.status !== 'completed') continue;
         if (event.type === 'tool.reconciled' && event.outcome !== 'already_applied') continue;
         const writeFiles = (event.files ?? []).filter((f) => f.access === 'write');
         for (const wf of writeFiles) {
-          if (!isPathWithin(cwd, wf.path)) continue;
           const list = stepsByFile.get(wf.path) ?? [];
           list.push({
             path: wf.path,
@@ -433,9 +465,18 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         }
       }
     }
+    return stepsByFile;
+  };
 
+  const revertMutatedSteps = async (
+    cwd: string,
+    stepsByFile: ReadonlyMap<string, readonly MutatedFileStep[]>,
+    dryRun: boolean,
+    signal: AbortSignal,
+  ): Promise<UndoRevertedFile[]> => {
     const results: UndoRevertedFile[] = [];
     for (const [filePath, steps] of stepsByFile) {
+      if (!isPathWithin(cwd, filePath)) continue;
       const rel = path.relative(cwd, filePath);
       const latestStep = steps.at(-1)!;
       const diskBytes = await files.readFile(filePath).catch(() => undefined);
@@ -496,6 +537,17 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       results.push({ path: rel, action: 'skipped', reason: 'no reversible diff hunk or git HEAD baseline' });
     }
     return results;
+  };
+
+  const revertMutatedFilesOfRuns = async (
+    cwd: string,
+    targetRuns: readonly Run[],
+    dryRun: boolean,
+    signal: AbortSignal,
+    afterSeq = 0,
+  ): Promise<UndoRevertedFile[]> => {
+    const stepsByFile = collectMutatedSteps(targetRuns, afterSeq);
+    return revertMutatedSteps(cwd, stepsByFile, dryRun, signal);
   };
 
   const undoSession: WorkflowService['undoSession'] = async (sessionId, request, signal) => {
@@ -1837,6 +1889,406 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     };
   };
 
+  const resolveOracleStorePath = (cwd: string): string => path.join(cwd, '.momonga', 'oracles.json');
+
+  const requireDirectoryCwd = async (rawCwd: string): Promise<string> => {
+    const cwd = path.resolve(rawCwd);
+    const cwdStat = await files.stat(cwd).catch(() => undefined);
+    if (cwdStat === undefined) throw invalidRequest(`Folder "${cwd}" does not exist.`, 'cwd');
+    if (!cwdStat.isDirectory()) throw invalidRequest(`Path "${cwd}" is not a directory.`, 'cwd');
+    return cwd;
+  };
+
+  const readOracleStore = async (cwd: string): Promise<{ readonly exists: boolean; readonly rules: GraphOracleRule[] }> => {
+    const storePath = resolveOracleStorePath(cwd);
+    const text = await files.readTextFile(storePath).catch(() => undefined);
+    if (text === undefined) return { exists: false, rules: [] };
+    try {
+      return { exists: true, rules: parseOracleStoreFile(text) };
+    } catch {
+      return { exists: true, rules: [] };
+    }
+  };
+
+  const writeOracleStore = async (cwd: string, rules: readonly GraphOracleRule[]): Promise<string> => {
+    const storePath = resolveOracleStorePath(cwd);
+    await files.mkdir(path.dirname(storePath));
+    await writeFileAtomically(files, random, storePath, encodeOracleStoreFile(rules), { mode: 0o644, lock });
+    return storePath;
+  };
+
+  const collectWorkspaceSourceMap = async (
+    cwd: string,
+    maxFiles: number,
+    signal: AbortSignal,
+  ): Promise<Record<string, string>> => {
+    const discovered = await discoverWorkspaceFiles(cwd, maxFiles, signal);
+    const out: Record<string, string> = {};
+    for (const rel of discovered.sourcePaths.slice(0, maxFiles)) {
+      signal.throwIfAborted();
+      const absPath = path.join(cwd, rel);
+      const stat = await files.stat(absPath).catch(() => undefined);
+      if (stat === undefined || !stat.isFile() || stat.size > MAX_CODE_GRAPH_FILE_BYTES) continue;
+      const content = await files.readTextFile(absPath).catch(() => undefined);
+      if (content === undefined || content.includes('\u0000')) continue;
+      out[rel] = content;
+    }
+    return out;
+  };
+
+  const collectGitHeadBaselineMap = async (
+    cwd: string,
+    currentFiles: Readonly<Record<string, string>>,
+    signal: AbortSignal,
+  ): Promise<{ readonly baselineFiles: Record<string, string>; readonly baselineLabel: string } | undefined> => {
+    const [headShaRes, prefixRes] = await Promise.all([
+      execHost('git', ['-C', cwd, 'rev-parse', '--short=12', 'HEAD'], { signal }).catch(() => undefined),
+      execHost('git', ['-C', cwd, 'rev-parse', '--show-prefix'], { signal }).catch(() => undefined),
+    ]);
+    if (headShaRes === undefined || headShaRes.exitCode !== 0 || headShaRes.stdout.trim() === '') return undefined;
+    const repoPrefix = prefixRes?.exitCode === 0 ? normalizeGraphPath(prefixRes.stdout) : '';
+    const cleanPrefix = repoPrefix === '.' || repoPrefix === '' ? '' : repoPrefix.replace(/\/+$/, '');
+    const toCwdRelative = (repoRel: string): string | undefined => {
+      const norm = normalizeGraphPath(repoRel);
+      if (cleanPrefix === '') return norm;
+      if (norm.startsWith(`${cleanPrefix}/`)) return norm.slice(cleanPrefix.length + 1);
+      return undefined;
+    };
+
+    const [diffStatusRes, untrackedRes] = await Promise.all([
+      execHost('git', ['-C', cwd, 'diff', '--name-status', 'HEAD', '--', '.'], { signal }).catch(() => undefined),
+      execHost('git', ['-C', cwd, 'ls-files', '--others', '--exclude-standard'], { signal }).catch(() => undefined),
+    ]);
+    const changedFromHead = new Map<string, 'A' | 'M' | 'D'>();
+    if (diffStatusRes !== undefined && diffStatusRes.exitCode === 0) {
+      for (const rawLine of diffStatusRes.stdout.split('\n')) {
+        const trimmed = rawLine.trim();
+        if (trimmed === '') continue;
+        const parts = trimmed.split(/\t+/);
+        const statusToken = parts[0] ?? '';
+        if (statusToken.startsWith('R') && parts[1] !== undefined && parts[2] !== undefined) {
+          const oldRel = toCwdRelative(parts[1]);
+          const newRel = toCwdRelative(parts[2]);
+          if (oldRel !== undefined) changedFromHead.set(oldRel, 'D');
+          if (newRel !== undefined) changedFromHead.set(newRel, 'A');
+        } else if (parts[1] !== undefined) {
+          const rel = toCwdRelative(parts[1]);
+          if (rel === undefined) continue;
+          if (statusToken.startsWith('A')) changedFromHead.set(rel, 'A');
+          else if (statusToken.startsWith('D')) changedFromHead.set(rel, 'D');
+          else changedFromHead.set(rel, 'M');
+        }
+      }
+    }
+    if (untrackedRes !== undefined && untrackedRes.exitCode === 0) {
+      for (const rawLine of untrackedRes.stdout.split('\n')) {
+        const rel = normalizeGraphPath(rawLine);
+        if (rel !== '') changedFromHead.set(rel, 'A');
+      }
+    }
+
+    const baselineFiles: Record<string, string> = {};
+    for (const [rel, content] of Object.entries(currentFiles)) {
+      const status = changedFromHead.get(rel);
+      if (status === undefined) {
+        baselineFiles[rel] = content;
+        continue;
+      }
+      if (status === 'A') continue;
+      const gitObjPath = cleanPrefix === '' ? rel : `${cleanPrefix}/${rel}`;
+      const headFile = await execHost('git', ['-C', cwd, 'show', `HEAD:${gitObjPath}`], { signal }).catch(() => undefined);
+      if (headFile !== undefined && headFile.exitCode === 0 && utf8LengthWithinBound(headFile.stdout)) {
+        baselineFiles[rel] = headFile.stdout;
+      }
+    }
+    for (const [changedPath, status] of changedFromHead) {
+      if (status !== 'D' || detectCodeGraphLanguage(changedPath) === undefined) continue;
+      const gitObjPath = cleanPrefix === '' ? changedPath : `${cleanPrefix}/${changedPath}`;
+      const headFile = await execHost('git', ['-C', cwd, 'show', `HEAD:${gitObjPath}`], { signal }).catch(() => undefined);
+      if (headFile !== undefined && headFile.exitCode === 0 && utf8LengthWithinBound(headFile.stdout)) {
+        baselineFiles[changedPath] = headFile.stdout;
+      }
+    }
+    return { baselineFiles, baselineLabel: `HEAD (${headShaRes.stdout.trim()})` };
+  };
+
+  const loadGitHistoryForOracles = async (
+    cwd: string,
+    maxCommits: number,
+    maxFiles: number,
+    signal: AbortSignal,
+  ): Promise<HistoricalCommit[]> => {
+    const [revListRes, prefixRes] = await Promise.all([
+      execHost('git', ['-C', cwd, 'rev-list', `--max-count=${maxCommits}`, '--reverse', 'HEAD'], { signal }).catch(() => undefined),
+      execHost('git', ['-C', cwd, 'rev-parse', '--show-prefix'], { signal }).catch(() => undefined),
+    ]);
+    if (revListRes === undefined || revListRes.exitCode !== 0) return [];
+    const hashes = revListRes.stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => /^[0-9a-f]{7,64}$/i.test(line));
+    if (hashes.length < 2) return [];
+
+    const repoPrefix = prefixRes?.exitCode === 0 ? normalizeGraphPath(prefixRes.stdout) : '';
+    const cleanPrefix = repoPrefix === '.' || repoPrefix === '' ? '' : repoPrefix.replace(/\/+$/, '');
+    const blobCache = new Map<string, string | null>();
+    const commits: HistoricalCommit[] = [];
+
+    for (const hash of hashes) {
+      signal.throwIfAborted();
+      const treeTarget = cleanPrefix === '' ? hash : `${hash}:${cleanPrefix}`;
+      const lsTree = await execHost('git', ['-C', cwd, 'ls-tree', '-r', treeTarget], { signal }).catch(() => undefined);
+      if (lsTree === undefined || lsTree.exitCode !== 0) continue;
+
+      const commitFiles: Record<string, string> = {};
+      let fileCount = 0;
+      for (const rawLine of lsTree.stdout.split('\n')) {
+        if (fileCount >= maxFiles) break;
+        const tabIdx = rawLine.indexOf('\t');
+        if (tabIdx <= 0) continue;
+        const meta = rawLine.slice(0, tabIdx).trim().split(/\s+/);
+        const type = meta[1];
+        const oid = meta[2];
+        const relPath = normalizeGraphPath(rawLine.slice(tabIdx + 1));
+        if (type !== 'blob' || oid === undefined || relPath === '') continue;
+        if (relPath.split('/').some((seg) => CODE_GRAPH_SKIPPED_DIRS.has(seg))) continue;
+        if (detectCodeGraphLanguage(relPath) === undefined) continue;
+
+        let text = blobCache.get(oid);
+        if (text === undefined) {
+          const catRes = await execHost('git', ['-C', cwd, 'cat-file', '-p', oid], { signal }).catch(() => undefined);
+          if (catRes !== undefined && catRes.exitCode === 0 && utf8LengthWithinBound(catRes.stdout) && !catRes.stdout.includes('\u0000')) {
+            text = catRes.stdout;
+          } else {
+            text = null;
+          }
+          blobCache.set(oid, text);
+        }
+        if (text !== null) {
+          commitFiles[relPath] = text;
+          fileCount += 1;
+        }
+      }
+      commits.push({ id: hash.slice(0, 12), message: hash.slice(0, 12), files: commitFiles });
+    }
+    return commits;
+  };
+
+  const countOracleLifecycles = (rules: readonly GraphOracleRule[]) => ({
+    activeCount: rules.filter((r) => r.lifecycle === 'active').length,
+    demotedCount: rules.filter((r) => r.lifecycle === 'demoted').length,
+    candidateCount: rules.filter((r) => r.lifecycle === 'candidate').length,
+  });
+
+  const listOracles: WorkflowService['listOracles'] = async (request, signal) => {
+    signal.throwIfAborted();
+    const cwd = await requireDirectoryCwd(request.cwd);
+    const storePath = resolveOracleStorePath(cwd);
+    const { rules } = await readOracleStore(cwd);
+    const counts = countOracleLifecycles(rules);
+    return {
+      root: cwd,
+      storePath,
+      rules: rules.map(ruleToView),
+      ...counts,
+      summary:
+        rules.length === 0
+          ? `No CodeGraph oracles stored in ${storePath}. Run /oracle evolve to mine and backtest rules from git history.`
+          : `CodeGraph oracles: ${counts.activeCount} active, ${counts.demotedCount} demoted, ${counts.candidateCount} candidate (${rules.length} total).`,
+    };
+  };
+
+  const evolveOracles: WorkflowService['evolveOracles'] = async (request, signal) => {
+    const cwd = await requireDirectoryCwd(request.cwd);
+    const maxCommits = Math.min(100, Math.max(2, request.maxCommits ?? DEFAULT_ORACLE_MAX_COMMITS));
+    const maxFiles = Math.min(CODE_GRAPH_MAX_FILES_CAP, Math.max(1, request.maxFiles ?? DEFAULT_CODE_GRAPH_MAX_FILES));
+    const dryRun = request.dryRun === true;
+    const storePath = resolveOracleStorePath(cwd);
+
+    const commits = await loadGitHistoryForOracles(cwd, maxCommits, maxFiles, signal);
+    const existing = await readOracleStore(cwd);
+    if (commits.length < 2) {
+      return {
+        root: cwd,
+        storePath,
+        dryRun,
+        commitsScanned: commits.length,
+        candidatesMined: 0,
+        promotedCount: 0,
+        demotedCount: 0,
+        rules: existing.rules.map(ruleToView),
+        summary: `Scanned ${commits.length} commit(s) in ${cwd}: at least 2 git commits are needed to evolve CodeGraph oracles.`,
+      };
+    }
+
+    const candidates = mineOracleCandidatesFromHistory(commits);
+    const evaluated = backtestAndPromoteOracles(candidates, commits);
+    const merged = mergeOracleRules(existing.rules, evaluated);
+    if (!dryRun) {
+      await writeOracleStore(cwd, merged);
+    }
+
+    const promotedCount = evaluated.filter((r) => r.lifecycle === 'active').length;
+    const demotedCount = evaluated.filter((r) => r.lifecycle === 'demoted').length;
+    return {
+      root: cwd,
+      storePath,
+      dryRun,
+      commitsScanned: commits.length,
+      candidatesMined: candidates.length,
+      promotedCount,
+      demotedCount,
+      rules: merged.map(ruleToView),
+      summary: `${dryRun ? '[dry-run] ' : ''}Scanned ${commits.length} commit(s): mined ${candidates.length} candidate(s), promoted ${promotedCount} (FP=0), demoted ${demotedCount}; stored ${merged.length} rule(s).`,
+    };
+  };
+
+  const checkOracles: WorkflowService['checkOracles'] = async (request, signal) => {
+    const cwd = await requireDirectoryCwd(request.cwd);
+    const maxFiles = Math.min(CODE_GRAPH_MAX_FILES_CAP, Math.max(1, request.maxFiles ?? DEFAULT_CODE_GRAPH_MAX_FILES));
+    const { rules } = await readOracleStore(cwd);
+    const activeRulesCount = rules.filter((r) => r.lifecycle === 'active').length;
+    const currentFiles = await collectWorkspaceSourceMap(cwd, maxFiles, signal);
+    const headBaseline =
+      request.sinceHead === false ? undefined : await collectGitHeadBaselineMap(cwd, currentFiles, signal);
+    const baselineFiles = headBaseline?.baselineFiles ?? currentFiles;
+    const report = evaluateOracles(rules, baselineFiles, currentFiles, {
+      includeInactive: request.includeInactive === true,
+    });
+    const violations = report.violations.map(violationToView);
+    return {
+      root: cwd,
+      passed: report.passed,
+      activeRulesCount,
+      violations,
+      delta: headBaseline === undefined ? null : report.delta,
+      summary: report.passed
+        ? `OracleCheck passed (${activeRulesCount} active rule(s) evaluated).`
+        : `OracleCheck found ${violations.length} violation(s) across ${activeRulesCount} active rule(s).`,
+    };
+  };
+
+  const mutateOracle: WorkflowService['mutateOracle'] = async (request, signal) => {
+    signal.throwIfAborted();
+    const cwd = await requireDirectoryCwd(request.cwd);
+    const storePath = resolveOracleStorePath(cwd);
+    const { rules } = await readOracleStore(cwd);
+    if (!rules.some((r) => r.id === request.ruleId)) {
+      throw notFound(`CodeGraph oracle rule "${request.ruleId}" was not found in ${storePath}.`);
+    }
+    const updated =
+      request.action === 'override'
+        ? recordOracleOverride(rules, request.ruleId)
+        : restoreOracleRule(rules, request.ruleId);
+    await writeOracleStore(cwd, updated);
+    const mutated = updated.find((r) => r.id === request.ruleId)!;
+    return {
+      root: cwd,
+      storePath,
+      rule: ruleToView(mutated),
+      summary:
+        request.action === 'override'
+          ? `Overrode oracle "${mutated.id}" -> demoted (overrideCount=${mutated.overrideCount}).`
+          : `Restored oracle "${mutated.id}" -> active.`,
+    };
+  };
+
+  const reconstructPreRunFiles = async (
+    cwd: string,
+    currentFiles: Readonly<Record<string, string>>,
+    stepsByFile: ReadonlyMap<string, readonly MutatedFileStep[]>,
+    signal: AbortSignal,
+  ): Promise<Record<string, string>> => {
+    const baselineFiles: Record<string, string> = { ...currentFiles };
+    for (const [filePath, steps] of stepsByFile) {
+      if (!isPathWithin(cwd, filePath)) continue;
+      const rel = normalizeGraphPath(path.relative(cwd, filePath));
+      if (detectCodeGraphLanguage(rel) === undefined) continue;
+      if (steps[0]?.createdFile === true) {
+        delete baselineFiles[rel];
+        continue;
+      }
+      let restoredText: string | undefined = baselineFiles[rel];
+      let allReversible = restoredText !== undefined;
+      for (const step of [...steps].reverse()) {
+        if (step.hunks === undefined || step.diffOmitted !== undefined || restoredText === undefined) {
+          allReversible = false;
+          break;
+        }
+        restoredText = applyReverseHunks(restoredText, step.hunks);
+        if (restoredText === undefined) {
+          allReversible = false;
+          break;
+        }
+      }
+      if (allReversible && restoredText !== undefined) {
+        baselineFiles[rel] = restoredText;
+        continue;
+      }
+      const gitShow = await execHost('git', ['-C', cwd, 'show', `HEAD:${rel}`], { signal }).catch(() => undefined);
+      if (gitShow !== undefined && gitShow.exitCode === 0 && utf8LengthWithinBound(gitShow.stdout)) {
+        baselineFiles[rel] = gitShow.stdout;
+      }
+    }
+    return baselineFiles;
+  };
+
+  const checkStopGateOracles: WorkflowService['checkStopGateOracles'] = async (input, signal) => {
+    const cwd = await requireDirectoryCwd(input.cwd);
+    const storeState = await readOracleStore(cwd);
+    if (!storeState.exists) {
+      if (!oracleWarmups.has(cwd)) {
+        const warmup = evolveOracles({ cwd, maxCommits: DEFAULT_ORACLE_MAX_COMMITS, dryRun: false }, new AbortController().signal)
+          .then(() => undefined)
+          .catch(() => undefined)
+          .finally(() => {
+            oracleWarmups.delete(cwd);
+          });
+        oracleWarmups.set(cwd, warmup);
+      }
+      return { kind: 'skipped', reason: 'warming_up' };
+    }
+
+    const activeRules = storeState.rules.filter((r) => r.lifecycle === 'active');
+    if (activeRules.length === 0) {
+      return { kind: 'skipped', reason: 'no_active_rules' };
+    }
+
+    const maxAttempts = input.maxRetries + 1;
+    const attempt = input.priorRejections + 1;
+    const run = store.getRun(input.runId);
+    const stepsByFile = run === undefined ? new Map<string, MutatedFileStep[]>() : collectMutatedSteps([run], input.sinceSeq);
+    if (input.priorRejections > 0 && (!input.hasNewEdits || stepsByFile.size === 0)) {
+      const violations = [
+        {
+          ruleId: 'codegraph_oracle',
+          kind: 'impact_verified' as const,
+          message: '[ORACLE retry] Workspace was rolled back after an earlier oracle violation, and no file edits were applied on retry.',
+          affectedPaths: [],
+        },
+      ];
+      return input.priorRejections < input.maxRetries
+        ? { kind: 'rejected_rolled_back', violations, revertedCount: 0, attempt, maxAttempts }
+        : { kind: 'exhausted', violations, attempt, maxAttempts };
+    }
+
+    const currentFiles = await collectWorkspaceSourceMap(cwd, DEFAULT_CODE_GRAPH_MAX_FILES, signal);
+    const baselineFiles = await reconstructPreRunFiles(cwd, currentFiles, stepsByFile, signal);
+    const report = evaluateOracles(activeRules, baselineFiles, currentFiles);
+
+    if (report.passed) {
+      return { kind: 'passed', activeRulesCount: activeRules.length };
+    }
+
+    const violations = report.violations.map(violationToView);
+    if (input.priorRejections < input.maxRetries) {
+      const reverted = stepsByFile.size === 0 ? [] : await revertMutatedSteps(cwd, stepsByFile, false, signal);
+      const revertedCount = reverted.filter((f) => f.action === 'restored' || f.action === 'removed').length;
+      return { kind: 'rejected_rolled_back', violations, revertedCount, attempt, maxAttempts };
+    }
+    return { kind: 'exhausted', violations, attempt, maxAttempts };
+  };
+
   return {
     undoSession,
     forkSession,
@@ -1848,6 +2300,11 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     consultAdvisor,
     watchJob,
     buildCodeGraph,
+    listOracles,
+    evolveOracles,
+    checkOracles,
+    mutateOracle,
+    checkStopGateOracles,
   };
 };
 

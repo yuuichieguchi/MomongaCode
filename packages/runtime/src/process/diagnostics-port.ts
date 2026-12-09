@@ -54,6 +54,7 @@ import type {
   DiagnosticsToolPort,
   DiagnosticsToolResult,
   McpInspectInput,
+  OracleCheckInput,
   PolicyVerifyInput,
   SessionForkInput,
   SkillEvolveInput,
@@ -1073,6 +1074,31 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
               lines.push('', res.skeleton);
             }
             return { ok: true, output: lines.join('\n') };
+          } catch (error) {
+            return { ok: false, output: error instanceof Error ? error.message : String(error) };
+          }
+        },
+
+        oracleCheck: async (input: OracleCheckInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
+          if (options.workflow === undefined) {
+            return { ok: false, output: 'CodeGraph oracle checking is not available in this runtime.' };
+          }
+          try {
+            const res = await options.workflow.checkOracles(
+              {
+                cwd: session.cwd,
+                ...(input.sinceHead === undefined ? {} : { sinceHead: input.sinceHead }),
+                ...(input.maxFiles === undefined ? {} : { maxFiles: input.maxFiles }),
+                ...(input.includeInactive === undefined ? {} : { includeInactive: input.includeInactive }),
+              },
+              signal,
+            );
+            const lines = [res.summary];
+            for (const violation of res.violations) {
+              const affected = violation.affectedPaths.length > 0 ? ` [${violation.affectedPaths.join(', ')}]` : '';
+              lines.push(`- (${violation.ruleId}) ${violation.message}${affected}`);
+            }
+            return { ok: res.passed, output: lines.join('\n') };
           } catch (error) {
             return { ok: false, output: error instanceof Error ? error.message : String(error) };
           }

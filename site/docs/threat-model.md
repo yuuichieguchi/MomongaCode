@@ -115,7 +115,7 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 - `POST /v1/rules`, `POST /v1/rules/:id/retire`, `POST /v1/policy/verify`, `POST /v1/runs/:id/evolve-skill`
 - `POST /v1/lsp/restart`, `POST /v1/lsp/stop`
 - `GET /v1/computer-use/doctor`, `GET /v1/sessions/:id/computer-use`, `POST /v1/sessions/:id/computer-use/toggle`, `POST /v1/sessions/:id/computer-use/viewer`, `POST /v1/sessions/:id/computer-use/takeover`, `POST /v1/sessions/:id/computer-use/resume`, `POST /v1/sessions/:id/computer-use/stop`, `POST /v1/sessions/:id/computer-use/verify`
-- `POST /v1/sessions/:id/undo`, `POST /v1/sessions/:id/fork`, `POST /v1/worktrees`, `POST /v1/mcp/reap`
+- `POST /v1/sessions/:id/undo`, `POST /v1/sessions/:id/fork`, `POST /v1/worktrees`, `POST /v1/mcp/reap`, `POST /v1/oracles/evolve`, `POST /v1/oracles/mutate`
 - `PUT /v1/trust`, `DELETE /v1/trust`
 
 The terminal host of the terminal pane checks the same capability, in constant time, on the first message of every connection, reading it from the home each time. The shell of the pane runs under the same protection as a `!` command: where that protection is available the home is denied to it, and where it is not the person is warned as for `!`.

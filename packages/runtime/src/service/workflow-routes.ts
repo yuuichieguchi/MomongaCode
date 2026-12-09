@@ -3,6 +3,10 @@ import type {
   CodeGraphRequest,
   JobWatchRequest,
   McpReapRequest,
+  OracleCheckRequest,
+  OracleEvolveRequest,
+  OracleListRequest,
+  OracleMutateRequest,
   SessionForkRequest,
   SessionUndoRequest,
   WorktreeActionRequest,
@@ -122,6 +126,48 @@ export const registerWorkflowRoutes = (route: RouteRegistrar, deps: WorkflowRout
     return json(await workflow.buildCodeGraph({ ...body, cwd }, signal));
   };
 
+  const listOracles: Handler = async (context) => {
+    const body = validateBody<OracleListRequest>(
+      'OracleListRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    const cwd = await canonicalProject(body.cwd, 'cwd', signal);
+    return json(await workflow.listOracles({ cwd }, signal));
+  };
+
+  const evolveOracles: Handler = async (context) => {
+    refuseWhileRetiring();
+    const body = validateBody<OracleEvolveRequest>(
+      'OracleEvolveRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    const cwd = await canonicalProject(body.cwd, 'cwd', signal);
+    return json(await workflow.evolveOracles({ ...body, cwd }, signal));
+  };
+
+  const checkOracles: Handler = async (context) => {
+    const body = validateBody<OracleCheckRequest>(
+      'OracleCheckRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    const cwd = await canonicalProject(body.cwd, 'cwd', signal);
+    return json(await workflow.checkOracles({ ...body, cwd }, signal));
+  };
+
+  const mutateOracle: Handler = async (context) => {
+    refuseWhileRetiring();
+    const body = validateBody<OracleMutateRequest>(
+      'OracleMutateRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    const cwd = await canonicalProject(body.cwd, 'cwd', signal);
+    return json(await workflow.mutateOracle({ ...body, cwd }, signal));
+  };
+
   route('/v1/sessions/:id/undo', { POST: undoSession }, { person: ['POST'] });
   route('/v1/sessions/:id/fork', { POST: forkSession }, { person: ['POST'] });
   route('/v1/worktrees', { GET: listWorktrees, POST: mutateWorktree }, { person: ['POST'] });
@@ -130,4 +176,8 @@ export const registerWorkflowRoutes = (route: RouteRegistrar, deps: WorkflowRout
   route('/v1/sessions/:id/advisor', { POST: consultAdvisor });
   route('/v1/sessions/:id/jobs/:jobId/watch', { POST: watchJob });
   route('/v1/code-graph', { POST: buildCodeGraph });
+  route('/v1/oracles/list', { POST: listOracles });
+  route('/v1/oracles/check', { POST: checkOracles });
+  route('/v1/oracles/evolve', { POST: evolveOracles }, { person: ['POST'] });
+  route('/v1/oracles/mutate', { POST: mutateOracle }, { person: ['POST'] });
 };

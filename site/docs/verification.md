@@ -10,9 +10,10 @@ MomongaCode embeds formal verification directly in the runtime and CLI: a built-
 | **Ledgers & Proof-Carrying PR bundles** | Per-run HMAC-chained execution ledgers and Ed25519 Proof-Carrying PR bundles (binding ledger, Z3 policy proof, taint, and sovereign receipts) verified offline in `<100ms` | `/trace verify`, `/trace attest-pr`, `/trace verify-pr` · `TraceInspect`, `TraceAttest` |
 | **Memory authority seals** | HMAC-SHA256 chains over memory records and authority transitions | `/memory verify` · `MemoryVerify` |
 | **Least-privilege skills** | Distills clean runs into Z3-verified `SKILL.md` skills with narrowed contracts | `/skills evolve` · `SkillEvolve` |
+| **Evolving CodeGraph oracles** | Mines and git-backtests deterministic `co_change`, `forbid_edge`, and `impact_verified` invariants (`.momonga/oracles.json`), rolling back violating run edits at Stage 1 before completion checks | `/oracle`, `/oracle evolve`, `/oracle check` · `OracleCheck` |
 | **Live OS sandboxes** | Exercises Seatbelt, bubblewrap, Windows MXC, and egress-proxy boundaries live on the host without a model or daemon | `/sandbox check` · `SandboxCheck` |
 
-> **Ask in plain language:** Every verification, context-graph, and diagnostics capability is exposed as a built-in AI tool (`CodeGraph`, `AdvisorConsult`, `PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can ask for them naturally during any session without memorizing slash commands. See [Natural-language prompt recipes](guide.md#natural-language-prompt-recipes) for copy-paste examples.
+> **Ask in plain language:** Every verification, context-graph, and diagnostics capability is exposed as a built-in AI tool (`CodeGraph`, `OracleCheck`, `AdvisorConsult`, `PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `ComputerVerify`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), so you can ask for them naturally during any session without memorizing slash commands. See [Natural-language prompt recipes](guide.md#natural-language-prompt-recipes) for copy-paste examples.
 
 ## 1. Z3 permission verification
 
@@ -131,3 +132,40 @@ momonga sandbox check --json
 5. **Unix domain socket access.** Attempts to connect to an ephemeral host Unix socket with `unixSocketAllow: []`, confirming `0` connections arrive.
 
 On macOS (`seatbelt`) and Linux (`bubblewrap`), all five probes run. On Windows (`mxc`), `momonga sandbox check` checks the `PowerShell` MXC sandbox (`scope: PowerShell only; Bash runs unsandboxed`): it probes MXC availability and runs probes 1–3 (`write-outside`, `read-denied`, and `network-deny`), while marking `egress-proxy` and `unix-socket` as `[N/A    ]` because MXC refuses named-host proxy policies fail-closed and does not restrict Unix domain sockets; it exits `0` when all three applicable boundaries are `[BLOCKED]`, and exits non-zero when MXC is unavailable or any applicable check fails. On other platforms with no OS sandbox, all five probes are marked `[SKIPPED]` and the command exits non-zero rather than reporting an unverified pass.
+
+## 5. Evolving CodeGraph oracles
+
+Local coding models often pass narrow unit tests while missing implicit repository contracts such as co-changed protocol/client files, forbidden architectural edges, or broken callers after an exported signature change. MomongaCode automatically mines three deterministic predicates (`co_change`, `forbid_edge`, and `impact_verified`) from up to `30` recent git commits, backtests every candidate against consecutive historical commits, promotes only zero-false-positive rules (`falsePositiveCount === 0`) into `.momonga/oracles.json`, and enforces them automatically at Stage 1 before completion verification.
+
+When a run triggers a Stage 1 oracle violation, MomongaCode rolls back only the current attempt's edits made by that run (preserving any pre-existing unstaged edits on disk) and injects a concise repair critique for up to `2` clean retries (`3` attempts total). If a structural violation is intentional, a person can demote that rule via `/oracle override <rule-id>` and re-enable it later via `/oracle restore <rule-id>`.
+
+Ask in plain language inside any session with `OracleCheck`, or manage rules directly inside `momonga` (and from the shell or CI):
+
+```sh
+# Inside momonga:
+/oracle
+/oracle evolve
+/oracle check
+/oracle override <rule-id>
+/oracle restore <rule-id>
+
+# Or from the shell and CI pipelines:
+momonga oracle evolve
+momonga oracle check
+momonga oracle override <rule-id>
+momonga oracle restore <rule-id>
+```
+
+### Local model benchmark (`qwen3.5:4b` via Ollama)
+
+Four-arm ablation across `6` tasks (signature blast radius, implicit contracts, and repair loops, `maxAttempts = 3`), archived in `packages/eval/results/codegraph-oracle-qwen35-4b.json` and reproducible with `node scripts/eval-codegraph-oracle.ts`:
+
+| Arm | Strict pass | Tests pass | False-done | Stage 1 rejections | Backtest FPs | Avg attempts | Avg tokens |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline (`arm0_baseline`) | `3/6` | `5/6` | `2` | `0` | `0` | `1.50` | `2,251` |
+| Static skill prompt (`arm1_hermes_skill`) | `3/6` | `5/6` | `2` | `0` | `0` | `1.50` | `2,194` |
+| `CodeGraph` context (`arm2_graph_search`) | `3/6` | `5/6` | `2` | `0` | `0` | `1.50` | `2,425` |
+| Evolving `CodeGraph` oracles (`arm3_evolving_oracle_search`) | `4/6` | `6/6` | `2` | `2` | `0` | `1.83` | `2,856` |
+
+- **Implicit co-change catch (`implicit-cochange-contract`):** Public tests passed even when `src/client/contract.js` was not updated alongside `src/protocol/events.js`. `arm0`, `arm1`, and `arm2` all exited after `1` attempt with `falseDone: true`. Only `arm3` rejected incomplete attempts twice at Stage 1 (`stage1Rejections: 2`, `activeOraclesCount: 4`, `historicalFalsePositives: 0`), rolled back cleanly, and reached `strictPassed: true` on attempt `3`.
+- **Signature blast radius & repair recovery:** Across all `6` tasks, `arm3` was the only arm to pass every test suite (`6/6` vs `5/6`) and lift strict task completion (`4/6` vs `3/6`) with `0` historical false positives during backtesting.

@@ -23,6 +23,7 @@ import { memoryAccept, memoryAdd, memoryDelete, memoryHistory, memoryList, memor
 import { ruleAdd, ruleHistory, ruleList, ruleRetire } from './rule.ts';
 import { listJobs, watchJob } from './jobs.ts';
 import { advisorConsultCommand, forkSessionCommand, parseUndoScope, undoSessionCommand, worktreeCommand } from './workflow.ts';
+import { oracleCheckCommand, oracleEvolveCommand, oracleListCommand, oracleMutateCommand } from './oracle.ts';
 import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } from './models.ts';
 import type { FormOption, ModelsForm, ModelsShell } from './models.ts';
 import { computerUseDoctor, computerUseVerify } from './computer-use.ts';
@@ -1187,7 +1188,65 @@ const registerWorkflow: CommandGroup = (program, deps) => {
     });
 };
 
-export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerWorkflow, registerMemory, registerRule, registerSessions, registerSkill, registerComputerUse, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
+export const registerOracle: CommandGroup = (program, deps) => {
+  const oracle = program
+    .command('oracle')
+    .description('inspect, evolve, check, override, or restore evolving CodeGraph structural oracles for this folder')
+    .option('--json', 'print the oracle list as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await oracleListCommand(deps.ports, await pathsOf(deps.ports), { json: options.json === true }));
+    });
+
+  oracle
+    .command('evolve')
+    .description('mine CodeGraph oracle candidates from git history and promote only zero-false-positive rules')
+    .option('--commits <count>', 'maximum recent git commits to replay (2..100)', positiveIntegerArgument)
+    .option('--dry-run', 'evaluate candidates without writing .momonga/oracles.json')
+    .option('--json', 'print the evolution report as JSON')
+    .action(async (options: { commits?: number; dryRun?: true; json?: true }) => {
+      deps.complete(
+        await oracleEvolveCommand(deps.ports, await pathsOf(deps.ports), {
+          ...(options.commits === undefined ? {} : { maxCommits: options.commits }),
+          dryRun: options.dryRun === true,
+          json: options.json === true,
+        }),
+      );
+    });
+
+  oracle
+    .command('check')
+    .description('evaluate stored CodeGraph oracles against the current workspace changes')
+    .option('--no-since-head', 'compare without git HEAD baseline')
+    .option('--include-inactive', 'also evaluate candidate and demoted rules')
+    .option('--json', 'print the check result as JSON')
+    .action(async (options: { sinceHead?: boolean; includeInactive?: true; json?: true }) => {
+      deps.complete(
+        await oracleCheckCommand(deps.ports, await pathsOf(deps.ports), {
+          ...(options.sinceHead === undefined ? {} : { sinceHead: options.sinceHead }),
+          includeInactive: options.includeInactive === true,
+          json: options.json === true,
+        }),
+      );
+    });
+
+  oracle
+    .command('override <ruleId>')
+    .description('demote an active oracle rule after an intentional structural change')
+    .option('--json', 'print the updated rule as JSON')
+    .action(async (ruleId: string, options: { json?: true }) => {
+      deps.complete(await oracleMutateCommand(deps.ports, await pathsOf(deps.ports), 'override', ruleId, { json: options.json === true }));
+    });
+
+  oracle
+    .command('restore <ruleId>')
+    .description('reactivate a demoted oracle rule')
+    .option('--json', 'print the updated rule as JSON')
+    .action(async (ruleId: string, options: { json?: true }) => {
+      deps.complete(await oracleMutateCommand(deps.ports, await pathsOf(deps.ports), 'restore', ruleId, { json: options.json === true }));
+    });
+};
+
+export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerWorkflow, registerOracle, registerMemory, registerRule, registerSessions, registerSkill, registerComputerUse, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
 
 export const registerProductCommands = (program: Command, deps: ProgramDeps): void => {
   for (const group of PRODUCT_COMMAND_GROUPS) group(program, deps);

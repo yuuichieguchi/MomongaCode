@@ -92,6 +92,8 @@ export const ADVISOR_CONSULT_TOOL_NAME = 'AdvisorConsult';
 
 export const CODE_GRAPH_TOOL_NAME = 'CodeGraph';
 
+export const ORACLE_CHECK_TOOL_NAME = 'OracleCheck';
+
 export const TOOL_NAMES: readonly string[] = [
   ...BUILTIN_TOOL_NAMES,
   POWERSHELL_TOOL_NAME,
@@ -122,4 +124,5 @@ export const TOOL_NAMES: readonly string[] = [
   MCP_INSPECT_TOOL_NAME,
   ADVISOR_CONSULT_TOOL_NAME,
   CODE_GRAPH_TOOL_NAME,
+  ORACLE_CHECK_TOOL_NAME,
 ];
