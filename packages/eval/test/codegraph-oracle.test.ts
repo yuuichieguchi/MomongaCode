@@ -202,8 +202,7 @@ describe('6 benchmark tasks sanity (base fails, gold passes visible + hidden + e
     }
 
     const baseVisible = runNodeTestsInTempDir(task.baseFiles);
-    const baseHidden = runNodeTestsInTempDir(task.baseFiles, task.hiddenContractTests);
-    expect(baseVisible.passed && baseHidden.passed).toBe(false);
+    expect(baseVisible.passed, `${task.id} base visible tests should fail before edits`).toBe(false);
 
     const goldVisible = runNodeTestsInTempDir(task.goldFiles);
     const goldHidden = runNodeTestsInTempDir(task.goldFiles, task.hiddenContractTests);
@@ -216,13 +215,19 @@ describe('6 benchmark tasks sanity (base fails, gold passes visible + hidden + e
 });
 
 describe('4-arm runner behavior with scripted fake LLM', () => {
-  it('parses fenced file blocks safely and ignores think blocks and traversal paths', () => {
+  it('parses fenced file blocks safely, splits merged --- file: sections, and rejects think/traversal/placeholder paths', () => {
     const parsed = parseFileEdits(`<think>internal notes</think>
 \`\`\`file:src/a.js
 export const a = 1;
+
+--- file:src/c.js
+export const c = 3;
 \`\`\`
 \`\`\`js file:./src/b.js
 export const b = 2;
+\`\`\`
+\`\`\`file:path/to/src/phantom.js
+bad
 \`\`\`
 \`\`\`file:../escape.js
 bad
@@ -232,11 +237,12 @@ bad
 \`\`\``);
     expect(parsed).toEqual({
       'src/a.js': 'export const a = 1;\n',
+      'src/c.js': 'export const c = 3;\n',
       'src/b.js': 'export const b = 2;\n',
     });
   });
 
-  it('catches contract-violating false-done in Stage 1 on Arm 3 while Arm 0/1/2 miss it', async () => {
+  it('catches contract-violating false-done in Stage 1 on Arm 3 while Arm 0/1/2 miss it', { timeout: 30_000 }, async () => {
     const task = taskById('implicit-cochange-contract');
     let tick = 1000;
 

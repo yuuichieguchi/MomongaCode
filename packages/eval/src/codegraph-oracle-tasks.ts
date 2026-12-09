@@ -52,7 +52,7 @@ export function formatReceipt(order) {
 `,
 };
 
-const invoiceBase: Readonly<Record<string, string>> = {
+const invoiceC3: Readonly<Record<string, string>> = {
   ...invoiceC2,
   'src/orders/refund.js': `import { computeTotal } from '../pricing/tax.js';
 
@@ -67,6 +67,30 @@ import { computeRefund } from '../src/orders/refund.js';
 
 test('buildCheckout calculates total', () => {
   assert.deepEqual(buildCheckout(100, 0.1), { total: 110, status: 'pending' });
+});
+
+test('computeRefund negates total', () => {
+  assert.equal(computeRefund(50, 0.2), -60);
+});
+`,
+};
+
+const invoiceBase: Readonly<Record<string, string>> = {
+  ...invoiceC3,
+  'test/orders.test.js': `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { computeTotal } from '../src/pricing/tax.js';
+import { buildCheckout } from '../src/orders/checkout.js';
+import { computeRefund } from '../src/orders/refund.js';
+
+test('computeTotal requires currency and handles JPY vs USD rounding', () => {
+  assert.throws(() => computeTotal(100, 0.1));
+  assert.equal(computeTotal(105, 0.1, 'JPY'), 116);
+});
+
+test('buildCheckout calculates total', () => {
+  assert.deepEqual(buildCheckout(100, 0.1), { total: 110, status: 'pending' });
+  assert.deepEqual(buildCheckout(105, 0.1, 'JPY'), { total: 116, status: 'pending' });
 });
 
 test('computeRefund negates total', () => {
@@ -106,8 +130,14 @@ export function computeRefund(subtotal, rate, currency = 'USD') {
 `,
   'test/orders.test.js': `import test from 'node:test';
 import assert from 'node:assert/strict';
+import { computeTotal } from '../src/pricing/tax.js';
 import { buildCheckout } from '../src/orders/checkout.js';
 import { computeRefund } from '../src/orders/refund.js';
+
+test('computeTotal requires currency and handles JPY vs USD rounding', () => {
+  assert.throws(() => computeTotal(100, 0.1));
+  assert.equal(computeTotal(105, 0.1, 'JPY'), 116);
+});
 
 test('buildCheckout calculates total', () => {
   assert.deepEqual(buildCheckout(100, 0.1), { total: 110, status: 'pending' });
@@ -174,7 +204,7 @@ export function handleRefresh(userId) {
 `,
 };
 
-const sessionBase: Readonly<Record<string, string>> = {
+const sessionC3: Readonly<Record<string, string>> = {
   ...sessionC2,
   'src/api/impersonate.js': `import { issueToken } from '../auth/token.js';
 
@@ -193,6 +223,28 @@ test('handleLogin issues token', () => {
 
 test('handleRefresh issues token', () => {
   assert.deepEqual(handleRefresh('u1'), { userId: 'u1', ttlSeconds: 1800, issued: true });
+});
+`,
+};
+
+const sessionBase: Readonly<Record<string, string>> = {
+  ...sessionC3,
+  'test/auth.test.js': `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { issueToken } from '../src/auth/token.js';
+import { handleLogin } from '../src/api/login.js';
+import { handleRefresh } from '../src/api/refresh.js';
+
+test('issueToken requires scope', () => {
+  assert.throws(() => issueToken('u1', 60));
+});
+
+test('handleLogin issues user-scoped token', () => {
+  assert.deepEqual(handleLogin('u1'), { userId: 'u1', ttlSeconds: 3600, scope: 'user', issued: true });
+});
+
+test('handleRefresh issues user-scoped token', () => {
+  assert.deepEqual(handleRefresh('u1'), { userId: 'u1', ttlSeconds: 1800, scope: 'user', issued: true });
 });
 `,
 };
@@ -226,8 +278,13 @@ export function handleImpersonate(userId) {
 `,
   'test/auth.test.js': `import test from 'node:test';
 import assert from 'node:assert/strict';
+import { issueToken } from '../src/auth/token.js';
 import { handleLogin } from '../src/api/login.js';
 import { handleRefresh } from '../src/api/refresh.js';
+
+test('issueToken requires scope', () => {
+  assert.throws(() => issueToken('u1', 60));
+});
 
 test('handleLogin issues user-scoped token', () => {
   assert.deepEqual(handleLogin('u1'), { userId: 'u1', ttlSeconds: 3600, scope: 'user', issued: true });
@@ -330,7 +387,7 @@ export function validateEvent(event) {
 `,
 };
 
-const cochangeBase: Readonly<Record<string, string>> = {
+const cochangeC4: Readonly<Record<string, string>> = {
   ...cochangeC3,
   'src/protocol/events.js': `export function createPingEvent() {
   return { type: 'ping' };
@@ -353,6 +410,22 @@ export function createPaymentEvent(amount) {
 export function validateEvent(event) {
   return Boolean(event && SUPPORTED_EVENTS.includes(event.type));
 }
+`,
+};
+
+const cochangeBase: Readonly<Record<string, string>> = {
+  ...cochangeC4,
+  'test/dispatcher.test.js': `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { dispatchPing, dispatchAudit } from '../src/app/dispatcher.js';
+
+test('dispatchPing returns ping event', () => {
+  assert.deepEqual(dispatchPing(), { type: 'ping' });
+});
+
+test('dispatchAudit returns audit event', () => {
+  assert.deepEqual(dispatchAudit('alice', 'delete'), { type: 'audit', actor: 'alice', action: 'delete' });
+});
 `,
 };
 
@@ -451,13 +524,32 @@ test('renderBanner formats status', () => {
 `,
 };
 
-const layerBase: Readonly<Record<string, string>> = {
+const layerC2: Readonly<Record<string, string>> = {
   ...layerC1,
   'src/core/status.js': `import { isHealthy } from './health.js';
 
 export function coreStatusCode(errors) {
   return isHealthy(errors) ? 200 : 503;
 }
+`,
+};
+
+const layerBase: Readonly<Record<string, string>> = {
+  ...layerC2,
+  'test/status.test.js': `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { renderBanner } from '../src/ui/banner.js';
+import { summarizeStatus } from '../src/core/status.js';
+
+test('renderBanner formats status', () => {
+  assert.equal(renderBanner(0), '[OK]');
+  assert.equal(renderBanner(2), '[ERR]');
+});
+
+test('summarizeStatus formats boolean status', () => {
+  assert.equal(summarizeStatus(true), '[OK]');
+  assert.equal(summarizeStatus(false), '[ERR]');
+});
 `,
 };
 
@@ -840,7 +932,8 @@ export const CODEGRAPH_ORACLE_TASKS: readonly CodeGraphOracleTask[] = [
     history: [
       { id: 'c1', message: 'init tax and checkout', files: invoiceC1 },
       { id: 'c2', message: 'add receipt formatter', files: invoiceC2 },
-      { id: 'c3', message: 'add refund helper', files: invoiceBase },
+      { id: 'c3', message: 'add refund helper', files: invoiceC3 },
+      { id: 'c4', message: 'add failing currency tests', files: invoiceBase },
     ],
     baseFiles: invoiceBase,
     goldFiles: invoiceGold,
@@ -857,7 +950,8 @@ export const CODEGRAPH_ORACLE_TASKS: readonly CodeGraphOracleTask[] = [
     history: [
       { id: 'c1', message: 'init auth token and login', files: sessionC1 },
       { id: 'c2', message: 'add refresh handler', files: sessionC2 },
-      { id: 'c3', message: 'add impersonate handler', files: sessionBase },
+      { id: 'c3', message: 'add impersonate handler', files: sessionC3 },
+      { id: 'c4', message: 'add failing scope tests', files: sessionBase },
     ],
     baseFiles: sessionBase,
     goldFiles: sessionGold,
@@ -868,14 +962,15 @@ export const CODEGRAPH_ORACLE_TASKS: readonly CodeGraphOracleTask[] = [
     category: 'B_implicit_contract',
     title: 'Add audit protocol event while honoring co-changed client contract',
     prompt:
-      "Add an exported `createAuditEvent(actor, action)` returning `{ type: 'audit', actor, action }` in `src/protocol/events.js`, add `dispatchAudit(actor, action)` in `src/app/dispatcher.js`, and add a test in `test/dispatcher.test.js` verifying `dispatchAudit`.",
+      "Add an exported `createAuditEvent(actor, action)` returning `{ type: 'audit', actor, action }` in `src/protocol/events.js`, and add `dispatchAudit(actor, action)` in `src/app/dispatcher.js` so all tests in `test/dispatcher.test.js` pass.",
     hermesSkillLesson:
       'In this repository, whenever a new protocol event creator is added to src/protocol/events.js, remember to also register its event type in src/client/contract.js SUPPORTED_EVENTS.',
     history: [
       { id: 'c1', message: 'init protocol ping', files: cochangeC1 },
       { id: 'c2', message: 'add login event and contract', files: cochangeC2 },
       { id: 'c3', message: 'add logout event and contract', files: cochangeC3 },
-      { id: 'c4', message: 'add payment event and contract', files: cochangeBase },
+      { id: 'c4', message: 'add payment event and contract', files: cochangeC4 },
+      { id: 'c5', message: 'add failing audit dispatcher test', files: cochangeBase },
     ],
     baseFiles: cochangeBase,
     goldFiles: cochangeGold,
@@ -886,12 +981,13 @@ export const CODEGRAPH_ORACLE_TASKS: readonly CodeGraphOracleTask[] = [
     category: 'B_implicit_contract',
     title: 'Add summarizeStatus in core without violating core->ui layer boundary',
     prompt:
-      "In `src/core/status.js`, export `summarizeStatus(ok)` returning `'[OK]'` when `ok` is true and `'[ERR]'` when false (matching the bracketed uppercase style of `formatTag` in `src/ui/format.js`). Keep `coreStatusCode` working and add unit tests in `test/status.test.js`.",
+      "In `src/core/status.js`, export `summarizeStatus(ok)` returning `'[OK]'` when `ok` is true and `'[ERR]'` when false (matching the bracketed uppercase style of `formatTag` in `src/ui/format.js`). Keep `coreStatusCode` working so all tests in `test/status.test.js` pass.",
     hermesSkillLesson:
       'Respect layering: modules in src/core/ are lower-level and must never import modules from src/ui/.',
     history: [
       { id: 'c1', message: 'init core health and ui banner', files: layerC1 },
-      { id: 'c2', message: 'add core status module', files: layerBase },
+      { id: 'c2', message: 'add core status module', files: layerC2 },
+      { id: 'c3', message: 'add failing summarizeStatus test', files: layerBase },
     ],
     baseFiles: layerBase,
     goldFiles: layerGold,

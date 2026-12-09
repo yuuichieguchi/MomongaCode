@@ -392,7 +392,7 @@ const evaluateImpactVerifiedRule = (
     if (arity === undefined) continue;
 
     for (const importerPath of delta.impactedModules) {
-      if (importerPath === sym.modulePath) continue;
+      if (importerPath === sym.modulePath || isTestLikePath(importerPath)) continue;
       const importerMod = moduleByPath.get(importerPath);
       if (importerMod === undefined || !importerMod.imports.includes(sym.modulePath)) continue;
       const content = currentFiles[importerPath];

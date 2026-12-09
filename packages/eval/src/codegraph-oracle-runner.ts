@@ -54,6 +54,7 @@ export type ArmTaskOutcome = {
   readonly completionTokens: number;
   readonly elapsedMs: number;
   readonly lastViolationMessages: readonly string[];
+  readonly finalEditedPaths: readonly string[];
 };
 
 export type ArmSummary = {
@@ -86,10 +87,26 @@ const truncateLog = (text: string): string => {
 
 const normalizeRelPath = (raw: string): string | undefined => {
   const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\.\//, '');
-  if (cleaned === '' || cleaned.startsWith('/')) return undefined;
+  if (cleaned === '' || cleaned.startsWith('/') || cleaned.startsWith('path/to/')) return undefined;
   const parts = cleaned.split('/');
   if (parts.some((p) => p === '' || p === '.' || p === '..')) return undefined;
   return cleaned;
+};
+
+const splitMergedFileSections = (initialPath: string, body: string): { readonly rawPath: string; readonly content: string }[] => {
+  const splitRegex = /\r?\n---\s*file:([^\n\r`]+)\r?\n/g;
+  const sections: { readonly rawPath: string; readonly content: string }[] = [];
+  let currentPath = initialPath;
+  let lastIndex = 0;
+
+  for (const match of body.matchAll(splitRegex)) {
+    const matchIndex = match.index ?? 0;
+    sections.push({ rawPath: currentPath, content: body.slice(lastIndex, matchIndex) });
+    currentPath = match[1] ?? '';
+    lastIndex = matchIndex + match[0].length;
+  }
+  sections.push({ rawPath: currentPath, content: body.slice(lastIndex) });
+  return sections;
 };
 
 export const parseFileEdits = (text: string): Record<string, string> => {
@@ -101,12 +118,22 @@ export const parseFileEdits = (text: string): Record<string, string> => {
     const rawPath = match[1];
     const body = match[2];
     if (rawPath === undefined || body === undefined) continue;
-    const relPath = normalizeRelPath(rawPath);
-    if (relPath === undefined) continue;
-    edits[relPath] = body.endsWith('\n') ? body : `${body}\n`;
+    for (const section of splitMergedFileSections(rawPath, body)) {
+      const relPath = normalizeRelPath(section.rawPath);
+      if (relPath === undefined) continue;
+      edits[relPath] = section.content.endsWith('\n') ? section.content : `${section.content}\n`;
+    }
   }
   return edits;
 };
+
+const diffEditedPaths = (
+  baseFiles: Readonly<Record<string, string>>,
+  finalFiles: Readonly<Record<string, string>>,
+): string[] =>
+  Object.keys(finalFiles)
+    .filter((filePath) => finalFiles[filePath] !== baseFiles[filePath])
+    .sort();
 
 const formatRepoSnapshot = (files: Readonly<Record<string, string>>): string =>
   Object.keys(files)
@@ -117,9 +144,12 @@ const formatRepoSnapshot = (files: Readonly<Record<string, string>>): string =>
 const baseSystemPrompt = (extraSkill?: string): string => {
   const sections = [
     'You are a careful JavaScript coding agent working on a Node.js ESM repository.',
-    'Output ONLY complete modified files using fenced blocks in this exact format:',
-    '```file:path/to/file.js\n<complete updated file content>\n```',
-    'Do not omit unchanged lines inside a file you output. Only output files you want to create or modify.',
+    'Output ONLY complete modified files using separate fenced blocks with the EXACT repository path shown in Current Repository Files:',
+    '```file:src/example.js\n<complete updated file content>\n```',
+    'Rules:',
+    '- Use the exact relative path shown after `--- ` (e.g. `src/pricing/tax.js`, `test/orders.test.js`). NEVER prepend `path/to/` or `./`.',
+    '- Close each ``` block before starting the next ```file:... block.',
+    '- Output the full content of every file you modify (do not omit unchanged lines).',
   ];
   if (extraSkill !== undefined && extraSkill.trim() !== '') {
     sections.push(`\n## Learned Skills (SKILL.md)\n${extraSkill.trim()}`);
@@ -150,7 +180,7 @@ const buildSearchBranchPrompt = (
   ];
   if (priorRejections.length > 0) {
     parts.push(
-      `## Rejected Previous Candidate Branches (workspace was rolled back to clean baseline)\n${priorRejections.map((r, i) => `Branch ${i + 1}: ${r}`).join('\n')}`,
+      `## Rejected Previous Candidate Branches (workspace was rolled back to clean baseline)\n${priorRejections.map((r, i) => `Branch ${i + 1}: ${r}`).join('\n')}\n\nThe workspace was rolled back to the clean baseline above. Output ALL modified files required from the clean baseline, fixing every rejection reason listed above.`,
     );
   }
   return parts.join('\n\n');
@@ -248,6 +278,7 @@ const runSequentialChatArm = async (
     completionTokens,
     elapsedMs: Math.max(0, ports.nowMs() - startMs),
     lastViolationMessages: [],
+    finalEditedPaths: diffEditedPaths(task.baseFiles, workingFiles),
   };
 };
 
@@ -340,6 +371,7 @@ const runRollbackSearchArm = async (
     completionTokens,
     elapsedMs: Math.max(0, ports.nowMs() - startMs),
     lastViolationMessages,
+    finalEditedPaths: diffEditedPaths(task.baseFiles, committedFiles),
   };
 };
 
