@@ -1,11 +1,13 @@
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RunEventPayload } from '@momonga/protocol';
-import { PropertyFailure, forEachSeed, seedsFrom } from '@momonga/testkit';
+import { PROPERTY_TIMEOUT_MS, PropertyFailure, forEachSeed, seedsFrom } from '@momonga/testkit';
 import type { Generator } from '@momonga/testkit';
 import { START_MS, makeEnv, toolKey } from './harness.ts';
 import type { Env } from './harness.ts';
 import { functionCallItem, requestedOffering, textStep } from './scripts.ts';
+
+vi.setConfig({ testTimeout: PROPERTY_TIMEOUT_MS });
 
 const PROPERTY_SEEDS = seedsFrom(1, 24);
 const MOST_UNKNOWN_CALLS = 3;

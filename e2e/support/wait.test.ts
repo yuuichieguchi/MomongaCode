@@ -3,8 +3,8 @@ import { RULE_VERIFY_BUDGET_MS, RULE_VERIFY_LOAD_ALLOWANCE_MS } from '@momonga/p
 import { REFLECTION_PICKUP_BOUND_MS } from '@momonga/runtime';
 import * as waits from './wait.ts';
 import { DEFAULT_LEASE_MS } from '../../packages/runtime/src/process/start-runtime-process.ts';
-import { DEFAULT_STOP_VALUES, ENTRY_HARD_EXIT_MARGIN_MS, KILL_CONFIRM_MS, MCP_CONNECT_TIMEOUT_LIMITS, gatewayMaxCloseMs, runtimeMaxCloseMs, supervisorMaxCloseMs } from '@momonga/foundation';
-import { SETTINGS_DEBOUNCE_MS, SETTINGS_POLL_MS, SHUTDOWN_RELEASE_BOUND_MS } from '@momonga/supervisor';
+import { DEFAULT_STOP_VALUES, ENTRY_HARD_EXIT_MARGIN_MS, KILL_CONFIRM_MS, MCP_CONNECT_TIMEOUT_LIMITS, SHUTDOWN_DRAIN_BOUND_MS, SHUTDOWN_REAP_BOUND_MS, SHUTDOWN_RELEASE_BOUND_MS, gatewayMaxCloseMs, runtimeMaxCloseMs, supervisorMaxCloseMs } from '@momonga/foundation';
+import { SETTINGS_DEBOUNCE_MS, SETTINGS_POLL_MS } from '@momonga/supervisor';
 import { CANCEL_UPSTREAM_SETTLE_MS, GATEWAY_CANCEL_TIMEOUT_MS, SANDBOX_KILL_GRACE_MS } from '../../packages/runtime/src/process/constants.ts';
 import {
   E2E_CANCEL_KILL_BOUND_MS,
@@ -50,7 +50,7 @@ describe('wait constants', () => {
     expect(E2E_SUPERVISOR_CLOSE_BOUND_MS).toBe(supervisorMaxCloseMs(E2E_STOP_VALUES) + ENTRY_HARD_EXIT_MARGIN_MS + E2E_MARGIN_MS);
     expect(E2E_STOP_VALUES).toEqual(DEFAULT_STOP_VALUES);
     expect(E2E_LEASE_MS).toBe(DEFAULT_LEASE_MS);
-    expect(E2E_REAP_CLOSE_BOUND_MS).toBe(SHUTDOWN_RELEASE_BOUND_MS + E2E_MARGIN_MS);
+    expect(E2E_REAP_CLOSE_BOUND_MS).toBe(SHUTDOWN_DRAIN_BOUND_MS + SHUTDOWN_REAP_BOUND_MS + SHUTDOWN_RELEASE_BOUND_MS + E2E_MARGIN_MS);
     expect(E2E_CANCEL_TERM_BOUND_MS).toBe(SANDBOX_KILL_GRACE_MS + E2E_MARGIN_MS);
     expect(E2E_CANCEL_KILL_BOUND_MS).toBe(SANDBOX_KILL_GRACE_MS + E2E_MARGIN_MS);
     expect(E2E_CANCEL_STREAM_BOUND_MS).toBe(GATEWAY_CANCEL_TIMEOUT_MS + CANCEL_UPSTREAM_SETTLE_MS + E2E_MARGIN_MS);

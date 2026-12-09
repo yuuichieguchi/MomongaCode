@@ -156,9 +156,9 @@ momonga oracle override <rule-id>
 momonga oracle restore <rule-id>
 ```
 
-### Local model benchmark (`qwen3.5:4b` via Ollama)
+### Local model eval (`qwen3.5:4b` via Ollama)
 
-Four-arm ablation across `6` tasks (signature blast radius, implicit contracts, and repair loops, `maxAttempts = 3`), archived in `packages/eval/results/codegraph-oracle-qwen35-4b.json` and reproducible with `node scripts/eval-codegraph-oracle.ts`:
+Four-arm ablation across `6` cases (signature blast radius, implicit contracts, and repair loops, `maxAttempts = 3`), archived in `packages/eval/results/codegraph-oracle-qwen35-4b.json` and reproducible with `node scripts/eval-codegraph-oracle.ts`:
 
 | Arm | Strict pass | Tests pass | False-done | Stage 1 rejections | Backtest FPs | Avg attempts | Avg tokens |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -168,4 +168,4 @@ Four-arm ablation across `6` tasks (signature blast radius, implicit contracts, 
 | Evolving `CodeGraph` oracles (`arm3_evolving_oracle_search`) | `4/6` | `6/6` | `2` | `2` | `0` | `1.83` | `2,856` |
 
 - **Implicit co-change catch (`implicit-cochange-contract`):** Public tests passed even when `src/client/contract.js` was not updated alongside `src/protocol/events.js`. `arm0`, `arm1`, and `arm2` all exited after `1` attempt with `falseDone: true`. Only `arm3` rejected incomplete attempts twice at Stage 1 (`stage1Rejections: 2`, `activeOraclesCount: 4`, `historicalFalsePositives: 0`), rolled back cleanly, and reached `strictPassed: true` on attempt `3`.
-- **Signature blast radius & repair recovery:** Across all `6` tasks, `arm3` was the only arm to pass every test suite (`6/6` vs `5/6`) and lift strict task completion (`4/6` vs `3/6`) with `0` historical false positives during backtesting.
+- **Signature blast radius & repair recovery:** Across all `6` cases, `arm3` was the only arm to pass every test suite (`6/6` vs `5/6`) and lift strict case completion (`4/6` vs `3/6`) with `0` historical false positives during backtesting.
