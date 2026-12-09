@@ -354,13 +354,26 @@ li > ol:not(:last-child) {
 }
 
 blockquote {
-  padding: 1rem 1.25rem;
-  background: var(--surface-recessed);
-  border: 1px solid var(--line-subtle);
-  border-left: 3px solid var(--banner-fur);
-  border-radius: 10px;
+  position: relative;
+  margin: 1.4rem 0 1.6rem;
+  padding: 0.15rem 0 0.15rem 1.75rem;
+  background: transparent;
+  border: 0;
   color: var(--text-body);
   font-size: 0.93rem;
+}
+
+blockquote::before {
+  content: "";
+  position: absolute;
+  left: 0.25rem;
+  top: 0.25rem;
+  bottom: 0.25rem;
+  width: 0.85rem;
+  border-left: 1.75px solid var(--banner-fur);
+  border-top: 1.75px solid var(--banner-fur);
+  border-top-left-radius: 9px;
+  pointer-events: none;
 }
 
 blockquote strong {
@@ -747,7 +760,9 @@ tr:target td {
 .diagram-frame {
   margin: 1.5rem 0 2rem;
   padding: 1.25rem;
-  background: var(--surface-recessed);
+  background-color: var(--surface-recessed);
+  background-image: radial-gradient(circle, var(--line-subtle) 1px, transparent 1px);
+  background-size: 16px 16px;
   border: 1px solid var(--line-subtle);
   border-radius: 12px;
   overflow-x: auto;

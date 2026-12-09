@@ -9,11 +9,10 @@ const svg = (width: number, height: number, body: string): string =>
 
 const box = (x: number, y: number, w: number, h: number, stroke = 'var(--line-strong)', fill = 'var(--page-background)', accent?: string): string =>
   [
-    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${fill}"/>`,
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`,
     accent === undefined
       ? ''
-      : `<path d="M ${x + 4} ${y + 2} A 10 10 0 0 0 ${x} ${y + 10} L ${x} ${y + h - 10} A 10 10 0 0 0 ${x + 4} ${y + h - 2} Z" fill="${accent}"/>`,
-    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="none" stroke="${stroke}" stroke-width="1.25"/>`,
+      : `<circle cx="${x + 13}" cy="${y + 13}" r="5.5" fill="none" stroke="${accent}" stroke-opacity="0.28" stroke-width="1"/><circle cx="${x + 13}" cy="${y + 13}" r="2.75" fill="${accent}"/>`,
   ].join('');
 
 const label = (x: number, y: number, text: string, options: { size?: number; weight?: number; fill?: string; mono?: boolean; anchor?: 'start' | 'middle' | 'end' } = {}): string => {
@@ -28,11 +27,51 @@ const label = (x: number, y: number, text: string, options: { size?: number; wei
 const arrowDefs = (prefix: string): string =>
   `<defs><marker id="${prefix}-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--notice)"/></marker><marker id="${prefix}-arr-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="var(--banner-membrane)"/></marker></defs>`;
 
+const roundOrthogonalPath = (d: string, radius = 8): string => {
+  const tokens = d.trim().split(/\s+/);
+  if (tokens[0] !== 'M' || tokens.length < 9 || tokens.length % 3 !== 0) return d;
+  const points: [number, number][] = [];
+  for (let i = 0; i < tokens.length; i += 3) {
+    const cmd = tokens[i];
+    if ((i === 0 && cmd !== 'M') || (i > 0 && cmd !== 'L')) return d;
+    const x = Number(tokens[i + 1]);
+    const y = Number(tokens[i + 2]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return d;
+    points.push([x, y]);
+  }
+  const first = points[0]!;
+  const parts: string[] = [`M ${first[0]} ${first[1]}`];
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const prev = points[i - 1]!;
+    const curr = points[i]!;
+    const next = points[i + 1]!;
+    const dx1 = curr[0] - prev[0];
+    const dy1 = curr[1] - prev[1];
+    const len1 = Math.hypot(dx1, dy1);
+    const dx2 = next[0] - curr[0];
+    const dy2 = next[1] - curr[1];
+    const len2 = Math.hypot(dx2, dy2);
+    const r = Math.min(radius, len1 / 2, len2 / 2);
+    if (r <= 0) {
+      parts.push(`L ${curr[0]} ${curr[1]}`);
+      continue;
+    }
+    const ax = Number((curr[0] - (dx1 / len1) * r).toFixed(2));
+    const ay = Number((curr[1] - (dy1 / len1) * r).toFixed(2));
+    const bx = Number((curr[0] + (dx2 / len2) * r).toFixed(2));
+    const by = Number((curr[1] + (dy2 / len2) * r).toFixed(2));
+    parts.push(`L ${ax} ${ay} Q ${curr[0]} ${curr[1]} ${bx} ${by}`);
+  }
+  const last = points[points.length - 1]!;
+  parts.push(`L ${last[0]} ${last[1]}`);
+  return parts.join(' ');
+};
+
 const line = (prefix: string, x1: number, y1: number, x2: number, y2: number, accent = false): string =>
-  `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${accent ? 'var(--banner-membrane)' : 'var(--notice)'}" stroke-width="1.4" marker-end="url(#${prefix}-${accent ? 'arr-accent' : 'arr'})"/>`;
+  `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${accent ? 'var(--banner-membrane)' : 'var(--notice)'}" stroke-width="1.35" stroke-linecap="round" marker-end="url(#${prefix}-${accent ? 'arr-accent' : 'arr'})"/>`;
 
 const pathArrow = (prefix: string, d: string, stroke = 'var(--notice)', dashed = false, accent = false): string =>
-  `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.4"${dashed ? ' stroke-dasharray="4 4"' : ''} marker-end="url(#${prefix}-${accent ? 'arr-accent' : 'arr'})"/>`;
+  `<path d="${roundOrthogonalPath(d)}" fill="none" stroke="${stroke}" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"${dashed ? ' stroke-dasharray="4 4"' : ''} marker-end="url(#${prefix}-${accent ? 'arr-accent' : 'arr'})"/>`;
 
 export const architectureDiagram = (): string => {
   const p = 'arch';
