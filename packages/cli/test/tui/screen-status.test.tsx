@@ -37,14 +37,19 @@ const working = async (size = { columns: 70, rows: 14 }) => {
 };
 
 describe('the waiting row in the screen (6.1)', () => {
+  const flushRender = (): Promise<void> => new Promise((resolve) => systemTiming.setTimeout(resolve, 0));
+
   it('shows each phase with its seconds, advances with the one timer and leaves when the run ends', async () => {
     const { app, backend, clock } = await working();
     expect(linesOf(app.lastFrame()).find((line) => line.startsWith('⠋ waiting for the model'))).toBe('⠋ waiting for the model 0s · esc to cancel');
     clock.advance(2100);
     await untilFrame(app, '⠙ waiting for the model 2s · esc to cancel');
     backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd', createdAt: 12_000 }));
+    await flushRender();
+    expect(app.lastFrame()).toContain('waiting for the model 2s · esc to cancel');
+    expect(app.lastFrame()).not.toContain('waiting for the model 0s');
     clock.advance(1000);
-    await untilFrame(app, 'waiting for the model 1s · esc to cancel');
+    await untilFrame(app, 'waiting for the model 3s · esc to cancel');
     backend.emit(frame({ type: 'agent.message.delta', attempt: 0, itemId: 'm1', text: 'hello', createdAt: 13_000 }));
     clock.advance(100);
     await untilFrame(app, 'responding 0s · esc to cancel');
@@ -156,8 +161,6 @@ describe('the waiting row in the screen (6.1)', () => {
     app.unmount();
   });
 
-  const flushRender = (): Promise<void> => new Promise((resolve) => systemTiming.setTimeout(resolve, 0));
-
   it('advances thinking seconds and spinner while thought deltas stream faster than the spinner interval', async () => {
     const { app, backend, clock } = await working();
     backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd', createdAt: 10_000 }));
@@ -254,6 +257,24 @@ describe('the waiting row in the screen (6.1)', () => {
     } finally {
       stopped = true;
       systemTiming.clearTimeout(handle);
+      started.app.unmount();
+    }
+  }, TUI_TEST_TIMEOUT_MS);
+
+  it('keeps waiting for the model monotonic across queued -> model.requested with real OS timers', async () => {
+    const started = await start({}, { now: Date.now, timers: systemTiming }, { columns: 70, rows: 14 });
+    try {
+      await untilFrame(started.app, '◇ manual');
+      await runStarted(started.backend, started.app, 'go');
+      await untilFrame(started.app, 'waiting for the model 1s · esc to cancel');
+      const seenIndex = started.app.frames.findIndex((shown) => shown.includes('waiting for the model 1s · esc to cancel'));
+      expect(seenIndex).toBeGreaterThanOrEqual(0);
+      started.backend.emit(frame({ type: 'run.status', from: 'QUEUED', to: 'RUNNING', createdAt: Date.now() }));
+      started.backend.emit(frame({ type: 'model.requested', attempt: 0, digest: 'd', createdAt: Date.now() }));
+      await untilFrame(started.app, 'waiting for the model 2s · esc to cancel');
+      const framesAfterOneSecond = started.app.frames.slice(seenIndex);
+      expect(framesAfterOneSecond.some((shown) => shown.includes('waiting for the model 0s · esc to cancel'))).toBe(false);
+    } finally {
       started.app.unmount();
     }
   }, TUI_TEST_TIMEOUT_MS);

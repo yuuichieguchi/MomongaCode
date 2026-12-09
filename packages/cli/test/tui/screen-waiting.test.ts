@@ -97,6 +97,30 @@ describe('the phase of a run comes from its events (6.1)', () => {
     expect(store.state().runningTools).toEqual([]);
   });
 
+  it('preserves startedAt across queued -> model.requested, uses event.createdAt after non-queued phases, and keeps retry recovery startedAt', () => {
+    const store = createTranscriptStore();
+    runStarting(store, 3500);
+    runCreated(store, 'run-1', 4000);
+    storeOf([at(4100, status('RUNNING', 'QUEUED')), at(4200, status('QUEUED', 'RUNNING')), at(4800, requested)], store);
+    expect(store.state().phase).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 3500 });
+    storeOf([at(5100, responded())], store);
+    expect(store.state().phase).toBeUndefined();
+
+    expect(phaseAfter([at(1000, call('c1', 'Bash ls')), at(1500, completed('c1')), at(2000, requested)])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 2000 });
+    expect(phaseAfter([at(1000, { type: 'hook.started', event: 'Stop', command: 'x' }), at(1500, { type: 'hook.completed', hookEvent: 'Stop', command: 'x', outcome: 'success' }), at(2000, requested)])).toEqual({
+      kind: 'model',
+      text: 'waiting for the model',
+      startedAt: 2000,
+    });
+    expect(phaseAfter([at(2000, requested)])).toEqual({ kind: 'model', text: 'waiting for the model', startedAt: 2000 });
+
+    expect(phaseAfter([failed, at(9000, status('RUNNING', 'QUEUED')), at(9500, status('QUEUED', 'RUNNING')), at(10_200, requested)])).toEqual({
+      kind: 'model',
+      text: 'waiting for the model',
+      startedAt: 9500,
+    });
+  });
+
   it('keeps the active phase across async, rewake, or held SessionStart hook.completed events that did not start a hook phase', () => {
     const asyncHook = { type: 'hook.completed', hookEvent: 'UserPromptSubmit', command: 'echo ok', mode: 'async', outcome: 'success', exitCode: 0, durationMs: 5 };
     const rewakeHook = { type: 'hook.completed', hookEvent: 'Stop', command: 'echo ok', mode: 'rewake', outcome: 'success', exitCode: 0, durationMs: 5 };

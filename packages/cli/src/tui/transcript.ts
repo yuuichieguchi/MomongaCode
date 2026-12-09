@@ -574,6 +574,8 @@ const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
   }
   switch (event.type) {
     case 'model.requested':
+      store.update({ phase: { kind: 'model', text: WAITING_FOR_MODEL, startedAt: state.phase?.kind === 'queued' ? state.phase.startedAt : startedAt } });
+      return;
     case 'model.stream.restarted':
       begin('model', WAITING_FOR_MODEL);
       return;
@@ -633,7 +635,9 @@ const foldPhase = (store: TranscriptStore, event: PublicRunEvent): void => {
           if (state.phase?.kind !== 'queued') begin('queued', WAITING_FOR_MODEL);
         } else if (state.phase?.kind !== 'queued') withTools([]);
       } else if (event.to === 'QUEUED' && state.lastFailure !== undefined) store.update({ lastFailure: undefined, phase: { kind: 'retry', text: describeRetryWait(state.lastFailure), startedAt } });
-      else if (event.to === 'QUEUED' && state.runningTools.length === 0) begin('queued', WAITING_FOR_MODEL);
+      else if (event.to === 'QUEUED' && state.runningTools.length === 0) {
+        if (state.phase?.kind !== 'queued') begin('queued', WAITING_FOR_MODEL);
+      }
       return;
     default:
       return;
