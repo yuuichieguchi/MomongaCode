@@ -72,7 +72,7 @@ const MATRIX: Record<string, PackageRule> = {
   runtime: rule(['protocol', 'foundation', 'config', 'store', 'observability', 'policy', 'sandbox', 'tools', 'mcp', 'context', 'memory', 'skills', 'agents', 'reliability', 'terminal'], ['verify']),
   supervisor: rule(['protocol', 'foundation', 'config']),
   cli: rule(['protocol', 'foundation', 'config', 'eval', 'reliability', 'terminal'], ['runtime', 'gateway', 'supervisor', 'verify', 'tools']),
-  eval: rule(['protocol', 'foundation', 'config', 'memory', 'reliability']),
+  eval: rule(['protocol', 'foundation', 'config', 'context', 'memory', 'reliability']),
   testkit: rule(['protocol', 'foundation']),
   verify: rule(['protocol', 'foundation', 'config', 'policy']),
   reliability: rule(['protocol', 'foundation']),
@@ -398,8 +398,8 @@ describe('architecture: checker self-test', () => {
     expect(checkFile('cli', fileIn('cli'), "import { buildCostReport } from '@momonga/observability';")).toHaveLength(1);
   });
 
-  it('allows eval to import protocol, foundation, config and memory only and only cli and no runtime-side package may import it', () => {
-    expect(checkFile('eval', fileIn('eval'), "import { a } from '@momonga/protocol';\nimport { b } from '@momonga/foundation';\nimport { c } from '@momonga/config';\nimport { m } from '@momonga/memory';")).toEqual([]);
+  it('allows eval to import protocol, foundation, config, context and memory only and only cli and no runtime-side package may import it', () => {
+    expect(checkFile('eval', fileIn('eval'), "import { a } from '@momonga/protocol';\nimport { b } from '@momonga/foundation';\nimport { c } from '@momonga/config';\nimport { g } from '@momonga/context';\nimport { m } from '@momonga/memory';")).toEqual([]);
     expect(checkManifest('eval', { '@momonga/config': '*' })).toEqual([]);
     for (const forbidden of ['runtime', 'gateway', 'store', 'observability', 'supervisor', 'testkit']) {
       expect(checkFile('eval', fileIn('eval'), `import { x } from '@momonga/${forbidden}';`)).toHaveLength(1);

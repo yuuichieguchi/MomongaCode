@@ -153,3 +153,46 @@ export { YIELD_ACCEPTANCE, YIELD_REPORT_KIND, buildYieldReport, encodeYieldRepor
 export type { BuildYieldReportInput, YieldArmMetrics, YieldArmReport, YieldCheck, YieldCheckName, YieldFamilyReport, YieldGate, YieldReflection, YieldReport } from './yield-report.ts';
 export { FIGURE_DATASET_FORMATS, PRODUCIBLE_FIGURES } from './figures.ts';
 export type { ProducibleFigure } from './figures.ts';
+export {
+  backtestAndPromoteOracles,
+  evaluateOracleRule,
+  evaluateOracles,
+  graphFromFiles,
+  mineOracleCandidatesFromHistory,
+  parseParamArity,
+  recordOracleOverride,
+  synthesizeOracleFromFailure,
+} from './codegraph-oracle.ts';
+export type {
+  CoChangeOracleRule,
+  ForbidEdgeOracleRule,
+  GraphOracleRule,
+  HistoricalCommit,
+  ImpactVerifiedOracleRule,
+  OracleEvaluationReport,
+  OracleLifecycle,
+  OracleOrigin,
+  OracleViolation,
+  ParamArityBounds,
+} from './codegraph-oracle.ts';
+export { CODEGRAPH_ORACLE_TASKS } from './codegraph-oracle-tasks.ts';
+export type { CodeGraphOracleTask, TaskCategory } from './codegraph-oracle-tasks.ts';
+export {
+  EXPERIMENT_ARMS,
+  formatCodeGraphOracleReport,
+  parseFileEdits,
+  runArmOnTask,
+  runCodeGraphOracleExperiment,
+  summarizeArmOutcomes,
+} from './codegraph-oracle-runner.ts';
+export type {
+  ArmSummary,
+  ArmTaskOutcome,
+  ChatMessage,
+  CodeGraphOracleEvalPorts,
+  CodeGraphOracleExperimentReport,
+  CompletionResult,
+  ExperimentArm,
+  RunExperimentOptions,
+  TestRunResult,
+} from './codegraph-oracle-runner.ts';
