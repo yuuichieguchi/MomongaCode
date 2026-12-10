@@ -37,6 +37,7 @@ import {
   StoreCallEndedError,
   operationLimit,
   announceReady,
+  announceRetired,
   startupSteps,
   createJsonLogger,
   createGivenSecretStore,
@@ -1703,6 +1704,7 @@ export const startGatewayProcess = async (options: StartGatewayProcessOptions): 
       const standing = await runtimeHealth(AbortSignal.any([lifetime.signal, timers.timeoutSignal(CONTROL_REQUEST_TIMEOUT_MS)]));
       if (standing === 'busy' || phase !== 'running' || role.current() !== 'retiring' || !holdsNothing()) return;
       retired = true;
+      announceRetired({ service: 'gateway', pid }, stdout);
       logger.info('generation.retired', { data: { generation: options.generation } });
       requestShutdown();
     };

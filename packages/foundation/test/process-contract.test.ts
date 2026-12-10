@@ -38,10 +38,12 @@ import {
   killedChildSettleMs,
   runtimeStopBudgetMs,
   announceReady,
+  announceRetired,
   createJsonLogger,
   formatLogLine,
   minimalChildEnv,
   parseReadyLine,
+  parseRetiredLine,
   runtimeMaxCloseMs,
   supervisorMaxCloseMs,
   claimsLoopback,
@@ -378,6 +380,30 @@ describe('parseReadyLine', () => {
   ])('parseReadyLine rejects %s', (_name, line) => {
     expect(() => parseReadyLine(line)).not.toThrow();
     expect(parseReadyLine(line)).toBeUndefined();
+  });
+});
+
+describe('parseRetiredLine', () => {
+  it.each([{ service: 'runtime', pid: 4242 }, { service: 'gateway', pid: 1 }])('round-trips announceRetired for $service', (fields) => {
+    const capture = captureStream();
+    announceRetired(fields, capture.stream);
+    expect(capture.chunks.join('')).toBe(`{"event":"retired","service":"${fields.service}","pid":${fields.pid}}\n`);
+    expect(parseRetiredLine(capture.chunks.join(''))).toEqual(fields);
+    expect(parseRetiredLine(capture.chunks.join('').trimEnd())).toEqual(fields);
+  });
+
+  it.each([
+    ['non-JSON', 'retired'],
+    ['a JSON array', '["retired"]'],
+    ['a ready line', '{"event":"ready","service":"runtime","pid":1}'],
+    ['string pid', '{"event":"retired","service":"runtime","pid":"1"}'],
+    ['fractional pid', '{"event":"retired","service":"runtime","pid":1.5}'],
+    ['missing service', '{"event":"retired","pid":1}'],
+    ['JSON null', 'null'],
+    ['empty line', ''],
+  ])('rejects %s', (_name, line) => {
+    expect(() => parseRetiredLine(line)).not.toThrow();
+    expect(parseRetiredLine(line)).toBeUndefined();
   });
 });
 

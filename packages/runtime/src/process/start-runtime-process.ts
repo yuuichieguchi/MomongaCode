@@ -16,6 +16,7 @@ import {
   ABANDON_KILL_GRACE_MS,
   acquireProcessLock,
   announceReady,
+  announceRetired,
   createExecWithStdin,
   createProvenanceKeyProvider,
   givenCredentialSecretStore,
@@ -1471,7 +1472,8 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       const checkRetireExit = (): void => {
         if (phase !== 'running' || lifecycle !== undefined || rolePort.current() !== 'retiring') return;
         if (stepsInFlight() > 0 || toolRuntime.jobs.liveCount() > 0 || toolRuntime.mcpAdmin.pendingAuthorizations() > 0 || requireService().openRequests() > 0 || requireService().userCommands.inFlight() > 0 || requireService().suggestions.inFlight() > 0) return;
-        requireService().stopListening();
+        requireService().beginRetiring();
+        announceRetired({ service: 'runtime', pid: process.pid }, stdout);
         logger.info('generation.retired', { data: { generation: options.generation } });
         lifecycle = retire(sharedPaths);
         options.requestShutdown?.();

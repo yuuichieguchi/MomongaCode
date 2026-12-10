@@ -19,6 +19,7 @@ import type { EvidenceRun } from '../memory/evidence.ts';
 import type { SkillFileSystem } from '../memory/skill-promotion.ts';
 import type { AgentCatalogPort, AgentProgramPort, SkillsPort, TerminalPort, UserInputPort } from '../ports.ts';
 import { createRunRoutes } from './app.ts';
+import { moved } from './errors.ts';
 import { startClientSweeper } from './client-sweeper.ts';
 import { startHookHost } from './hook-host.ts';
 import type { HookHost, HookHostOptions, HostRecord, WakeAdmission, WakeInput } from './hook-host.ts';
@@ -135,7 +136,7 @@ export type RunService = {
   openRequests(): number;
   userCommands: SessionSlots;
   suggestions: SessionSlots;
-  stopListening(): void;
+  beginRetiring(): void;
   retire(current: DaemonCurrentFrame | undefined): Promise<void>;
   close(): Promise<void>;
   acceptWake(input: WakeInput): Promise<WakeAdmission>;
@@ -292,9 +293,39 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
   const { app } = routes;
   const listener = getRequestListener((request, env) => app.fetch(request, env));
   let openRequests = 0;
+  let retired = false;
+  const answerWhileRetired = (request: http.IncomingMessage, response: http.ServerResponse): void => {
+    const target = request.url ?? '';
+    const asksHealth = (request.method === 'GET' || request.method === 'HEAD') && (target === '/v1/health' || target.startsWith('/v1/health?'));
+    if (asksHealth) {
+      const body = JSON.stringify({
+        status: 'ok',
+        version: options.version,
+        apiVersion: 1,
+        pid: options.pid,
+        startedAt: options.startedAt,
+        state: 'retiring',
+        role: 'retiring',
+        steps: 0,
+        jobs: 0,
+        interrupts: [],
+        retention: options.retention(),
+      });
+      response.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
+      response.end(request.method === 'HEAD' ? undefined : body);
+      return;
+    }
+    const refusal = moved();
+    response.writeHead(refusal.status, { 'content-type': 'application/json', connection: 'close', ...refusal.headers });
+    response.end(JSON.stringify({ error: { type: refusal.type, code: refusal.code, message: refusal.message } }));
+  };
   const openStreams = new Set<http.ServerResponse>();
   let streamsEnded: (() => void) | undefined;
   const server = http.createServer((request, response) => {
+    if (retired) {
+      answerWhileRetired(request, response);
+      return;
+    }
     if (options.role.current() === 'retiring') response.setHeader('connection', 'close');
     if (isStreamRequest(request)) {
       openStreams.add(response);
@@ -457,8 +488,8 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     openRequests: () => openRequests,
     userCommands,
     suggestions,
-    stopListening: () => {
-      if (server.listening) server.close();
+    beginRetiring: () => {
+      retired = true;
       server.closeIdleConnections();
     },
     retire: (current) => {

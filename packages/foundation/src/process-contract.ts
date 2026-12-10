@@ -282,7 +282,7 @@ export const announceReady = (fields: ReadyFields, stream: TextStream = process.
   stream.write(`${JSON.stringify({ event: 'ready', service, pid, version, socketPath, startedAt })}\n`);
 };
 
-export const parseReadyLine = (line: string): ReadyFields | undefined => {
+const parseEventLine = (line: string): Record<string, unknown> | undefined => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -290,11 +290,36 @@ export const parseReadyLine = (line: string): ReadyFields | undefined => {
     return undefined;
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
-  const { event, service, pid, version, socketPath, startedAt } = parsed as Record<string, unknown>;
+  return parsed as Record<string, unknown>;
+};
+
+export const parseReadyLine = (line: string): ReadyFields | undefined => {
+  const fields = parseEventLine(line);
+  if (fields === undefined) return undefined;
+  const { event, service, pid, version, socketPath, startedAt } = fields;
   if (event !== 'ready') return undefined;
   if (typeof service !== 'string' || typeof version !== 'string' || typeof socketPath !== 'string' || typeof startedAt !== 'string') return undefined;
   if (typeof pid !== 'number' || !Number.isInteger(pid)) return undefined;
   return { service, pid, version, socketPath, startedAt };
+};
+
+export interface RetiredFields {
+  service: string;
+  pid: number;
+}
+
+export const announceRetired = (fields: RetiredFields, stream: TextStream = process.stdout): void => {
+  const { service, pid } = fields;
+  stream.write(`${JSON.stringify({ event: 'retired', service, pid })}\n`);
+};
+
+export const parseRetiredLine = (line: string): RetiredFields | undefined => {
+  const fields = parseEventLine(line);
+  if (fields === undefined) return undefined;
+  const { event, service, pid } = fields;
+  if (event !== 'retired') return undefined;
+  if (typeof service !== 'string' || typeof pid !== 'number' || !Number.isInteger(pid)) return undefined;
+  return { service, pid };
 };
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';

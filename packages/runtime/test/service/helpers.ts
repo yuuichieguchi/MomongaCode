@@ -555,7 +555,7 @@ export type RunService = {
   beginDraining(): void;
   applyRole(): void;
   openRequests(): number;
-  stopListening(): void;
+  beginRetiring(): void;
   retire(current: { generation: number; version: string } | undefined): Promise<void>;
   close(): Promise<void>;
   suggestions: SessionSlots;

@@ -10,6 +10,7 @@ import {
   managedServerReapBoundMs,
   parseProgressLine,
   parseReadyLine,
+  parseRetiredLine,
   reapMarkerDirectory,
   runtimeAbortStopBudgetMs,
   runtimeStopBudgetMs,
@@ -169,6 +170,7 @@ type Life = {
   stopPromise: Promise<ChildStopResult> | undefined;
   resolveStop: ((result: ChildStopResult) => void) | undefined;
   groupKilled: boolean;
+  retiredTold: boolean;
   killStop: AbortController;
   exited: boolean;
   abandoned: boolean;
@@ -463,6 +465,13 @@ export const createChildManager = (options: ChildManagerOptions): ChildManager =
       log(childReadyIgnored({ child: role, childPid: life.commandPid ?? null }));
       return true;
     }
+    if (state === 'ready') {
+      const retired = parseRetiredLine(line);
+      if (retired === undefined || retired.service !== role || retired.pid !== life.commandPid) return false;
+      setState('stopping');
+      tellRetired(life);
+      return true;
+    }
     if (state !== 'starting') return false;
     const progress = parseProgressLine(line);
     if (progress !== undefined) {
@@ -537,6 +546,12 @@ export const createChildManager = (options: ChildManagerOptions): ChildManager =
     log(childError({ child: role, childPid: life.commandPid ?? null }, error));
   };
 
+  const tellRetired = (life: Life): void => {
+    if (life.retiredTold) return;
+    life.retiredTold = true;
+    options.onRetiredExit();
+  };
+
   const flushStdio = async (life: Life): Promise<void> => {
     const ended = Promise.all(life.captures);
     let flushTimer: unknown;
@@ -587,6 +602,10 @@ export const createChildManager = (options: ChildManagerOptions): ChildManager =
 
   const handleExit = async (life: Life, exit: ChildExit): Promise<void> => {
     life.exited = true;
+    if (current === life && state === 'ready' && classifyExit({ code: exit.code, signal: exit.signal, stop: life.stopReason }).class === 'retired') {
+      setState('stopping');
+      tellRetired(life);
+    }
     endCapability(life);
     life.killStop.abort();
     clearLifeTimers(life);
@@ -630,7 +649,7 @@ export const createChildManager = (options: ChildManagerOptions): ChildManager =
       setState('held-version');
       return;
     }
-    if (classification.class === 'retired') options.onRetiredExit();
+    if (classification.class === 'retired') tellRetired(life);
     if (options.isRetiring()) {
       setState('stopped');
       return;
@@ -706,6 +725,7 @@ export const createChildManager = (options: ChildManagerOptions): ChildManager =
       stopPromise: undefined,
       resolveStop: undefined,
       groupKilled: false,
+      retiredTold: false,
       killStop: new AbortController(),
       exited: false,
       abandoned: false,
