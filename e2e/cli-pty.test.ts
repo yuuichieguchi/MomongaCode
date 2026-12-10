@@ -4,10 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { titleOf } from './support/cases.ts';
 import { readDb } from './support/db.ts';
 import { createE2eHome } from './support/home.ts';
+import { stopDaemonCli } from './support/cli.ts';
 import { answerTrust, spawnPty, untilRunEnds } from './support/pty.ts';
 import { baseSettings, sandboxChoiceOf, startUpstream, upstreamModelRef, withStructuredModel, writeSettingsFile } from './support/stack.ts';
 import { chatCompletions, hangReply, messagesOf, textReply, toolCallReply } from './support/upstream.ts';
-import { E2E_RUN_COMPLETED_BOUND_MS, E2E_TEST_TIMEOUT_MS, until } from './support/wait.ts';
+import { E2E_RUN_COMPLETED_BOUND_MS, E2E_SUPERVISOR_CLOSE_BOUND_MS, E2E_TEST_TIMEOUT_MS, until } from './support/wait.ts';
 
 const wrapped = (text: string): RegExp => new RegExp(text.split(' ').map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'));
 
@@ -123,6 +124,20 @@ describe('cli: interactive TUI through a pty', () => {
     expect((await pty.key('enter', { until: 'exit' })).status).toEqual({ code: 0, signal: null });
     const history = fs.readFileSync(path.join(home.paths.state, 'history.jsonl'), 'utf8').split('\n').filter((line) => line !== '');
     expect(history.map((line) => JSON.parse(line))).toEqual(['/help', '/mode plan', 'line one\nline two', '/exit']);
+  });
+
+  it(titleOf('cli-pty-exit-daemon-stopped'), { timeout: E2E_TEST_TIMEOUT_MS + E2E_SUPERVISOR_CLOSE_BOUND_MS }, async () => {
+    const home = await createE2eHome();
+    await startUpstream(home, { home, script: [hangReply('unused')] });
+    writeSettingsFile(home, baseSettings(home, sandboxChoiceOf({ home }).kind));
+
+    const pty = await spawnPty(home, []);
+    await answerTrust(pty, 'trust');
+    await pty.waitFor({ shows: '◇ manual', in: 'input' });
+    await stopDaemonCli(home, []);
+
+    await pty.type('/exit');
+    expect((await pty.key('enter', { until: 'exit' })).status).toEqual({ code: 0, signal: null });
   });
 
   it(titleOf('cli-pty-exit-running'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
