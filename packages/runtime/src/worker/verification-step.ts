@@ -235,7 +235,7 @@ const NO_CHECK_DECLARED_NOTICE =
 type Decision = 'proceed' | 'timeout' | 'unmet' | 'continue';
 
 const verifyCompletion = async (ctx: ClaimContext): Promise<'proceed' | Flow> => {
-  const ledgerReport = await ctx.options.store.executionLedger?.verifyRun(ctx.run.id);
+  const ledgerReport = await ctx.options.store.executionLedger?.verifyRun(ctx.run.id, ctx.control.signal);
   if (ledgerReport !== undefined && (ledgerReport.status === 'tampered' || ledgerReport.status === 'key_missing')) {
     ctx.journal.append([
       {

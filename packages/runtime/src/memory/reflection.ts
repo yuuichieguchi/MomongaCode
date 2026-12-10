@@ -128,7 +128,7 @@ export const createReflector = (options: ReflectorOptions): Reflector => {
     await store.warmProvenanceKeys?.(signal);
     const verification = await settings.verification(session, signal);
     const verdict = await store.journalFacts.verdict({ runId, commands: verification.conditions, manifests: verification.manifests }, signal);
-    const ledgerChecks = await store.executionLedger?.verifiedChecksAfterLastMutation(runId);
+    const ledgerChecks = await store.executionLedger?.verifiedChecksAfterLastMutation(runId, signal);
     const verified = verdict.verified && (ledgerChecks === undefined || ledgerChecks.ok);
     const verifiedChecks = ledgerChecks?.ok ? ledgerChecks.checks : undefined;
     const trusted = await settings.trusted(session, signal);

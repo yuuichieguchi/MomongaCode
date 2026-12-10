@@ -101,6 +101,37 @@ describe('provenance key provider and HMAC chain (PoEM + TMA-NM)', () => {
     if (afterDelete.kind === 'key_missing') expect(afterDelete.keyId).toBe(first.keyId);
   });
 
+  it('answers resolveForKeyId from its cache without reading the secret store again, and never caches a missing key', async () => {
+    const stateDirectory = path.join(makeDir(), 'state');
+    const fakeStore = createFakeKeyStore();
+    const provider = createProvenanceKeyProvider({
+      stateDirectory,
+      secretStore: { kind: 'available', store: fakeStore },
+      lock: testKernelLock(),
+    });
+    const resolved = await provider.resolve(SIGNAL);
+    if (resolved.kind !== 'ready') throw new Error('expected ready');
+    const readsAfterResolve = fakeStore.reads.length;
+    expect(await provider.resolveForKeyId(resolved.keyId, SIGNAL)).toBe(resolved);
+    expect(fakeStore.reads).toHaveLength(readsAfterResolve);
+
+    const other = createProvenanceKeyProvider({
+      stateDirectory,
+      secretStore: { kind: 'available', store: fakeStore },
+      lock: testKernelLock(),
+    });
+    const first = await other.resolveForKeyId(resolved.keyId, SIGNAL);
+    expect(first.kind).toBe('ready');
+    const readsAfterFirst = fakeStore.reads.length;
+    expect(await other.resolveForKeyId(resolved.keyId, SIGNAL)).toBe(first);
+    expect(fakeStore.reads).toHaveLength(readsAfterFirst);
+
+    const absent = 'credential-key-0000000000000000';
+    expect((await other.resolveForKeyId(absent, SIGNAL)).kind).toBe('key_missing');
+    fakeStore.items.set(absent, SAMPLE_ROOT_HEX);
+    expect((await other.resolveForKeyId(absent, SIGNAL)).kind).toBe('ready');
+  });
+
   it('provides static and unsealed test helpers', async () => {
     const staticProvider = createStaticProvenanceKeyProvider(SAMPLE_ROOT_HEX, 'k1');
     expect((await staticProvider.resolve()).kind).toBe('ready');

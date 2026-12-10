@@ -100,7 +100,7 @@ export const createMemoryPort = ({ platform, store, settings, evidenceRun, evide
         const provenanceRequest = { project: session.cwd, trusted, platform };
         let replyProvenance: EvidenceReply['provenance'];
         let calledFacts = false;
-        const ledgerChecks = await store.executionLedger?.verifiedChecksAfterLastMutation(runId);
+        const ledgerChecks = await store.executionLedger?.verifiedChecksAfterLastMutation(runId, bound);
         const verifiedChecks = ledgerChecks?.ok ? ledgerChecks.checks : undefined;
         const evidence = await bindMemoryEvidence({
           platform,

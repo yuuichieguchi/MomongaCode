@@ -153,6 +153,23 @@ describe('execution ledger (PoEM)', () => {
     });
   });
 
+  it('forwards the caller signal to the key lookup of a verification', async () => {
+    const base = createStaticProvenanceKeyProvider(ROOT_KEY_HEX, 'key-1');
+    const seen: (AbortSignal | undefined)[] = [];
+    const { store, run } = await startRun({
+      ...base,
+      resolveForKeyId: async (keyId, signal) => {
+        seen.push(signal);
+        return base.resolveForKeyId(keyId, signal);
+      },
+    });
+    await store.executionLedger.append(run.id, { eventSeq: 1, kind: 'verification.completed', payload: { outcome: 'passed', mutationSeq: 0, command: 'npm test', conditionId: 'test' } });
+    const controller = new AbortController();
+    await store.executionLedger.verifyRun(run.id, controller.signal);
+    await store.executionLedger.verifiedChecksAfterLastMutation(run.id, controller.signal);
+    expect(seen).toEqual([controller.signal, controller.signal]);
+  });
+
   it('reports legacy when run has events from before ledger existed', async () => {
     const { store, dbPath, run, claim } = await startRun();
     store.append(claim, [

@@ -172,6 +172,8 @@ export const createProvenanceKeyProvider = (options: ProvenanceKeyProviderOption
   };
 
   const resolveForKeyId = async (keyId: string, signal = new AbortController().signal): Promise<ProvenanceKeyStatus> => {
+    const cached = cache.get(keyId);
+    if (cached !== undefined) return cached;
     if (options.secretStore.kind === 'none') {
       const missing: ProvenanceKeyStatus = { kind: 'key_missing', keyId, reason: options.secretStore.reason };
       cache.delete(keyId);

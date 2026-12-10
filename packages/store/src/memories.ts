@@ -947,7 +947,7 @@ export const createMemoryStore = (
         return { kind: 'corroborated', memory: decode(row) };
       }),
     sealStatusSync,
-    verifyOne: async (id) => {
+    verifyOne: async (id, signal) => {
       const row = byId.get({ id });
       if (row === undefined) return undefined;
       const record = decode(row);
@@ -958,10 +958,10 @@ export const createMemoryStore = (
         if (keyId !== null) keyIds.add(keyId);
       }
       const keyCache = new Map<string, ProvenanceKeyStatus>();
-      for (const keyId of keyIds) keyCache.set(keyId, await keyProvider.resolveForKeyId(keyId));
+      for (const keyId of keyIds) keyCache.set(keyId, await keyProvider.resolveForKeyId(keyId, signal));
       return verifyWithResolver(record, (keyId) => keyCache.get(keyId)).status;
     },
-    verifyAll: async (): Promise<MemoryVerificationReport> => {
+    verifyAll: async (signal): Promise<MemoryVerificationReport> => {
       const { records, eventsById } = readTx(db, () => decodeBatch(all.all()));
       const keyIds = new Set<string>();
       for (const record of records) {
@@ -971,7 +971,7 @@ export const createMemoryStore = (
         }
       }
       const keyCache = new Map<string, ProvenanceKeyStatus>();
-      for (const keyId of keyIds) keyCache.set(keyId, await keyProvider.resolveForKeyId(keyId));
+      for (const keyId of keyIds) keyCache.set(keyId, await keyProvider.resolveForKeyId(keyId, signal));
       const findings: MemoryVerificationFinding[] = [];
       let valid = 0;
       let unsealed = 0;

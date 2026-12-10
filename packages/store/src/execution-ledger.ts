@@ -57,8 +57,8 @@ export type ExecutionLedgerStore = {
   append(runId: string, input: LedgerAppendInput): Promise<LedgerAppendResult>;
   appendSync(runId: string, input: LedgerAppendInput): LedgerAppendResult;
   entriesOf(runId: string): ExecutionLedgerEntry[];
-  verifyRun(runId: string): Promise<TraceLedgerVerificationReport>;
-  verifiedChecksAfterLastMutation(runId: string): Promise<VerifiedLedgerChecksResult>;
+  verifyRun(runId: string, signal?: AbortSignal): Promise<TraceLedgerVerificationReport>;
+  verifiedChecksAfterLastMutation(runId: string, signal?: AbortSignal): Promise<VerifiedLedgerChecksResult>;
 };
 
 const CROSS_CHECKED_TYPES: readonly LedgerEntryKind[] = ['verification.completed', 'tool.completed', 'tool.reconciled'];
@@ -166,7 +166,7 @@ export const createExecutionLedgerStore = (db: DatabaseSync, clock: Clock, keyPr
     return immediateTx(db, () => insertLedgerRow(runId, input, keyStatus));
   };
 
-  const verifyEntries = async (runId: string, entries: readonly ExecutionLedgerEntry[]): Promise<TraceLedgerVerificationReport> => {
+  const verifyEntries = async (runId: string, entries: readonly ExecutionLedgerEntry[], signal?: AbortSignal): Promise<TraceLedgerVerificationReport> => {
     const runEvents = readTx(db, () =>
       eventsOfRun.all({ runId }).map((row) => {
         const reader = readerFor('events', runId, row);
@@ -182,7 +182,7 @@ export const createExecutionLedgerStore = (db: DatabaseSync, clock: Clock, keyPr
     const keyCache = new Map<string, ProvenanceKeyStatus>();
     for (const entry of entries) {
       if (entry.keyId !== null && !keyCache.has(entry.keyId)) {
-        keyCache.set(entry.keyId, await keyProvider.resolveForKeyId(entry.keyId));
+        keyCache.set(entry.keyId, await keyProvider.resolveForKeyId(entry.keyId, signal));
       }
     }
 
@@ -250,12 +250,12 @@ export const createExecutionLedgerStore = (db: DatabaseSync, clock: Clock, keyPr
     return { runId, status, entries: entries.length, findings };
   };
 
-  const verifyRun = async (runId: string): Promise<TraceLedgerVerificationReport> => verifyEntries(runId, entriesOf(runId));
+  const verifyRun = async (runId: string, signal?: AbortSignal): Promise<TraceLedgerVerificationReport> => verifyEntries(runId, entriesOf(runId), signal);
 
-  const verifiedChecksAfterLastMutation = async (runId: string): Promise<VerifiedLedgerChecksResult> => {
+  const verifiedChecksAfterLastMutation = async (runId: string, signal?: AbortSignal): Promise<VerifiedLedgerChecksResult> => {
     const entries = entriesOf(runId);
     const tailMac = entries.at(-1)?.mac ?? null;
-    const report = await verifyEntries(runId, entries);
+    const report = await verifyEntries(runId, entries, signal);
     if (report.status === 'tampered' || report.status === 'key_missing') {
       return {
         ok: false,

@@ -245,6 +245,7 @@ const buildAttestationEvidence = async (
   store: RuntimeStore,
   runId: string,
   sandbox: string,
+  signal?: AbortSignal,
 ): Promise<TraceAttestationEvidence | undefined> => {
   const run = store.getRun(runId);
   if (run === undefined) return undefined;
@@ -262,7 +263,7 @@ const buildAttestationEvidence = async (
       sovereignConsultations,
     };
   }
-  const checked = await store.executionLedger.verifiedChecksAfterLastMutation(runId);
+  const checked = await store.executionLedger.verifiedChecksAfterLastMutation(runId, signal);
   return {
     runId,
     ledger: {
@@ -435,7 +436,7 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
               lock: options.lock,
             }),
           ]);
-          const evidence = await buildAttestationEvidence(options.store, targetRunId, sandbox);
+          const evidence = await buildAttestationEvidence(options.store, targetRunId, sandbox, signal);
           if (evidence === undefined) {
             return { ok: false, output: `Run ${targetRunId} does not exist.` };
           }
@@ -773,7 +774,7 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
 
           let ledgerOk = true;
           if (input.verifyLedger !== false && options.store.executionLedger !== undefined) {
-            const ledger = await options.store.executionLedger.verifyRun(targetRunId);
+            const ledger = await options.store.executionLedger.verifyRun(targetRunId, signal);
             ledgerOk = ledger.status === 'valid' || ledger.status === 'unsealed' || ledger.status === 'legacy';
             const ledgerLines = [
               `ledger (${ledger.runId}): ${ledger.status} (${ledger.entries} entries)`,
@@ -809,7 +810,7 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
 
         memoryVerify: async (signal: AbortSignal): Promise<DiagnosticsToolResult> => {
           await options.store.warmProvenanceKeys?.(signal);
-          const report = await options.store.memories.verifyAll();
+          const report = await options.store.memories.verifyAll(signal);
           const lines = [
             `status: ${report.status}`,
             `checked: ${report.total} (${report.valid} valid, ${report.unsealed} unsealed, ${report.legacy} legacy, ${report.keyMissing} key_missing, ${report.tampered} tampered)`,

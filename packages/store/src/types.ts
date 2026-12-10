@@ -538,8 +538,8 @@ export type MemoryStore = {
   activePage(after: { createdAt: number; id: string } | null, limit: number): MemoryRecord[];
   accept(id: string): MemoryChange<'accepted', 'not_candidate'>;
   corroborate(id: string, corroboratingRunId: string): MemoryChange<'corroborated', 'refused'>;
-  verifyOne(id: string): Promise<MemorySealStatus | undefined>;
-  verifyAll(): Promise<MemoryVerificationReport>;
+  verifyOne(id: string, signal?: AbortSignal): Promise<MemorySealStatus | undefined>;
+  verifyAll(signal?: AbortSignal): Promise<MemoryVerificationReport>;
   sealStatusSync(memory: MemoryRecord): MemorySealStatus;
   reject(id: string): MemoryChange<'rejected', 'not_candidate'>;
   markDuplicate(id: string, of: string): MemoryChange<'marked', 'not_active'>;

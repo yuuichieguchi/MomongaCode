@@ -129,7 +129,7 @@ export const registerReportRoutes = (route: RouteRegistrar, deps: ReportRouteDep
     const id = context.req.param('id') ?? '';
     if (deps.store.getRun(id) === undefined) throw notFound(`run ${id} does not exist`);
     if (deps.store.executionLedger === undefined) return json({ runId: id, status: 'unsealed', entries: 0, findings: [] }, 200);
-    return json(await deps.store.executionLedger.verifyRun(id), 200);
+    return json(await deps.store.executionLedger.verifyRun(id, context.req.raw.signal), 200);
   };
 
   const traceAttestationEvidence: Handler = async (context) => {
@@ -152,7 +152,7 @@ export const registerReportRoutes = (route: RouteRegistrar, deps: ReportRouteDep
       };
       return json(empty, 200);
     }
-    const checked = await deps.store.executionLedger.verifiedChecksAfterLastMutation(id);
+    const checked = await deps.store.executionLedger.verifiedChecksAfterLastMutation(id, context.req.raw.signal);
     const evidence: TraceAttestationEvidence = {
       runId: id,
       ledger: {

@@ -136,6 +136,24 @@ describe('TMA-NM memory authority, sealing, corroboration, and fail-closed recal
     expect(() => store.memories.accept(m2.id)).toThrow(/failed seal verification/);
   });
 
+  it('forwards the caller signal to the key lookup of a verification', async () => {
+    const base = createStaticProvenanceKeyProvider(ROOT_KEY_HEX, 'k1');
+    const seen: (AbortSignal | undefined)[] = [];
+    const { store, run } = await setupRun({
+      ...base,
+      resolveForKeyId: async (keyId, signal) => {
+        seen.push(signal);
+        return base.resolveForKeyId(keyId, signal);
+      },
+    });
+    const { memory } = await store.memories.save({ origin: 'trusted', scope: 'user', project: null, text: 'always check logs', runId: run.id, step: 1, callId: 'c1' });
+    const controller = new AbortController();
+    expect(await store.memories.verifyOne(memory.id, controller.signal)).toBe('valid');
+    expect((await store.memories.verifyAll(controller.signal)).status).toBe('valid');
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    expect(seen.every((signal) => signal === controller.signal)).toBe(true);
+  });
+
   it('marks unsealed when OS secret store is unavailable and preserves legacy rows', async () => {
     const { store, dbPath, run } = await setupRun(createUnsealedProvenanceKeyProvider('headless CI'));
     const unsealed = (

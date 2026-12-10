@@ -56,7 +56,9 @@ const hostPidIn = (file: string, pgid: number): number | undefined => {
   return inner === undefined || insideMember === undefined ? undefined : hostPidOf(inner, insideMember);
 };
 
-const ESCAPE_GROUP = `perl -e 'use POSIX qw(setsid); setsid(); exec "sleep", "60"'`;
+const SLEEP_SECONDS = Math.ceil(E2E_TEST_TIMEOUT_MS / 1000);
+
+const ESCAPE_GROUP = `perl -e 'use POSIX qw(setsid); setsid(); exec "sleep", "${SLEEP_SECONDS}"'`;
 
 const killRuntimeDuringBash = async (command: (files: { effect: string; shell: string; background: string; escaped: string }) => string, context: Parameters<typeof sandboxOrSkip>[0]) => {
   sandboxOrSkip(context);
@@ -153,7 +155,7 @@ describe('b2: Bash under the platform sandbox', () => {
       home,
       needsBash: true,
       deps: { restart: E2E_RESTART_POLICY },
-      script: [toolCallReply('Bash', { command: `echo effect >> ${effectLog}; sleep 30` }), textReply('done')],
+      script: [toolCallReply('Bash', { command: `echo effect >> ${effectLog}; sleep ${SLEEP_SECONDS}` }), textReply('done')],
     });
     expect(stack.sandbox).toBe(platformSandbox());
     const runtime = createRuntimeClient(home);
@@ -234,7 +236,7 @@ describe('b2: Bash under the platform sandbox', () => {
 
   it.skipIf(skipCase('b2-reap-group'))(titleOf('b2-reap-group'), { timeout: E2E_TEST_TIMEOUT_MS }, async (context) => {
     const killed = await killRuntimeDuringBash(
-      (files) => `echo $$ > ${files.shell}; sleep 60 & echo $! > ${files.background}; echo effect >> ${files.effect}; sleep 60`,
+      (files) => `echo $$ > ${files.shell}; sleep ${SLEEP_SECONDS} & echo $! > ${files.background}; echo effect >> ${files.effect}; sleep ${SLEEP_SECONDS}`,
       context,
     );
     try {
@@ -257,7 +259,7 @@ describe('b2: Bash under the platform sandbox', () => {
 
   it.skipIf(skipCase('b2-reap-escapee'))(titleOf('b2-reap-escapee'), { timeout: E2E_TEST_TIMEOUT_MS }, async (context) => {
     const killed = await killRuntimeDuringBash(
-      (files) => `${ESCAPE_GROUP} & echo $! > ${files.escaped}; echo effect >> ${files.effect}; sleep 60`,
+      (files) => `${ESCAPE_GROUP} & echo $! > ${files.escaped}; echo effect >> ${files.effect}; sleep ${SLEEP_SECONDS}`,
       context,
     );
     try {
@@ -277,7 +279,7 @@ describe('b2: Bash under the platform sandbox', () => {
 
   it.skipIf(skipCase('b2-reap-escapee-dropped'))(titleOf('b2-reap-escapee-dropped'), { timeout: E2E_TEST_TIMEOUT_MS }, async (context) => {
     const killed = await killRuntimeDuringBash(
-      (files) => `(exec 3>&-; exec ${ESCAPE_GROUP}) & echo $! > ${files.escaped}; echo effect >> ${files.effect}; sleep 60`,
+      (files) => `(exec 3>&-; exec ${ESCAPE_GROUP}) & echo $! > ${files.escaped}; echo effect >> ${files.effect}; sleep ${SLEEP_SECONDS}`,
       context,
     );
     let escaped: number | undefined;

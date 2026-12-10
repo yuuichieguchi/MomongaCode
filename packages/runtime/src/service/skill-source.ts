@@ -169,7 +169,7 @@ export const buildRunSkillSource = async (
   let ledgerFindingsCount = 0;
   let verifiedChecks: RunSkillSourceResponse['verifiedChecks'] = [];
   if (store.executionLedger !== undefined) {
-    const checked = await store.executionLedger.verifiedChecksAfterLastMutation(runId);
+    const checked = await store.executionLedger.verifiedChecksAfterLastMutation(runId, signal);
     ledgerStatus = checked.status;
     ledgerFindingsCount = checked.findings.length;
     verifiedChecks = checked.checks.map((c) => ({

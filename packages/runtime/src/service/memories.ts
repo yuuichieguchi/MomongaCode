@@ -170,7 +170,7 @@ export const registerMemoryRoutes = (route: RouteRegistrar, deps: MemoryRoutesDe
 
   const verifyMemories: Handler = async (context) => {
     await deps.store.warmProvenanceKeys?.(boundOf(context));
-    return json(await memories.verifyAll(), 200);
+    return json(await memories.verifyAll(boundOf(context)), 200);
   };
 
   const memoryHistory: Handler = async (context) => {

@@ -517,7 +517,7 @@ export const compactThrough = async (ctx: ClaimContext, plan: CompactionSource):
     ctx.control.signal,
   );
   options.store.recordFidelityVerdicts(ctx.run.id, sessionOf(ctx).cwd, recorded);
-  const ledgerChecks = await options.store.executionLedger?.verifiedChecksAfterLastMutation(ctx.run.id);
+  const ledgerChecks = await options.store.executionLedger?.verifiedChecksAfterLastMutation(ctx.run.id, ctx.control.signal);
   const fidelity = checkSummary(summary, {
     attested: recorded.attested,
     pinned: plan.pinnedText,
