@@ -7,6 +7,9 @@ import { withTempDir } from '@momonga/testkit';
 import { describe, expect, it, vi } from 'vitest';
 import type { TestContext } from 'vitest';
 import { SessionUpdatedError } from '../../src/daemon/ensure-daemon.ts';
+import { createClientRecord } from '../../src/client/client-record.ts';
+import { createRuntimeClient } from '../../src/client/runtime-client.ts';
+import { newerListenerOf } from '../../src/handover/stream.ts';
 import { createMover } from '../../src/handover/mover.ts';
 import type { Mover } from '../../src/handover/mover.ts';
 import { HANDOVER_FORMAT } from '../../src/handover/record.ts';
@@ -21,6 +24,8 @@ import { SPINNER_FRAMES } from '../../src/tui/terminal/marks.ts';
 import { fakeBackend } from '../fake-backend.ts';
 import type { FakeBackend } from '../fake-backend.ts';
 import { setupUpdate } from '../update-harness.ts';
+import { FAKE_PERSON_CAPABILITY, REPORT, errno, fakeDaemon } from '../client/client-fixtures.ts';
+import { virtualClock } from '../fake-supervisor.ts';
 
 const backendControl = vi.hoisted(() => ({
   next: undefined as ((noticeSources: readonly NoticeSource[]) => FakeBackend) | undefined,
@@ -288,6 +293,149 @@ describe('runInteractive background update handover wiring', () => {
       closeDescriptor();
     }
   });
+
+  it('shows the notice when update.json arrives after startupNotices ran and no background check handle is held (a session moved by an update)', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, {});
+    await ensureMomongaDirs(paths);
+    const { terminal, send, output, closeDescriptor } = makeFakeTerminal(home);
+    const { harness, wiring, emitWatch } = await makeUpdate(context, home);
+    let noticesRan = false;
+    const mover: Mover = {
+      attach: () => () => undefined,
+      learned: async () => undefined,
+      check: async () => undefined,
+      refuse: () => undefined,
+      standing: () => 'cannot-move',
+    };
+    backendControl.next = (noticeSources) => {
+      const base = fakeBackend();
+      return {
+        ...base,
+        startupNotices: async () => {
+          const found = (await Promise.all(noticeSources.map((source) => source({ runtime: fakeRuntime as never, session: { cwd: home, model: 'scripted/default', id: 's1' } as never })))).flat();
+          noticesRan = true;
+          return found;
+        },
+      };
+    };
+    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined, relaunchResuming });
+
+    const running = runInteractive(ports, paths, terminal, { rootOptions: [] }, wiring, makeShell());
+    const unexpectedExit = running.then((code) => {
+      throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
+    });
+    try {
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(noticesRan).toBe(true), { timeout: 5000 })]);
+
+      harness.state.value = { checkedAt: 10, outcome: { kind: 'failed', code: 'checksum_mismatch', message: 'bad hash' }, announced: false };
+      emitWatch();
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('checksum_mismatch'), { timeout: 5000 })]);
+      expect(harness.state.value).toMatchObject({ announced: true });
+
+      send('\u0004');
+      await vi.waitFor(() => expect(output()).toContain('again to exit'), { timeout: 5000 });
+      send('\u0004');
+      expect(await running).toBe(0);
+    } finally {
+      closeDescriptor();
+    }
+  });
+
+  const goneDaemonSession = async (context: TestContext, home: string, replace: () => Promise<'relayed'>) => {
+    const daemon = await fakeDaemon(context);
+    const state = { gone: false, restores: 0, replaced: 0 };
+    const mover: Mover = createMover({
+      version: '1.0.0',
+      parties: async () => ({ writer: 4242, reader: 4242, namespace: 'single' }),
+      write: () => undefined,
+      remove: () => undefined,
+      handOver: () => undefined,
+      target: (recordFile) => ({ file: '/opt/momonga', args: ['--handover', recordFile], env: {} }),
+      replace: () => {
+        state.replaced += 1;
+        return replace();
+      },
+    });
+    const client = createRuntimeClient({
+      personCapability: async () => FAKE_PERSON_CAPABILITY,
+      resolveSocket: async () => {
+        if (state.gone) throw errno('ENOENT');
+        return daemon.socketPath;
+      },
+      clock: { now: () => Date.now(), sleep: async () => undefined },
+      restoreConnection: async () => {
+        state.restores += 1;
+        await newerListenerOf({ handover: { mover } as unknown as CliPorts['handover'] })('2.0.0', 'gone');
+      },
+    });
+    const closing = new AbortController();
+    const record = createClientRecord({ client, kind: 'tui', follows: true, report: () => REPORT, clock: virtualClock(), random: () => 0.5, reconnectBoundMs: 1000, restoreConnection: async () => undefined, signal: closing.signal });
+    backendControl.next = () => {
+      const base = fakeBackend();
+      return {
+        ...base,
+        clientId: () => record.clientId,
+        attachClient: async (source) => {
+          await record.open({ sessionId: 'session-1', source });
+        },
+        detachClient: (reason) => record.detach(reason),
+        announceClientMove: () => record.announceMove(),
+      };
+    };
+    const ports = makePorts(home, '1.0.0', { args: [], started: undefined, mover, removeRecord: () => undefined, relaunchResuming });
+    return { state, ports, close: () => closing.abort() };
+  };
+
+  it('moves to the installed version although the daemon of this generation is already gone (the announcement of the move waits on nothing)', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, {});
+    await ensureMomongaDirs(paths);
+    const { terminal, send, output, closeDescriptor } = makeFakeTerminal(home);
+    const { harness, wiring } = await makeUpdate(context, home, '1.0.0');
+    const bg = Promise.withResolvers<void>();
+    const session = await goneDaemonSession(context, home, () => new Promise(() => undefined));
+    const running = runInteractive(session.ports, paths, terminal, { rootOptions: [], backgroundCheck: { done: bg.promise } }, wiring, makeShell());
+    const unexpectedExit = running.then((code) => {
+      throw new Error(`runInteractive exited early with code ${code}; output=${JSON.stringify(output())}`);
+    });
+    try {
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(output()).toContain('◇ manual'), { timeout: 5000 })]);
+      session.state.gone = true;
+      harness.state.value = { checkedAt: 10, outcome: { kind: 'installed', version: '2.0.0' }, announced: false };
+      bg.resolve();
+      await Promise.race([unexpectedExit, vi.waitFor(() => expect(session.state.replaced).toBe(1), { timeout: 5000 })]);
+      expect(session.state.restores).toBe(0);
+      send('\u0004');
+      await vi.waitFor(() => expect(output()).toContain('again to exit'), { timeout: 5000 });
+      send('\u0004');
+      expect(await running).toBe(0);
+    } finally {
+      session.close();
+      closeDescriptor();
+    }
+  }, 15_000);
+
+  it('exits on /exit although the daemon of this generation is already gone', async (context) => {
+    const home = withTempDir(context, { asHome: true });
+    const paths = momongaPaths(home, process.platform, {});
+    await ensureMomongaDirs(paths);
+    const { terminal, send, output, closeDescriptor } = makeFakeTerminal(home);
+    const { wiring } = await makeUpdate(context, home, '1.0.0');
+    const session = await goneDaemonSession(context, home, async () => 'relayed');
+    const running = runInteractive(session.ports, paths, terminal, { rootOptions: [] }, wiring, makeShell());
+    try {
+      await Promise.race([running.then(() => undefined), vi.waitFor(() => expect(output()).toContain('◇ manual'), { timeout: 5000 })]);
+      session.state.gone = true;
+      send('/exit\r');
+      const exit = await running;
+      expect(exit).toBe(0);
+      expect(session.state.restores).toBe(0);
+    } finally {
+      session.close();
+      closeDescriptor();
+    }
+  }, 15_000);
 
   const HANDOVER_SESSION_ID = 'aaaaaaaa11111111';
 

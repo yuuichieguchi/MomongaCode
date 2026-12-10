@@ -272,9 +272,41 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
     timers: ports.timers,
   });
   void updateTracker.refresh().catch((error: unknown) => moveFailures.push(error));
+  let lateAnnounceInFlight: Promise<void> | undefined;
+  let lateAnnounceAgain = false;
+  const announceLatePass = async (): Promise<void> => {
+    if (closed || updateNoticeCheck === undefined) return;
+    await updateNoticeCheck;
+    if (closed) return;
+    if (await update.ports.lock.isHeld()) return;
+    if ((await newerCurrentVersion(ports, paths)) !== undefined || (await installedNewerVersion(update)) !== undefined) return;
+    const notice = await announceUpdate(update);
+    if (closed || notice === undefined) return;
+    moving.warn(`momonga: ${notice}`);
+  };
+  const announceLateUpdate = (): Promise<void> => {
+    if (lateAnnounceInFlight !== undefined) {
+      lateAnnounceAgain = true;
+      return lateAnnounceInFlight;
+    }
+    lateAnnounceInFlight = (async (): Promise<void> => {
+      try {
+        do {
+          lateAnnounceAgain = false;
+          await announceLatePass();
+        } while (lateAnnounceAgain && !closed);
+      } finally {
+        lateAnnounceInFlight = undefined;
+      }
+    })();
+    return lateAnnounceInFlight;
+  };
   const stopWatch = update.ports.watch?.(() => {
     if (closed) return;
-    moving.port.probe();
+    void moving
+      .probeNow()
+      .then((foundNewer) => (closed || foundNewer ? undefined : announceLateUpdate()))
+      .catch((error: unknown) => moveFailures.push(error));
     void updateTracker.refresh();
   });
   if (options.backgroundCheck !== undefined) {
@@ -285,12 +317,8 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
         if (closed) return;
         const foundNewer = await moving.probeNow();
         await updateTracker.refresh();
-        if (closed || foundNewer || updateNoticeCheck === undefined) return;
-        await updateNoticeCheck;
-        if (closed) return;
-        const notice = await announceUpdate(update);
-        if (closed || notice === undefined) return;
-        moving.warn(`momonga: ${notice}`);
+        if (closed || foundNewer) return;
+        await announceLateUpdate();
       })
       .catch((error: unknown) => moveFailures.push(error));
   }

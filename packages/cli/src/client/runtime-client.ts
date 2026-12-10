@@ -475,10 +475,22 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     method: string,
     path: string,
     expected: readonly number[],
-    init: { body?: unknown; headers?: Record<string, string>; raw?: true; signal?: AbortSignal } = {},
+    init: { body?: unknown; headers?: Record<string, string>; raw?: true; signal?: AbortSignal; direct?: true } = {},
   ): Promise<{ response: UdsResponse; body: unknown }> => {
     const description = `${method} ${path}`;
     const headers: Record<string, string> = { ...(await personHeaders()), ...(init.body === undefined ? {} : JSON_HEADERS), ...init.headers };
+    if (init.direct === true) {
+      const answered = await http.request({
+        method,
+        path,
+        headers,
+        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+        ...(init.signal === undefined ? {} : { signal: init.signal }),
+      });
+      const answer = await answered.text();
+      if (!expected.includes(answered.status)) throw new RunApiError(description, answered.status, answer);
+      return { response: answered, body: answered.status === 204 ? undefined : init.raw === true ? answer : parsed(answer, description) };
+    }
     const repeatable = REPEATABLE_METHODS.has(method) || (method === 'POST' && headers['idempotency-key'] !== undefined);
     const record = path.startsWith(CLIENTS_PATH) ? undefined : self.clientRecord;
     const recordId = record === undefined ? undefined : await record.ready();
@@ -1235,11 +1247,11 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
   }
 
   const detachClient = async (clientId: string, reason: SessionEndReason): Promise<void> => {
-    await send('DELETE', `${CLIENTS_PATH}/${pathSegment(clientId)}`, [204], { body: { reason } });
+    await send('DELETE', `${CLIENTS_PATH}/${pathSegment(clientId)}`, [204], { body: { reason }, direct: true });
   };
 
   const announceClientMove = async (clientId: string): Promise<void> => {
-    await send('PATCH', `${CLIENTS_PATH}/${pathSegment(clientId)}`, [204], { body: { moving: true } });
+    await send('PATCH', `${CLIENTS_PATH}/${pathSegment(clientId)}`, [204], { body: { moving: true }, direct: true });
   };
 
   async function* streamEvents(runId: string, eventsOptions: EventsOptions = {}): AsyncGenerator<RunEventFrame> {

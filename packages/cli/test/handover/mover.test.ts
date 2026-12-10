@@ -157,6 +157,49 @@ describe('a session client moves at a quiet point (16.5, 16.8)', () => {
     expect(log).toEqual(['snapshot', 'suspend', 'resume', 'snapshot', 'suspend', 'resume']);
   });
 
+  it('does not wait on itself when the announcement of the move asks the mover again (self-deadlock of an auto update)', async () => {
+    const log: string[] = [];
+    let mover: ReturnType<typeof createMover> | undefined;
+    const created = createMover({
+      version: '1.2.3',
+      parties: async () => ({ writer: 4242, reader: 4242, namespace: 'single' }),
+      write: () => void log.push('write'),
+      remove: () => void log.push('remove'),
+      handOver: () => void log.push('hand over'),
+      target: (recordFile) => ({ file: '/opt/momonga', args: ['--handover', recordFile], env: {} }),
+      replace: (_target, hooks) => {
+        log.push('replace');
+        hooks.release();
+        hooks.relayed(5151);
+        return new Promise(() => undefined);
+      },
+    });
+    mover = created;
+    const surface: MoveSurface = {
+      surface: 'tui',
+      kept: () => KEPT,
+      recordFile: () => FILE,
+      quiet: () => true,
+      snapshot: (toVersion) => recordFor(toVersion),
+      terminal: () => undefined,
+      suspend: async () => undefined,
+      release: () => void log.push('release'),
+      resume: () => void log.push('resume'),
+      say: () => undefined,
+      announceMove: async () => {
+        await mover?.learned('1.2.4', 'gone');
+        await mover?.check();
+        log.push('announced');
+      },
+    };
+    created.attach(surface);
+    void created.learned('1.2.4', 'live');
+    await settled();
+    expect(log).toContain('announced');
+    expect(log.indexOf('announced')).toBeLessThan(log.indexOf('replace'));
+    expect(log.at(-1)).toBe('hand over');
+  });
+
   it('makes one attempt at a time', async () => {
     const { mover, log } = setup();
     void mover.learned('1.2.4', 'live');

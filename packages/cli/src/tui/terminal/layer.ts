@@ -236,6 +236,7 @@ export const createTerminalLayer = (options: TerminalLayerOptions): TerminalLaye
     setRaw(true);
     enter(saved);
     rewriteTitle();
+    size = output.size();
     publish();
     request({ type: 'redraw' });
   };
@@ -396,6 +397,7 @@ export const createTerminalLayer = (options: TerminalLayerOptions): TerminalLaye
     host.on('uncaughtExceptionMonitor', restore);
     for (const { signal, handler } of signalHandlers) host.on(signal, handler);
     stopResizeListening = output.onResize(onResize);
+    size = output.size();
     input.on('data', onData);
     input.resume();
   };

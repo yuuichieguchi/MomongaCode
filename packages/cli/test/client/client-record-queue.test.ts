@@ -144,6 +144,20 @@ describe('a detach that cannot be delivered changes nothing of the client (D-b)'
   });
 });
 
+describe('a move announcement that cannot be delivered does not stop the move', () => {
+  it('resolves when the PATCH fails, so the process is still replaced', async () => {
+    const scripted = scriptedClient([held('client-1')]);
+    scripted.client.announceClientMove = async () => {
+      throw errno('ENOENT');
+    };
+    const { record, stop } = recordOf(scripted.client);
+    await record.open({ sessionId: 'session-1', source: 'startup' });
+    await expect(record.announceMove()).resolves.toBeUndefined();
+    expect(record.clientId).toBe('client-1');
+    stop();
+  });
+});
+
 describe('a client whose follow loop failed takes a record again before its next request (design §3.3)', () => {
   it('attaches again with resume instead of failing every later request', async () => {
     const scripted = scriptedClient([{ kind: 'attached', clientId: 'client-1', then: refusal(409, 'client_closed') }, { kind: 'thrown', error: refusal(409, 'client_closed') }, held('client-2')]);

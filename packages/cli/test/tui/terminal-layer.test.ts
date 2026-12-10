@@ -773,6 +773,22 @@ describe('a title given while the layer does not hold the terminal', () => {
 });
 
 describe('resize and the size limits', () => {
+  it('takes the size the terminal has when it starts, not the size it had when the layer was made', () => {
+    const t = fakes();
+    t.size.columns = 140;
+    t.size.rows = 40;
+    t.layer.start();
+    expect(t.layer.state().size).toEqual({ columns: 140, rows: 40 });
+  });
+
+  it('takes the size the terminal has when it adopts a terminal handed over', () => {
+    const t = fakes();
+    t.size.columns = 150;
+    t.size.rows = 45;
+    t.layer.adopt({ screen: 'fullscreen', modes: ['alt-screen'], backgroundColor: 'rgb:0000/0000/0000' }, 'kitty');
+    expect(t.layer.state().size).toEqual({ columns: 150, rows: 45 });
+  });
+
   it('follows the size the terminal reports', () => {
     const t = fakes();
     t.layer.start();

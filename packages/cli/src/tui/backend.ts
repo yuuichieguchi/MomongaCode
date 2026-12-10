@@ -696,7 +696,7 @@ export const createTuiBackend = (
       if (clientRecord !== undefined) await (await clientRecord).detach(reason);
     },
     announceClientMove: async () => {
-      await (await ownRecord()).announceMove();
+      if (clientRecord !== undefined) await (await clientRecord).announceMove();
     },
     adoptClient: async (clientId) => {
       const sessionId = current().id;

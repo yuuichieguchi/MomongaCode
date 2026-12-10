@@ -162,6 +162,8 @@ export const createClientRecord = (options: ClientRecordOptions): ClientRecord =
 
   const undeliveredDetachClosesByStreamEnd = (): void => undefined;
 
+  const undeliveredMoveIgnored = (): void => undefined;
+
   const restored = async (): Promise<string | undefined> => {
     const current = held;
     if (current === undefined || !lost) return current?.clientId;
@@ -190,7 +192,7 @@ export const createClientRecord = (options: ClientRecordOptions): ClientRecord =
         current.life.abort();
       }),
     announceMove: async () => {
-      if (held !== undefined) await client.announceClientMove(held.clientId);
+      if (held !== undefined) await client.announceClientMove(held.clientId).then(undefined, undeliveredMoveIgnored);
     },
     ready: () => serialized(restored),
     get clientId() {

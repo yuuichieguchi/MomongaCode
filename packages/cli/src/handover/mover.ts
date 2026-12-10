@@ -143,7 +143,7 @@ export const createMover = (ports: MoverPorts): Mover => {
   };
 
   const check = (): Promise<void> => {
-    if (moving !== undefined) return moving;
+    if (moving !== undefined) return Promise.resolve();
     const on = surface;
     const version = wanted;
     const file = on?.recordFile();

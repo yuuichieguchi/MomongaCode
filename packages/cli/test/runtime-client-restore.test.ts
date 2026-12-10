@@ -59,6 +59,57 @@ describe('a call that finds no daemon restores it once and is sent again (cli-tu
     expect(restores).toBe(1);
   });
 
+  for (const call of ['detachClient', 'announceClientMove'] as const) it(`${call} never restores the daemon and never waits on a move: it is sent once and fails with the connection error`, async (context) => {
+    const socketPath = path.join(withTempDir(context), 'runtime.sock');
+    let restores = 0;
+    let moved = 0;
+    const client = createRuntimeClient({
+      personCapability: async () => FAKE_PERSON_CAPABILITY,
+      resolveSocket: async () => socketPath,
+      clock: { now: () => Date.now(), sleep: async () => undefined },
+      restoreConnection: async () => {
+        restores += 1;
+      },
+      onMoved: async () => {
+        moved += 1;
+      },
+    });
+    registerCleanup(context, () => client.close());
+    await expect((call === 'detachClient' ? client.detachClient('client-1', 'prompt_input_exit') : client.announceClientMove('client-1'))).rejects.toMatchObject({ code: expect.stringMatching(/^(ENOENT|ECONNREFUSED)$/) });
+    expect(restores).toBe(0);
+    expect(moved).toBe(0);
+  });
+
+  for (const call of ['detachClient', 'announceClientMove'] as const) it(`${call} does not wait on a daemon that answers 503 moved`, async (context) => {
+    const socketPath = path.join(withTempDir(context), 'runtime.sock');
+    const seen: string[] = [];
+    const server = http.createServer((request, response) => {
+      request.resume();
+      request.on('end', () => {
+        seen.push(`${request.method ?? ''} ${request.url ?? ''}`);
+        response.writeHead(503, { 'content-type': 'application/json', 'retry-after': '1' }).end(JSON.stringify({ error: { type: 'server_error', code: 'daemon_moved', message: 'moved' } }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    registerCleanup(context, async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    let moved = 0;
+    const client = createRuntimeClient({
+      personCapability: async () => FAKE_PERSON_CAPABILITY,
+      resolveSocket: async () => socketPath,
+      clock: { now: () => Date.now(), sleep: async () => undefined },
+      onMoved: async () => {
+        moved += 1;
+      },
+    });
+    registerCleanup(context, () => client.close());
+    await expect((call === 'detachClient' ? client.detachClient('client-1', 'prompt_input_exit') : client.announceClientMove('client-1'))).rejects.toMatchObject({ status: 503 });
+    expect(moved).toBe(0);
+    expect(seen).toHaveLength(1);
+  });
+
   it('startRun has no fresh history path', () => {
     expectTypeOf<Parameters<TuiBackend['startRun']>>().toEqualTypeOf<[text: string, options?: Parameters<TuiBackend['startRun']>[1]]>();
     expectTypeOf<Parameters<TuiBackend['startRun']>[1]>().not.toEqualTypeOf<'inherit' | 'fresh'>();
