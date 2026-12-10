@@ -23,10 +23,36 @@ export type DemoGifSpec = {
   readonly maxColors: number;
 };
 
+export type DemoGitCommitSpec = {
+  readonly message: string;
+  readonly files: Readonly<Record<string, string>>;
+};
+
 export type DemoProjectSpec = {
   readonly files?: Readonly<Record<string, string>>;
   readonly gitCommit?: boolean;
+  readonly gitCommits?: readonly DemoGitCommitSpec[];
+  readonly evolveOracles?: boolean;
   readonly workingTreeEdits?: Readonly<Record<string, string>>;
+};
+
+export type DemoEvalCardRow = {
+  readonly label: string;
+  readonly strictPass: string;
+  readonly testsPass: string;
+  readonly stage1Catches: string;
+  readonly backtestFp: string;
+  readonly highlight?: boolean;
+};
+
+export type DemoEvalCard = {
+  readonly badge: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly rows: readonly DemoEvalCardRow[];
+  readonly callout: string;
+  readonly footnote: string;
+  readonly durationSec?: number;
 };
 
 export type DemoPlan = {
@@ -39,6 +65,7 @@ export type DemoPlan = {
   readonly scenes: readonly DemoSceneSpec[];
   readonly replies: readonly DemoReply[];
   readonly project?: DemoProjectSpec;
+  readonly evalCard?: DemoEvalCard;
   readonly installCommand: string;
   readonly launchCommand: string;
   readonly websiteUrl: string;
@@ -207,6 +234,8 @@ export const extractHighlightsFromCommitLines = (lines: readonly string[]): stri
 };
 
 type VersionOverrideFile = {
+  readonly websiteUrl?: string;
+  readonly evalCard?: DemoEvalCard;
   readonly subtitle?: string;
   readonly highlights?: readonly string[];
   readonly scenes?: readonly DemoSceneSpec[];
@@ -259,10 +288,87 @@ export const assertProjectSpec = (raw: unknown, complain: (message: string) => E
   if (workingTreeEdits !== undefined && Object.keys(workingTreeEdits).length > 0 && gitCommit !== true) {
     throw complain('project.workingTreeEdits requires project.gitCommit: true');
   }
+  let gitCommits: DemoGitCommitSpec[] | undefined;
+  if (raw['gitCommits'] !== undefined) {
+    const rawCommits = raw['gitCommits'];
+    if (!Array.isArray(rawCommits)) {
+      throw complain('project.gitCommits must be an array of { message, files }');
+    }
+    if (gitCommit !== true) {
+      throw complain('project.gitCommits requires project.gitCommit: true');
+    }
+    gitCommits = rawCommits.map((entry: unknown, index: number): DemoGitCommitSpec => {
+      if (!isPlainRecord(entry)) {
+        throw complain(`project.gitCommits[${index}] must be an object`);
+      }
+      const message = entry['message'];
+      if (typeof message !== 'string' || message.trim() === '') {
+        throw complain(`project.gitCommits[${index}].message must be a non-empty string`);
+      }
+      return { message, files: assertFileMap(entry['files'], `project.gitCommits[${index}].files`, complain) };
+    });
+  }
+  const evolveOracles = raw['evolveOracles'];
+  if (evolveOracles !== undefined && typeof evolveOracles !== 'boolean') {
+    throw complain('project.evolveOracles must be a boolean');
+  }
+  if (evolveOracles === true && (gitCommit !== true || gitCommits === undefined || gitCommits.length === 0)) {
+    throw complain('project.evolveOracles requires project.gitCommit: true and at least one project.gitCommits entry');
+  }
   return {
     ...(files === undefined ? {} : { files }),
     ...(gitCommit === undefined ? {} : { gitCommit }),
+    ...(gitCommits === undefined ? {} : { gitCommits }),
+    ...(evolveOracles === undefined ? {} : { evolveOracles }),
     ...(workingTreeEdits === undefined ? {} : { workingTreeEdits }),
+  };
+};
+
+const assertNonEmptyString = (value: unknown, field: string, complain: (message: string) => Error): string => {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw complain(`${field} must be a non-empty string`);
+  }
+  return value;
+};
+
+export const assertEvalCard = (raw: unknown, complain: (message: string) => Error): DemoEvalCard => {
+  if (!isPlainRecord(raw)) {
+    throw complain('evalCard must be an object');
+  }
+  const rawRows = raw['rows'];
+  if (!Array.isArray(rawRows) || rawRows.length === 0) {
+    throw complain('evalCard.rows must be a non-empty array');
+  }
+  const rows = rawRows.map((entry: unknown, index: number): DemoEvalCardRow => {
+    if (!isPlainRecord(entry)) {
+      throw complain(`evalCard.rows[${index}] must be an object`);
+    }
+    const field = (name: string): string => assertNonEmptyString(entry[name], `evalCard.rows[${index}].${name}`, complain);
+    const highlight = entry['highlight'];
+    if (highlight !== undefined && typeof highlight !== 'boolean') {
+      throw complain(`evalCard.rows[${index}].highlight must be a boolean`);
+    }
+    return {
+      label: field('label'),
+      strictPass: field('strictPass'),
+      testsPass: field('testsPass'),
+      stage1Catches: field('stage1Catches'),
+      backtestFp: field('backtestFp'),
+      ...(highlight === undefined ? {} : { highlight }),
+    };
+  });
+  const durationSec = raw['durationSec'];
+  if (durationSec !== undefined && (typeof durationSec !== 'number' || !Number.isFinite(durationSec) || durationSec < 1 || durationSec > 15)) {
+    throw complain('evalCard.durationSec must be a number from 1 to 15');
+  }
+  return {
+    badge: assertNonEmptyString(raw['badge'], 'evalCard.badge', complain),
+    title: assertNonEmptyString(raw['title'], 'evalCard.title', complain),
+    subtitle: assertNonEmptyString(raw['subtitle'], 'evalCard.subtitle', complain),
+    rows,
+    callout: assertNonEmptyString(raw['callout'], 'evalCard.callout', complain),
+    footnote: assertNonEmptyString(raw['footnote'], 'evalCard.footnote', complain),
+    ...(durationSec === undefined ? {} : { durationSec }),
   };
 };
 
@@ -277,13 +383,37 @@ const readVersionOverride = (repoRoot: string, version: string): VersionOverride
   if (scenes !== undefined) {
     assertScenes(scenes as DemoSceneSpec[], (message) => new DemoVideoInputError(`${candidate}: ${message}`));
   }
+  const replies = parsed['replies'];
+  if (replies !== undefined) {
+    if (!Array.isArray(replies)) {
+      throw new DemoVideoInputError(`${candidate}: replies must be an array`);
+    }
+    replies.forEach((entry: unknown, index: number) => {
+      if (!isPlainRecord(entry)) {
+        throw new DemoVideoInputError(`${candidate}: replies[${index}] must be an object`);
+      }
+      const delayMs = entry['delayMs'];
+      if (delayMs !== undefined && (typeof delayMs !== 'number' || !Number.isFinite(delayMs) || delayMs < 0 || delayMs > 10_000)) {
+        throw new DemoVideoInputError(`${candidate}: replies[${index}].delayMs must be a number from 0 to 10000`);
+      }
+    });
+  }
   const project =
     parsed['project'] === undefined
       ? undefined
       : assertProjectSpec(parsed['project'], (message) => new DemoVideoInputError(`${candidate}: ${message}`));
+  const evalCard =
+    parsed['evalCard'] === undefined
+      ? undefined
+      : assertEvalCard(parsed['evalCard'], (message) => new DemoVideoInputError(`${candidate}: ${message}`));
+  const websiteUrl = parsed['websiteUrl'];
+  if (websiteUrl !== undefined && (typeof websiteUrl !== 'string' || !/^https:\/\/\S+$/.test(websiteUrl))) {
+    throw new DemoVideoInputError(`${candidate}: websiteUrl must be an https:// URL string`);
+  }
   return {
     ...(parsed as VersionOverrideFile),
     ...(project === undefined ? {} : { project }),
+    ...(evalCard === undefined ? {} : { evalCard }),
   };
 };
 
@@ -481,9 +611,10 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
     scenes,
     replies,
     ...(override?.project === undefined ? {} : { project: override.project }),
+    ...(override?.evalCard === undefined ? {} : { evalCard: override.evalCard }),
     installCommand: 'curl -fsSL https://momongacode.com/install.sh | bash',
     launchCommand: 'momonga',
-    websiteUrl: 'https://momongacode.com',
+    websiteUrl: override?.websiteUrl ?? 'https://momongacode.com',
     outDir,
     updateReadmeGif: args.updateReadmeGif,
     gif,

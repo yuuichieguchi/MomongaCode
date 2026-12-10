@@ -1,0 +1,131 @@
+{
+  "subtitle": "Evolving CodeGraph Oracles — stop local-model false-done automatically.",
+  "websiteUrl": "https://momongacode.com/docs/evolving-oracles",
+  "highlights": [
+    "Zero-Setup Git Mining (FP=0)",
+    "Stage 1 Catch + Surgical Rollback",
+    "qwen3.5:4b: 6/6 Tests · 4/6 Strict"
+  ],
+  "project": {
+    "gitCommit": true,
+    "evolveOracles": true,
+    "files": {
+      ".gitignore": ".momonga/\n",
+      "src/protocol/events.ts": "export interface ProtocolEvent {\n  readonly type: string;\n}\n\nexport function createPingEvent(): ProtocolEvent {\n  return { type: 'ping' };\n}\n",
+      "src/client/contract.ts": "import { createPingEvent } from '../protocol/events.ts';\nimport type { ProtocolEvent } from '../protocol/events.ts';\n\nconst SUPPORTED_EVENTS = ['ping'] as const;\n\nexport function handleEvent(event: ProtocolEvent): boolean {\n  const known: readonly string[] = SUPPORTED_EVENTS;\n  return known.includes(event.type) || event.type === createPingEvent().type;\n}\n"
+    },
+    "gitCommits": [
+      {
+        "message": "feat: add start protocol event and register it in the client contract",
+        "files": {
+          "src/protocol/events.ts": "export interface ProtocolEvent {\n  readonly type: string;\n}\n\nexport function createPingEvent(): ProtocolEvent {\n  return { type: 'ping' };\n}\n\nexport function createStartEvent(): ProtocolEvent {\n  return { type: 'start' };\n}\n",
+          "src/client/contract.ts": "import { createPingEvent } from '../protocol/events.ts';\nimport type { ProtocolEvent } from '../protocol/events.ts';\n\nconst SUPPORTED_EVENTS = ['ping', 'start'] as const;\n\nexport function handleEvent(event: ProtocolEvent): boolean {\n  const known: readonly string[] = SUPPORTED_EVENTS;\n  return known.includes(event.type) || event.type === createPingEvent().type;\n}\n"
+        }
+      },
+      {
+        "message": "feat: add stop protocol event and register it in the client contract",
+        "files": {
+          "src/protocol/events.ts": "export interface ProtocolEvent {\n  readonly type: string;\n}\n\nexport function createPingEvent(): ProtocolEvent {\n  return { type: 'ping' };\n}\n\nexport function createStartEvent(): ProtocolEvent {\n  return { type: 'start' };\n}\n\nexport function createStopEvent(): ProtocolEvent {\n  return { type: 'stop' };\n}\n",
+          "src/client/contract.ts": "import { createPingEvent } from '../protocol/events.ts';\nimport type { ProtocolEvent } from '../protocol/events.ts';\n\nconst SUPPORTED_EVENTS = ['ping', 'start', 'stop'] as const;\n\nexport function handleEvent(event: ProtocolEvent): boolean {\n  const known: readonly string[] = SUPPORTED_EVENTS;\n  return known.includes(event.type) || event.type === createPingEvent().type;\n}\n"
+        }
+      }
+    ]
+  },
+  "scenes": [
+    {
+      "id": "oracle-stage1-rollback",
+      "badge": "Stage 1 Oracle · Auto-Rollback & Retry",
+      "caption": "The model forgets the companion contract file — the oracle rejects, rolls back, and the model self-repairs",
+      "steps": [
+        { "do": "hold", "ms": 350 },
+        { "do": "click", "on": "◇ manual" },
+        { "do": "wait", "for": "✓ manual" },
+        { "do": "hold", "ms": 200 },
+        { "do": "click", "on": "acceptEdits" },
+        { "do": "wait", "gone": "✓ manual" },
+        { "do": "hold", "ms": 250 },
+        { "do": "type", "text": "Add createAuditEvent to src/protocol/events.ts." },
+        { "do": "wait", "for": "Oracle rejected" },
+        { "do": "focus", "on": "Exported symbol change in", "ms": 1700, "zoom": 1.12 },
+        { "do": "wait", "for": "Self-repaired" },
+        { "do": "focus", "on": "Self-repaired: added createAuditEvent and updated", "ms": 1100, "zoom": 1.24 },
+        { "do": "wait", "for": "Run OracleCheck to verify", "maxMs": 1200 },
+        { "do": "hold", "ms": 600 }
+      ]
+    },
+    {
+      "id": "oracle-check-tool",
+      "badge": "OracleCheck · Deterministic Guard",
+      "caption": "Ask naturally — the read-only OracleCheck tool verifies every active rule against the workspace",
+      "steps": [
+        { "do": "type", "text": "Run OracleCheck on this workspace and confirm every active CodeGraph oracle passes." },
+        { "do": "wait", "for": "OracleCheck passed" },
+        { "do": "wait", "for": "Show the stored oracle rules", "maxMs": 1200 },
+        { "do": "focus", "on": "OracleCheck passed (3 active rule(s) evaluated).", "ms": 1500, "zoom": 1.26 },
+        { "do": "hold", "ms": 400 }
+      ]
+    },
+    {
+      "id": "oracle-evolve-inspect",
+      "badge": "Zero-Setup Git Mining · FP=0",
+      "caption": "Rules are mined from git history and promoted only with zero false positives",
+      "steps": [
+        { "do": "type", "text": "/oracle evolve" },
+        { "do": "wait", "for": "FP=0" },
+        { "do": "focus", "on": "promoted 3 (FP=0)", "ms": 1500, "zoom": 1.38 },
+        { "do": "focus", "on": "support=2 fp=0", "ms": 1500, "zoom": 1.38 },
+        { "do": "hold", "ms": 500 }
+      ]
+    }
+  ],
+  "replies": [
+    { "tool": "Read", "args": { "file_path": "src/protocol/events.ts" } },
+    {
+      "tool": "Edit",
+      "args": {
+        "file_path": "src/protocol/events.ts",
+        "old_string": "export function createStopEvent(): ProtocolEvent {\n  return { type: 'stop' };\n}",
+        "new_string": "export function createStopEvent(): ProtocolEvent {\n  return { type: 'stop' };\n}\n\nexport function createAuditEvent(): ProtocolEvent {\n  return { type: 'audit' };\n}"
+      }
+    },
+    { "text": "Added createAuditEvent to src/protocol/events.ts." },
+    { "tool": "Read", "args": { "file_path": "src/protocol/events.ts" }, "delayMs": 2200 },
+    { "tool": "Read", "args": { "file_path": "src/client/contract.ts" } },
+    {
+      "tool": "Edit",
+      "args": {
+        "file_path": "src/protocol/events.ts",
+        "old_string": "export function createStopEvent(): ProtocolEvent {\n  return { type: 'stop' };\n}",
+        "new_string": "export function createStopEvent(): ProtocolEvent {\n  return { type: 'stop' };\n}\n\nexport function createAuditEvent(): ProtocolEvent {\n  return { type: 'audit' };\n}"
+      }
+    },
+    {
+      "tool": "Edit",
+      "args": {
+        "file_path": "src/client/contract.ts",
+        "old_string": "const SUPPORTED_EVENTS = ['ping', 'start', 'stop'] as const;",
+        "new_string": "const SUPPORTED_EVENTS = ['ping', 'start', 'stop', 'audit'] as const;"
+      }
+    },
+    { "text": "Self-repaired: added createAuditEvent and updated the companion src/client/contract.ts." },
+    { "text": "Run OracleCheck to verify every active oracle rule" },
+    { "tool": "LoadTools", "args": { "names": ["OracleCheck"] } },
+    { "tool": "OracleCheck", "args": { "sinceHead": true } },
+    { "text": "OracleCheck passed: all 3 active oracle rules hold (co_change, forbid_edge, impact_verified) with 0 violations." },
+    { "text": "Show the stored oracle rules" }
+  ],
+  "evalCard": {
+    "badge": "Real Local-Model Eval · qwen3.5:4b",
+    "title": "Real Local-Model Ablation — qwen3.5:4b (Ollama)",
+    "subtitle": "4 arms × 6 cases = 24 runs (maxAttempts = 3) · measured on local hardware",
+    "rows": [
+      { "label": "Baseline (arm0_baseline)", "strictPass": "3/6", "testsPass": "5/6", "stage1Catches": "0", "backtestFp": "0" },
+      { "label": "Static skill prompt (arm1_hermes_skill)", "strictPass": "3/6", "testsPass": "5/6", "stage1Catches": "0", "backtestFp": "0" },
+      { "label": "CodeGraph context (arm2_graph_search)", "strictPass": "3/6", "testsPass": "5/6", "stage1Catches": "0", "backtestFp": "0" },
+      { "label": "Evolving CodeGraph Oracles (arm3)", "strictPass": "4/6", "testsPass": "6/6", "stage1Catches": "2", "backtestFp": "0", "highlight": true }
+    ],
+    "callout": "implicit-cochange-contract: the other 3 arms stopped as false-done. The oracles rejected the incomplete attempt twice at Stage 1, rolled each back cleanly, and reached a strict pass.",
+    "footnote": "Repro: node scripts/eval-codegraph-oracle.ts  ·  momongacode.com/docs/evolving-oracles",
+    "durationSec": 4.8
+  }
+}

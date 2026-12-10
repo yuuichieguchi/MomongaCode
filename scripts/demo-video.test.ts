@@ -748,3 +748,151 @@ describe('demo-video CLI error handling and orchestration', () => {
     });
   });
 });
+
+describe('demo-video multi-commit project, evolving oracles warm-up and eval card', () => {
+  const evalCard = {
+    badge: 'Eval Badge',
+    title: 'Eval Title qwen3.5:4b',
+    subtitle: 'Eval Subtitle',
+    rows: [
+      { label: 'Row A', strictPass: '3/6', testsPass: '5/6', stage1Catches: '0', backtestFp: '0' },
+      { label: 'Row B', strictPass: '4/6', testsPass: '6/6', stage1Catches: '2', backtestFp: '0', highlight: true },
+    ],
+    callout: 'Callout text',
+    footnote: 'Footnote text',
+  };
+  const holdScene = [sceneWith('only', [{ do: 'hold', ms: 100 }])];
+  const planWith = async (override: unknown): Promise<unknown> => {
+    let thrown: unknown;
+    await withRepo((root) => {
+      writeVersionFile(root, '0.5.0', { scenes: holdScene, ...(override as object) });
+      try {
+        buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']));
+      } catch (error) {
+        thrown = error;
+      }
+    });
+    return thrown;
+  };
+
+  it('accepts gitCommits with evolveOracles and carries them into the plan', async () => {
+    await withRepo((root) => {
+      const project = {
+        gitCommit: true,
+        evolveOracles: true,
+        gitCommits: [{ message: 'feat: second', files: { 'src/a.ts': 'export const a = 1;\n' } }],
+      };
+      writeVersionFile(root, '0.5.0', { scenes: holdScene, project });
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']));
+      expect(plan.project).toEqual(project);
+    });
+  });
+
+  it('rejects gitCommits without gitCommit, evolveOracles without gitCommits, and malformed commits', async () => {
+    const files = { 'src/a.ts': 'x' };
+    expect(await planWith({ project: { gitCommits: [{ message: 'm', files }] } })).toMatchObject({ message: expect.stringContaining('project.gitCommits requires project.gitCommit: true') });
+    expect(await planWith({ project: { gitCommit: true, evolveOracles: true } })).toMatchObject({ message: expect.stringContaining('project.evolveOracles requires') });
+    expect(await planWith({ project: { gitCommit: true, evolveOracles: true, gitCommits: [] } })).toMatchObject({ message: expect.stringContaining('project.evolveOracles requires') });
+    expect(await planWith({ project: { gitCommit: true, evolveOracles: 'yes', gitCommits: [{ message: 'm', files }] } })).toMatchObject({ message: expect.stringContaining('project.evolveOracles must be a boolean') });
+    expect(await planWith({ project: { gitCommit: true, gitCommits: [{ message: '', files }] } })).toMatchObject({ message: expect.stringContaining('gitCommits[0].message') });
+    expect(await planWith({ project: { gitCommit: true, gitCommits: [{ message: 'm', files: { '../x': 'y' } }] } })).toMatchObject({ message: expect.stringContaining('invalid relative path') });
+  });
+
+  it('validates evalCard and websiteUrl', async () => {
+    await withRepo((root) => {
+      writeVersionFile(root, '0.5.0', { scenes: holdScene, evalCard, websiteUrl: 'https://example.com/docs' });
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']));
+      expect(plan.evalCard).toEqual(evalCard);
+      expect(plan.websiteUrl).toBe('https://example.com/docs');
+    });
+    await withRepo((root) => {
+      writeVersionFile(root, '0.5.0', { scenes: holdScene });
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']));
+      expect(plan.evalCard).toBeUndefined();
+      expect(plan.websiteUrl).toBe('https://momongacode.com');
+    });
+    expect(await planWith({ evalCard: { ...evalCard, rows: [] } })).toMatchObject({ message: expect.stringContaining('evalCard.rows') });
+    expect(await planWith({ evalCard: { ...evalCard, title: '' } })).toMatchObject({ message: expect.stringContaining('evalCard.title') });
+    expect(await planWith({ evalCard: { ...evalCard, durationSec: 99 } })).toMatchObject({ message: expect.stringContaining('evalCard.durationSec') });
+    expect(await planWith({ evalCard: { ...evalCard, rows: [{ ...evalCard.rows[0], highlight: 'yes' }] } })).toMatchObject({ message: expect.stringContaining('highlight') });
+    expect(await planWith({ websiteUrl: 'http://example.com' })).toMatchObject({ message: expect.stringContaining('websiteUrl') });
+  });
+
+  const recordingOf = (): DemoRecording => ({
+    cols: 116,
+    rows: 34,
+    scenes: [
+      {
+        spec: { id: 'only', badge: 'B', caption: 'C', steps: [{ do: 'hold', ms: 100 }] },
+        endedAtMs: 500,
+        segments: [{ kind: 'hold', startMs: 0, endMs: 500 }],
+        snapshots: [snapshotAt(0, 'MomongaCode')],
+      },
+    ],
+  });
+
+  it('renders the eval layer only when the plan has an evalCard', async () => {
+    await withRepo((root) => {
+      writeVersionFile(root, '0.5.0', { scenes: holdScene, evalCard });
+      const withCard = buildCompositorHtml(buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0'])), recordingOf());
+      expect(withCard).toContain('id="eval-layer"');
+      expect(withCard).toContain('Eval Title qwen3.5:4b');
+      expect(withCard).toContain('eval-row eval-item highlight');
+      expect(withCard).toContain('Footnote text');
+      expect(withCard).toContain('"evalCard":{"badge":"Eval Badge","durationSec":4.6}');
+      writeVersionFile(root, '0.5.0', { scenes: holdScene });
+      const without = buildCompositorHtml(buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0'])), recordingOf());
+      expect(without).not.toContain('id="eval-layer"');
+      expect(without).toContain('"evalCard":null');
+    });
+  });
+
+  it('loads the shipped 0.9.1 version file with three scenes, an eval card, and the oracle docs url', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const plan = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--version', '0.9.1']));
+    expect(plan.scenes.map((scene) => scene.id)).toEqual(['oracle-stage1-rollback', 'oracle-check-tool', 'oracle-evolve-inspect']);
+    expect(plan.project?.evolveOracles).toBe(true);
+    expect(plan.project?.gitCommits?.length).toBe(2);
+    expect(plan.websiteUrl).toBe('https://momongacode.com/docs/evolving-oracles');
+    expect(plan.evalCard?.rows.map((row) => [row.strictPass, row.testsPass, row.stage1Catches, row.backtestFp])).toEqual([
+      ['3/6', '5/6', '0', '0'],
+      ['3/6', '5/6', '0', '0'],
+      ['3/6', '5/6', '0', '0'],
+      ['4/6', '6/6', '2', '0'],
+    ]);
+    expect(plan.replies.some((reply) => 'tool' in reply && reply.tool === 'OracleCheck')).toBe(true);
+  });
+});
+
+describe('demo-video reply delayMs', () => {
+  const planWithReplies = async (replies: unknown): Promise<{ plan?: DemoPlan; error?: unknown }> => {
+    let outcome: { plan?: DemoPlan; error?: unknown } = {};
+    await withRepo((root) => {
+      writeVersionFile(root, '0.5.0', { scenes: [sceneWith('only', [{ do: 'hold', ms: 100 }])], replies });
+      try {
+        outcome = { plan: buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0'])) };
+      } catch (error) {
+        outcome = { error };
+      }
+    });
+    return outcome;
+  };
+
+  it('accepts a delayMs from 0 to 10000 on text and tool replies', async () => {
+    const replies = [{ text: 'a', delayMs: 0 }, { tool: 'Read', args: {}, delayMs: 2200 }, { text: 'c', delayMs: 10_000 }];
+    expect((await planWithReplies(replies)).plan?.replies).toEqual(replies);
+  });
+
+  it('rejects a delayMs that is negative, above 10000, not finite, or not a number', async () => {
+    for (const delayMs of [-1, 10_001, 'slow', null]) {
+      const { error } = await planWithReplies([{ text: 'a', delayMs }]);
+      expect(error).toBeInstanceOf(DemoVideoInputError);
+      expect((error as Error).message).toContain('replies[0].delayMs');
+    }
+  });
+
+  it('rejects replies that are not an array of objects', async () => {
+    expect((await planWithReplies({ text: 'a' })).error).toBeInstanceOf(DemoVideoInputError);
+    expect((await planWithReplies(['a'])).error).toBeInstanceOf(DemoVideoInputError);
+  });
+});

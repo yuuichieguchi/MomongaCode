@@ -357,21 +357,23 @@ const stopProduct = async (cliBundle: string, env: Readonly<Record<string, strin
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-const demoStreamedReply = (text: string): FakeScriptedReply => {
+const demoStreamedReply = (text: string, delayMs?: number): FakeScriptedReply => {
   const words = text.match(/\S+\s*/g) ?? [text];
   return {
     kind: 'stream',
     chunks: [...words.map((word) => ({ delta: { role: 'assistant', content: word } })), { delta: {}, finishReason: 'stop' }],
+    ...(delayMs === undefined ? {} : { delayMs }),
   };
 };
 
 const scriptOfReplies = (replies: readonly DemoReply[]): FakeScriptedReply[] => {
   let toolCalls = 0;
   return replies.map((reply) => {
-    if ('text' in reply) return demoStreamedReply(reply.text);
+    if ('text' in reply) return demoStreamedReply(reply.text, reply.delayMs);
     toolCalls += 1;
     return {
       kind: 'stream',
+      ...(reply.delayMs === undefined ? {} : { delayMs: reply.delayMs }),
       chunks: [
         {
           delta: { role: 'assistant', tool_calls: [{ index: 0, id: `call_${toolCalls}`, type: 'function', function: { name: reply.tool, arguments: JSON.stringify(reply.args) } }] },
@@ -457,17 +459,19 @@ const writeDemoProject = async (projectDir: string, project?: DemoProjectSpec): 
     }
   }
 
+  const gitEnvOf = (): Record<string, string> => ({
+    PATH: process.env['PATH'] ?? MINIMAL_CHILD_PATH,
+    HOME: projectDir,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_AUTHOR_NAME: 'Momonga Demo',
+    GIT_AUTHOR_EMAIL: 'demo@momongacode.com',
+    GIT_COMMITTER_NAME: 'Momonga Demo',
+    GIT_COMMITTER_EMAIL: 'demo@momongacode.com',
+  });
+
   if (project?.gitCommit === true) {
-    const gitEnv: Record<string, string> = {
-      PATH: process.env['PATH'] ?? MINIMAL_CHILD_PATH,
-      HOME: projectDir,
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_AUTHOR_NAME: 'Momonga Demo',
-      GIT_AUTHOR_EMAIL: 'demo@momongacode.com',
-      GIT_COMMITTER_NAME: 'Momonga Demo',
-      GIT_COMMITTER_EMAIL: 'demo@momongacode.com',
-    };
+    const gitEnv = gitEnvOf();
     await execFileAsync('git', ['init', '-b', 'main'], { cwd: projectDir, env: gitEnv, timeout: GIT_SETUP_TIMEOUT_MS });
     await execFileAsync('git', ['add', '-A'], { cwd: projectDir, env: gitEnv, timeout: GIT_SETUP_TIMEOUT_MS });
     await execFileAsync('git', ['-c', 'commit.gpgsign=false', 'commit', '-m', 'feat: initial auth, api, and billing modules'], {
@@ -475,6 +479,17 @@ const writeDemoProject = async (projectDir: string, project?: DemoProjectSpec): 
       env: gitEnv,
       timeout: GIT_SETUP_TIMEOUT_MS,
     });
+    for (const commit of project.gitCommits ?? []) {
+      for (const [relPath, content] of Object.entries(commit.files)) {
+        writeProjectFile(projectDir, relPath, content);
+      }
+      await execFileAsync('git', ['add', '-A'], { cwd: projectDir, env: gitEnv, timeout: GIT_SETUP_TIMEOUT_MS });
+      await execFileAsync('git', ['-c', 'commit.gpgsign=false', 'commit', '-m', commit.message], {
+        cwd: projectDir,
+        env: gitEnv,
+        timeout: GIT_SETUP_TIMEOUT_MS,
+      });
+    }
   }
 
   if (project?.workingTreeEdits !== undefined) {
@@ -593,6 +608,13 @@ export const recordDemoSession = async (
       await execFileAsync(process.execPath, [cliBundle, 'trust', projectDir, '--set', 'trusted'], { cwd: projectDir, env, timeout: TRUST_TIMEOUT_MS });
     } catch (error) {
       throw new Error(`trust exited: ${messageOf(error)}`, { cause: error });
+    }
+    if (plan.project?.evolveOracles === true) {
+      try {
+        await execFileAsync(process.execPath, [cliBundle, 'oracle', 'evolve'], { cwd: projectDir, env, timeout: TRUST_TIMEOUT_MS });
+      } catch (error) {
+        throw new Error(`oracle evolve exited: ${messageOf(error)}`, { cause: error });
+      }
     }
 
     ptyChild = spawn(pythonBin, [ptyHost, String(TERMINAL_COLS), String(TERMINAL_ROWS), process.execPath, cliBundle], {

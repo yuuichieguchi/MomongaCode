@@ -19,6 +19,7 @@ export const VIDEO_HEIGHT = 1080;
 export const VIDEO_FPS = 30;
 
 const OUTRO_FRAMES = 100;
+const EVAL_CARD_DEFAULT_SEC = 4.6;
 const XFADE_FRAMES = 10;
 const CANVAS_SUPERSAMPLE = 2;
 const CHROME_READY_TIMEOUT_MS = 20_000;
@@ -98,6 +99,28 @@ const fontFaceCss = (): string => {
     .join('\n');
 };
 
+const evalCardMarkup = (card: DemoPlan['evalCard']): string => {
+  if (card === undefined) return '';
+  const header = ['Arm', 'Strict pass', 'Tests pass', 'Stage 1 catches', 'Backtest FP'];
+  const headRow = `<div class="eval-row head eval-item">${header.map((text) => `<span>${escapeHtml(text)}</span>`).join('')}</div>`;
+  const bodyRows = card.rows
+    .map(
+      (row) =>
+        `<div class="eval-row eval-item${row.highlight === true ? ' highlight' : ''}"><span>${escapeHtml(row.label)}</span>` +
+        [row.strictPass, row.testsPass, row.stage1Catches, row.backtestFp].map((text) => `<span class="eval-cell-num">${escapeHtml(text)}</span>`).join('') +
+        '</div>',
+    )
+    .join('\n          ');
+  return `<div class="eval-layer" id="eval-layer">
+          <div class="eval-title eval-item">${escapeHtml(card.title)}</div>
+          <div class="eval-sub eval-item">${escapeHtml(card.subtitle)}</div>
+          ${headRow}
+          ${bodyRows}
+          <div class="eval-callout eval-item">${escapeHtml(card.callout)}</div>
+          <div class="eval-foot eval-item">${escapeHtml(card.footnote)}</div>
+        </div>`;
+};
+
 export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): string => {
   const scenes = recording.scenes.map((scene) => {
     const track = buildSceneTrack(scene, { cols: recording.cols, rows: recording.rows }, VIDEO_FPS);
@@ -120,10 +143,12 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     outroFrames: OUTRO_FRAMES,
     xfadeFrames: XFADE_FRAMES,
     fps: VIDEO_FPS,
+    evalCard: plan.evalCard === undefined ? null : { badge: plan.evalCard.badge, durationSec: plan.evalCard.durationSec ?? EVAL_CARD_DEFAULT_SEC },
   }).replaceAll('<', '\\u003c');
 
   const featureLine = escapeHtml(plan.highlights.join('  ·  '));
   const outroTitle = plan.showVersion ? `${plan.title} v${plan.version}` : plan.title;
+  const evalCardHtml = evalCardMarkup(plan.evalCard);
 
   return `<!doctype html>
 <html lang="${plan.lang}">
@@ -249,6 +274,84 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     height: 938px;
     display: block;
   }
+  .eval-layer {
+    position: absolute;
+    inset: 0;
+    background: #1f1e2d;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .eval-title {
+    font-size: 46px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #e6edf3;
+    margin-bottom: 10px;
+    text-align: center;
+  }
+  .eval-sub {
+    font-size: 22px;
+    font-weight: 400;
+    color: #b3becd;
+    margin-bottom: 34px;
+    text-align: center;
+  }
+  .eval-row {
+    display: grid;
+    grid-template-columns: 560px 220px 220px 280px 280px;
+    align-items: center;
+    width: 1560px;
+    height: 66px;
+    margin-bottom: 10px;
+    padding: 0 24px;
+    border-radius: 12px;
+    background: #262538;
+    border: 2px solid #383752;
+    font-size: 26px;
+    color: #e6edf3;
+  }
+  .eval-row.head {
+    height: 48px;
+    background: transparent;
+    border-color: transparent;
+    font-size: 18px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #7a869a;
+  }
+  .eval-row.highlight {
+    background: #173324;
+    border-color: #7ee787;
+    color: #e6edf3;
+  }
+  .eval-cell-num {
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-weight: 700;
+    font-size: 30px;
+  }
+  .eval-row.highlight .eval-cell-num { color: #7ee787; }
+  .eval-callout {
+    width: 1560px;
+    margin-top: 16px;
+    padding: 20px 28px;
+    border-radius: 12px;
+    background: #262538;
+    border-left: 6px solid #7cc4fa;
+    font-size: 24px;
+    line-height: 1.4;
+    color: #e6edf3;
+  }
+  .eval-foot {
+    margin-top: 22px;
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 18px;
+    color: #7a869a;
+  }
   .outro-layer {
     position: absolute;
     inset: 0;
@@ -353,6 +456,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
         <canvas class="term-canvas" id="canvas-a" width="${1768 * CANVAS_SUPERSAMPLE}" height="${938 * CANVAS_SUPERSAMPLE}"></canvas>
         <canvas class="term-canvas" id="canvas-b" width="${1768 * CANVAS_SUPERSAMPLE}" height="${938 * CANVAS_SUPERSAMPLE}" style="opacity:0"></canvas>
 
+        ${evalCardHtml}
         <div class="outro-layer" id="outro-layer">
           <div class="mascot-card" id="outro-el-0">
             <canvas class="mascot-canvas" id="mascot-canvas" width="248" height="210"></canvas>
@@ -380,6 +484,8 @@ const rippleEl = document.getElementById('pointer-ripple');
 const canvasA = document.getElementById('canvas-a');
 const canvasB = document.getElementById('canvas-b');
 const outroLayer = document.getElementById('outro-layer');
+const evalLayer = document.getElementById('eval-layer');
+const evalItems = Array.from(document.querySelectorAll('.eval-item'));
 const titlebarPill = document.getElementById('titlebar-pill');
 const mascotCanvas = document.getElementById('mascot-canvas');
 const copyBtn = document.getElementById('copy-btn');
@@ -742,14 +848,48 @@ for (let i = 0; i < DATA.scenes.length; i += 1) {
   sceneStarts.push(cursorFrame);
   cursorFrame += DATA.scenes[i].frames;
 }
-const outroStart = cursorFrame;
-window.__totalFrames = cursorFrame + DATA.outroFrames;
+const evalStart = cursorFrame;
+const evalFrames = DATA.evalCard ? Math.round(DATA.evalCard.durationSec * DATA.fps) : 0;
+const outroStart = evalStart + evalFrames;
+window.__totalFrames = outroStart + DATA.outroFrames;
+
+const applyEvalReveal = (evalSec) => {
+  for (let i = 0; i < evalItems.length; i += 1) {
+    const el = evalItems[i];
+    const start = i * 0.09;
+    const local = easeOutCubic((evalSec - start) / 0.3);
+    el.style.opacity = String(local);
+    el.style.transform = 'translateY(' + ((1 - local) * 12).toFixed(2) + 'px)';
+  }
+};
+
+const setEvalOpacity = (value) => {
+  if (evalLayer) evalLayer.style.opacity = String(value);
+};
 
 const titlebarLabel = (badge) => (DATA.showVersion ? badge + '  ·  v' + DATA.version : badge);
 
 window.__renderFrame = (frameIndex) => {
   const half = DATA.xfadeFrames / 2;
   const timeSec = frameIndex / DATA.fps;
+
+  if (DATA.evalCard && frameIndex >= outroStart - half && frameIndex <= outroStart + half) {
+    const alpha = easeOutCubic((frameIndex - (outroStart - half)) / DATA.xfadeFrames);
+    clearView();
+    canvasA.style.opacity = '0';
+    canvasB.style.opacity = '0';
+    setEvalOpacity(1);
+    applyEvalReveal(1.5);
+    outroLayer.style.opacity = String(alpha);
+    titlebarPill.style.opacity = String(1 - alpha);
+    titlebarPill.textContent = titlebarLabel(DATA.evalCard.badge);
+    renderMascotCanvas(false);
+    applyOutroReveal(alpha * 0.14);
+    copyBtn.style.transform = 'scale(1)';
+    copyBtn.className = 'copy-btn';
+    copyBtn.innerHTML = COPY_SVG;
+    return;
+  }
 
   for (let i = 0; i < DATA.scenes.length; i += 1) {
     const boundary = sceneStarts[i] + DATA.scenes[i].frames;
@@ -765,11 +905,21 @@ window.__renderFrame = (frameIndex) => {
         renderSnapshotToCanvas(canvasB, snapshotOf(inScene, 0), timeSec);
         canvasB.style.opacity = String(alpha);
         outroLayer.style.opacity = '0';
+        setEvalOpacity(0);
         if (alpha < 0.5) applyView(outScene, outFrame);
         else applyView(inScene, 0);
         const activeScene = alpha < 0.5 ? outScene : inScene;
         titlebarPill.style.opacity = '1';
         titlebarPill.textContent = titlebarLabel(activeScene.badge);
+      } else if (DATA.evalCard) {
+        if (alpha < 0.5) applyView(outScene, outFrame);
+        else clearView();
+        canvasB.style.opacity = '0';
+        outroLayer.style.opacity = '0';
+        setEvalOpacity(alpha);
+        applyEvalReveal(alpha * 0.14);
+        titlebarPill.style.opacity = '1';
+        titlebarPill.textContent = titlebarLabel(alpha < 0.5 ? outScene.badge : DATA.evalCard.badge);
       } else {
         if (alpha < 0.5) applyView(outScene, outFrame);
         else clearView();
@@ -784,6 +934,19 @@ window.__renderFrame = (frameIndex) => {
       }
       return;
     }
+  }
+
+  if (DATA.evalCard && frameIndex >= evalStart && frameIndex < outroStart) {
+    const evalSec = (frameIndex - evalStart) / DATA.fps;
+    clearView();
+    canvasA.style.opacity = '0';
+    canvasB.style.opacity = '0';
+    outroLayer.style.opacity = '0';
+    setEvalOpacity(1);
+    applyEvalReveal(0.14 + evalSec);
+    titlebarPill.style.opacity = '1';
+    titlebarPill.textContent = titlebarLabel(DATA.evalCard.badge);
+    return;
   }
 
   if (frameIndex < outroStart) {
@@ -801,6 +964,7 @@ window.__renderFrame = (frameIndex) => {
     canvasA.style.opacity = '1';
     canvasB.style.opacity = '0';
     outroLayer.style.opacity = '0';
+    setEvalOpacity(0);
     titlebarPill.style.opacity = '1';
     titlebarPill.textContent = titlebarLabel(scene.badge);
     return;
@@ -810,6 +974,7 @@ window.__renderFrame = (frameIndex) => {
   clearView();
   canvasA.style.opacity = '0';
   canvasB.style.opacity = '0';
+  setEvalOpacity(0);
   outroLayer.style.opacity = '1';
   titlebarPill.style.opacity = '0';
   renderMascotCanvas(Math.floor(outroSec / 0.35) % 2 === 1);

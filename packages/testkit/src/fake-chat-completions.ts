@@ -76,6 +76,7 @@ export type FakeScriptedReply =
       chunks: FakeStreamChunk[];
       usage?: FakeFixedUsage | FakeUsageOfRequest;
       done?: boolean;
+      delayMs?: number;
     }
   | { kind: 'error'; status: number; body: unknown; headers?: Record<string, string> }
   | { kind: 'hang'; chunks?: FakeStreamChunk[] }
@@ -657,6 +658,12 @@ export const startFakeChatCompletions = async (
     if (reply.kind === 'error-event') {
       writeFmError(response, id, reply.body);
       return;
+    }
+    if (reply.kind === 'stream' && reply.delayMs !== undefined && reply.delayMs > 0) {
+      const disconnected = new AbortController();
+      response.once('close', () => disconnected.abort());
+      await delay(reply.delayMs, undefined, { signal: disconnected.signal }).catch(() => undefined);
+      if (response.destroyed || disconnected.signal.aborted) return;
     }
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
     if (reply.kind === 'hang') {
