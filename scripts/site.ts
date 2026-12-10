@@ -3,7 +3,7 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import { readEmbeddedReleaseRepo } from './release-key.ts';
 import { INSTALLERS, INSTALLER_CONTENT_TYPE, SITE_ORIGIN, SITE_OUTPUT } from './site-target.ts';
-import { architectureDiagram, daemonHandoverDiagram, formalVerificationDiagram, memoryAutoReviewDiagram, memoryLoopDiagram, memoryProvenanceDiagram, verificationLoopDiagram } from './site/diagrams.ts';
+import { architectureDiagram, daemonHandoverDiagram, evolvingOraclesDiagram, formalVerificationDiagram, memoryAutoReviewDiagram, memoryLoopDiagram, memoryProvenanceDiagram, verificationLoopDiagram } from './site/diagrams.ts';
 import { iconFigure, landingFigure } from './site/figure.ts';
 import { docsHub, docsLayout, leafList, page } from './site/layout.ts';
 import type { Assets, Chrome } from './site/layout.ts';
@@ -176,6 +176,7 @@ const insertAfterHeading = (html: string, id: string, snippet: string): string =
 const withDiagrams = (url: string, html: string): string => {
   if (url === '/docs/architecture') return insertAfterHeading(html, 'architecture', architectureDiagram());
   if (url === '/docs/formal-verification') return insertAfterHeading(html, 'formal-verification', formalVerificationDiagram());
+  if (url === '/docs/evolving-oracles') return insertAfterHeading(html, 'evolving-oracles', evolvingOraclesDiagram());
   if (url === '/docs/why-momongacode') {
     return insertAfterHeading(
       insertAfterHeading(

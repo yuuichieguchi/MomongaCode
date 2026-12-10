@@ -25,7 +25,7 @@ const commandPathOf = (written: string): string => {
 
 const ENVIRONMENT_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 
-const DOC_FILES = ['README.md', 'site/docs/guide.md', 'site/docs/verification.md', 'site/docs/judging-models.md'] as const;
+const DOC_FILES = ['README.md', 'site/docs/guide.md', 'site/docs/evolving-oracles.md', 'site/docs/verification.md', 'site/docs/judging-models.md'] as const;
 
 describe('the generated reference', () => {
   it('docs/reference.md is removed and scripts/reference.ts renders all reference sections from the product', async () => {

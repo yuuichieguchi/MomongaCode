@@ -21,7 +21,7 @@ import { STYLE } from '../packages/cli/src/tui/screen/theme.ts';
 
 const VERSION = (JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/cli/package.json'), 'utf8')) as { version: string }).version;
 const REPO = readEmbeddedReleaseRepo(repoRoot);
-const DISK_SOURCE_FILES = ['site/docs/guide.md', 'site/docs/verification.md', 'site/docs/judging-models.md', 'site/docs/threat-model.md'] as const;
+const DISK_SOURCE_FILES = ['site/docs/guide.md', 'site/docs/evolving-oracles.md', 'site/docs/verification.md', 'site/docs/judging-models.md', 'site/docs/threat-model.md'] as const;
 const REFERENCE_SOURCE = 'site/docs/reference.md' as const;
 const SOURCE_FILES = [...DISK_SOURCE_FILES, REFERENCE_SOURCE] as const;
 type SourceFile = (typeof SOURCE_FILES)[number];
@@ -230,7 +230,7 @@ const guidePages = (): { title: string; key: string; line: number }[] => {
   const pages = [...guideFilePages()];
   const whyIndex = pages.findIndex((page) => page.key === 'docs/why-momongacode.html');
   if (whyIndex === -1) throw new Error('site/docs/guide.md has no Why MomongaCode section');
-  pages.splice(whyIndex + 1, 0, { title: 'Formal verification', key: 'docs/formal-verification.html', line: 1 });
+  pages.splice(whyIndex + 1, 0, { title: 'Evolving oracles', key: 'docs/evolving-oracles.html', line: 1 }, { title: 'Formal verification', key: 'docs/formal-verification.html', line: 1 });
   const configIndex = pages.findIndex((page) => page.key === 'docs/configuration.html');
   if (configIndex === -1) throw new Error('site/docs/guide.md has no Configuration section');
   pages.splice(configIndex + 1, 0, { title: 'Judging models', key: 'docs/judging-models.html', line: 1 });
@@ -244,6 +244,7 @@ const referencePages = (): { title: string; key: string; line: number }[] =>
 const pageOfHeading = (file: SourceFile, heading: Heading): string => {
   if (file === 'site/docs/threat-model.md') return 'docs/threat-model.html';
   if (file === 'site/docs/verification.md') return 'docs/formal-verification.html';
+  if (file === 'site/docs/evolving-oracles.md') return 'docs/evolving-oracles.html';
   if (file === 'site/docs/judging-models.md') return 'docs/judging-models.html';
   const pages = file === 'site/docs/guide.md' ? guideFilePages() : referencePages();
   const owner = pages.filter((page) => page.line <= heading.line).at(-1);
@@ -403,7 +404,8 @@ describe('the website', () => {
 
   it('holds exactly the pages of its sources, the files served beside them and hashed assets', () => {
     const pages = ['index.html', 'docs/index.html', 'docs/reference/index.html', 'docs/threat-model.html', '404.html', ...guidePages().map((page) => page.key), ...referencePages().map((page) => page.key)].sort();
-    expect(guidePages()).toHaveLength(13);
+    expect(guidePages()).toHaveLength(14);
+    expect(guidePages().map((page) => page.key)).toContain('docs/evolving-oracles.html');
     expect(guidePages().map((page) => page.key)).toContain('docs/getting-started.html');
     expect(guidePages().map((page) => page.key)).toContain('docs/formal-verification.html');
     expect(guidePages().map((page) => page.key)).toContain('docs/judging-models.html');
@@ -414,6 +416,20 @@ describe('the website', () => {
     const others = [...site.keys()].filter((key) => !pages.includes(key) && !SERVED_BESIDE_PAGES.includes(key));
     expect(others.length).toBeGreaterThan(0);
     for (const key of others) expect(key).toMatch(/^assets\/[^/]+$/);
+  });
+
+  it('publishes the evolving oracles page with its diagram, its full eval tables, and links from the landing page, the why page, and the features page, and not on the formal verification page', () => {
+    const pageHtml = text('docs/evolving-oracles.html');
+    expect(pageHtml).toContain('<title>Evolving oracles</title>');
+    expect(pageHtml).toContain('diagram-frame');
+    expect(pageHtml).toContain('arm3_evolving_oracle_search');
+    for (const name of ['sig-change-invoice', 'sig-change-session', 'implicit-cochange-contract', 'implicit-layer-boundary', 'repair-cache-invalidation', 'repair-rate-limiter']) expect(pageHtml, name).toContain(name);
+    expect(stripTags(pageHtml)).toContain('/oracle override <rule-id>');
+    for (const key of ['docs/why-momongacode.html', 'docs/features.html']) expect(text(key), key).toContain('/docs/evolving-oracles');
+    const landing = text('index.html');
+    expect(landing).toContain('href="/docs/why-momongacode#evolving-codegraph-oracles"');
+    expect(landing).toContain('<span class="tile-title" data-source>Evolving CodeGraph oracles</span>');
+    expect(text('docs/formal-verification.html')).not.toContain('arm3_evolving_oracle_search');
   });
 
   it('publishes the judging-models guide under /docs/judging-models without relying on docs/reference.md', () => {
@@ -912,7 +928,7 @@ describe('the website', () => {
     const html = text('docs/index.html');
     const descriptions = descriptionsOnDisk();
     expect(leavesOf(html)).toEqual(docUrls().map((url) => ({ href: url, title: titleOfUrl(url), description: descriptions[url] })));
-    expect(leavesOf(html)).toHaveLength(22);
+    expect(leavesOf(html)).toHaveLength(23);
     const tree = /<div class="hub-tree">([\s\S]*?)<\/div>\s*<\/main>/.exec(html)?.[1] ?? '';
     const branches = [...tree.matchAll(/<section class="([^"]*)">([\s\S]*?)<\/section>/g)].map((match) => ({ cls: match[1], inner: match[2] as string }));
     expect(branches.map((branch) => branch.cls)).toEqual(['branch', 'branch', 'branch branch-solo']);

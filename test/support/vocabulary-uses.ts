@@ -19,7 +19,7 @@ export const bannedUsesOfSource = (source: ParsedSource, file: string): BannedUs
 export const bannedUsesOfDocument = (file: string, text: string): BannedUseSite[] =>
   text.split('\n').flatMap((line, index) => bannedVariantsIn(line).map((use) => ({ file, line: index + 1, variant: use.variant, word: use.word, text: line })));
 
-export const SCANNED_DOCUMENTS: readonly string[] = ['README.md', 'site/docs/guide.md', 'site/docs/verification.md', 'site/docs/judging-models.md'];
+export const SCANNED_DOCUMENTS: readonly string[] = ['README.md', 'site/docs/guide.md', 'site/docs/evolving-oracles.md', 'site/docs/verification.md', 'site/docs/judging-models.md'];
 
 export const USER_FACING_FILES: readonly string[] = ['packages/config/src/settings-schema.ts'];
 

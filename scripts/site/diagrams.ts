@@ -325,6 +325,53 @@ export const memoryAutoReviewDiagram = (): string => {
   );
 };
 
+export const evolvingOraclesDiagram = (): string => {
+  const p = 'eo';
+  return svg(
+    860,
+    190,
+    [
+      arrowDefs(p),
+      // Step 1: git history
+      box(20, 30, 180, 90, 'var(--line-strong)', 'var(--page-background)', 'var(--banner-fur)'),
+      label(110, 56, 'Git history', { size: 13, weight: 700 }),
+      label(110, 77, 'Up to 30 recent commits', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(110, 97, 'Non-blocking warm-up', { size: 10.5, weight: 500, fill: 'var(--notice)' }),
+
+      // Step 2: mine and backtest
+      box(236, 30, 214, 90, 'var(--line-strong)', 'var(--page-background)', 'var(--banner-membrane)'),
+      label(343, 56, 'Mine & backtest', { size: 13, weight: 700 }),
+      label(343, 77, '3 deterministic predicates', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(343, 97, 'Promote only zero false positives', { size: 10.5, weight: 500, fill: 'var(--notice)' }),
+
+      // Step 3: stage 1 gate
+      box(486, 30, 170, 90, 'var(--success)', 'var(--page-background)', 'var(--success)'),
+      label(571, 56, 'Stage 1 gate', { size: 13, weight: 700, fill: 'var(--success)' }),
+      label(571, 77, 'Every run that edits files', { size: 11, weight: 400, fill: 'var(--text-body)' }),
+      label(571, 97, '.momonga/oracles.json', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+
+      line(p, 200, 75, 232, 75),
+      line(p, 450, 75, 482, 75, true),
+
+      // Branches
+      pathArrow(p, 'M 656 60 L 676 60 L 676 44 L 700 44', 'var(--success)', false, false),
+      box(704, 18, 136, 52, 'var(--success)', 'var(--page-background)', 'var(--success)'),
+      label(772, 38, 'All rules pass', { size: 12, weight: 700, fill: 'var(--success)' }),
+      label(772, 56, 'Silent · checks continue', { size: 10, weight: 400, fill: 'var(--text-body)' }),
+
+      pathArrow(p, 'M 656 90 L 676 90 L 676 124 L 700 124', 'var(--warning)', false, false),
+      box(704, 88, 136, 76, 'var(--warning)', 'var(--page-background)', 'var(--warning)'),
+      label(772, 108, 'Rule violated', { size: 12, weight: 700, fill: 'var(--warning)' }),
+      label(772, 127, 'Roll back this attempt', { size: 10, weight: 400, fill: 'var(--text-body)' }),
+      label(772, 143, 'Retry up to 2 times', { size: 10, weight: 400, fill: 'var(--text-body)' }),
+
+      // Human override
+      pathArrow(p, 'M 704 152 L 571 152 L 571 124', 'var(--banner-membrane)', true, true),
+      label(640, 172, '/oracle override <rule-id>', { size: 10.5, weight: 500, fill: 'var(--code)', mono: true }),
+    ].join(''),
+  );
+};
+
 export const formalVerificationDiagram = (): string => {
   const p = 'fv';
   return svg(
