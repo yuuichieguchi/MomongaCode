@@ -836,6 +836,61 @@ describe('two-pane cascading model drop-up across subscriptions, local servers, 
     }
   });
 
+  it('auto-adds a detected Phollama model on click without prompting for context window', async () => {
+    const place = freshPlace();
+    fs.mkdirSync(path.dirname(place.userFile), { recursive: true });
+    fs.writeFileSync(
+      place.userFile,
+      JSON.stringify(
+        modelSettings({
+          start: 'ollama/qwen3.5:4b',
+          models: [{ adapter: 'ollama', provider: 'ollama', baseUrl: OLLAMA_ADDR, id: 'qwen3.5:4b' }],
+        }),
+        null,
+        2,
+      ),
+    );
+
+    const phollamaServer: DetectedLocalServer = {
+      kind: 'phollama',
+      provider: 'phollama',
+      address: 'http://127.0.0.1:11435/v1',
+      models: [{ id: 'qwen4:35b-a3b', tools: 'unknown', contextWindow: 32768, ceiling: 131072 }],
+    };
+
+    const { app, terminal } = await startPlan(
+      {
+        models: ['ollama/qwen3.5:4b'],
+        detected: [ollamaFound(OLLAMA_ADDR, ['qwen3.5:4b']), phollamaServer],
+        settingsPlace: { home: place.home, projectDir: place.project },
+        session: { ...SESSION, model: 'ollama/qwen3.5:4b' },
+        dismissed: { 'invite:chatgpt': 'x' },
+      },
+      {},
+      { columns: 170, rows: 35 },
+      REAL_TIMING,
+    );
+
+    try {
+      await untilFrame(app, (shown) => shown.includes('◇ manual') && shown.includes('ollama/qwen3.5:4b'));
+      const modelHit = hitCoords(app, 'ollama/qwen3.5:4b   ↑', 1);
+      click(terminal, modelHit.row, modelHit.col);
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('Phollama'));
+
+      const phollamaHit = hitCoords(app, 'Phollama', 1);
+      terminal.emit(mouse('move', phollamaHit.row, phollamaHit.col, 'none'));
+      await untilFrame(app, (shown) => stripVTControlCharacters(shown).includes('phollama/qwen4:35b-a3b'));
+
+      const qwenHit = hitCoords(app, 'phollama/qwen4:35b-a3b', 2);
+      click(terminal, qwenHit.row, qwenHit.col);
+      await untilFrame(app, (shown) => shown.includes('phollama/qwen4:35b-a3b') && !stripVTControlCharacters(shown).includes('Phollama'));
+      await untilOutput(app, 'model: phollama/qwen4:35b-a3b');
+      expect(readStoredSettings(place.userFile).models.start).toBe('phollama/qwen4:35b-a3b');
+    } finally {
+      app.unmount();
+    }
+  });
+
   it('shows multi-account labels and disabled paused/expired accounts, lazily loads ACP on hover/selection, and falls back to configured models on catalog failure', async () => {
     const place = freshPlace();
     fs.mkdirSync(path.dirname(place.userFile), { recursive: true });

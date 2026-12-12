@@ -1,4 +1,7 @@
-export type JsonCheck = { path: string[]; is: 'string' | 'number' | 'array' | 'object' } | { path: string[]; eachHas: string[]; atLeastOne: true };
+export type JsonCheck =
+  | { path: string[]; is: 'string' | 'number' | 'array' | 'object' }
+  | { path: string[]; equals: string }
+  | { path: string[]; eachHas: string[]; atLeastOne: true };
 
 export type ServerKindAdapter = 'ollama' | 'chat-completions' | 'open-responses' | 'anthropic' | 'gemini';
 
@@ -74,6 +77,22 @@ export const SERVER_KINDS: ServerKinds = [
     read: {
       list: { path: '/api/v0/models', array: 'data', id: 'id', filter: { field: 'type', equals: 'llm' } },
       window: 'loaded_context_length',
+      ceiling: 'max_context_length',
+      tools: 'unknown',
+    },
+  },
+  {
+    kind: 'phollama',
+    label: 'Phollama',
+    adapterLabel: 'the OpenAI-compatible API',
+    adapter: 'chat-completions',
+    address: { host: '127.0.0.1', port: 11435 },
+    baseUrlSuffix: '/v1',
+    settings: { billing: 'local', maxConcurrency: 1 },
+    recognise: { requests: [{ method: 'GET', path: '/health', expect: [{ path: ['engine'], equals: 'Phollama' }] }] },
+    read: {
+      list: { path: '/v1/models', array: 'data', id: 'id' },
+      window: 'context_window',
       ceiling: 'max_context_length',
       tools: 'unknown',
     },

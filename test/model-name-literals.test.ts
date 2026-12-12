@@ -25,6 +25,7 @@ const NAME_RULES: readonly Rule[] = [
 const PORT_RULES: readonly Rule[] = [
   { name: '1234', pattern: /(?<![\w.])1234(?![\w.])/ },
   { name: '11434', pattern: /(?<![\w.])11434(?![\w.])/ },
+  { name: '11435', pattern: /(?<![\w.])11435(?![\w.])/ },
 ];
 
 const ADDRESSES_AS_DATA = ['packages/protocol/src/server-kinds.ts', 'packages/protocol/src/local-servers.ts'] as const;
@@ -68,7 +69,7 @@ describe('no name is made from a model id or a port, and no model is named defau
   it('the ports of the known servers are written only where addresses are data', () => {
     const holders = pairsOf(sourceFiles(), PORT_RULES);
     expect(holders.filter((pair) => !ADDRESSES_AS_DATA.some((file) => pair.startsWith(`${file}: `)))).toEqual([]);
-    expect(holders.filter((pair) => pair.startsWith(`${ADDRESSES_AS_DATA[0]}: `))).toEqual([`${ADDRESSES_AS_DATA[0]}: 11434`, `${ADDRESSES_AS_DATA[0]}: 1234`].sort());
+    expect(holders.filter((pair) => pair.startsWith(`${ADDRESSES_AS_DATA[0]}: `))).toEqual([`${ADDRESSES_AS_DATA[0]}: 11434`, `${ADDRESSES_AS_DATA[0]}: 11435`, `${ADDRESSES_AS_DATA[0]}: 1234`].sort());
   });
 
   it('reads no generated bundle: the one marker of a generated file leaves it out of the scope', () => {

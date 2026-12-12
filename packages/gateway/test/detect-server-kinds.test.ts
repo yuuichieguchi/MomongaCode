@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { providerNameOf } from '@momonga/config';
 import { GENERIC_SERVER_KIND, SERVER_KINDS } from '@momonga/protocol';
 import { describeModel, detectLocalServers } from '../src/index.ts';
-import { LMSTUDIO_ENTRY, OLLAMA_NAMES, genericRoutes, hostFetch, kindsAt, lmstudioRoutes, localOnly, noManagedHost, ollamaRoutes, serveRoutes } from './detect-kinds-support.ts';
+import { LMSTUDIO_ENTRY, OLLAMA_NAMES, PHOLLAMA_ENTRY, genericRoutes, hostFetch, kindsAt, lmstudioRoutes, localOnly, noManagedHost, ollamaRoutes, phollamaRoutes, serveRoutes } from './detect-kinds-support.ts';
 
 const detect = async (candidates: readonly string[], kinds = SERVER_KINDS) =>
   localOnly(await detectLocalServers({ candidates, typed: [], signal: new AbortController().signal, fetch: hostFetch, kinds, ...noManagedHost }));
@@ -94,5 +94,39 @@ describe('a server kind is recognised by what the server answers (design-model-n
       providerNameOf({ adapter: 'ollama', baseUrl: ollama.origin }, SERVER_KINDS),
       providerNameOf({ adapter: 'chat-completions', baseUrl: `${generic.origin}/v1` }, SERVER_KINDS),
     ]);
+  });
+
+  it('recognises Phollama by /health engine and reads context_window and max_context_length from /v1/models', async () => {
+    const server = await serveRoutes(phollamaRoutes());
+    expect(await detect([server.origin])).toEqual([
+      {
+        kind: 'phollama',
+        provider: `phollama-127.0.0.1-${server.port}`,
+        address: `${server.origin}/v1`,
+        models: [{ id: PHOLLAMA_ENTRY.id, tools: 'unknown', contextWindow: 32768, ceiling: 131072 }],
+      },
+    ]);
+    const atDefault = await detect([server.origin], kindsAt('phollama', server.port));
+    expect(atDefault.map((entry) => [entry.kind, entry.provider])).toEqual([['phollama', 'phollama']]);
+  });
+
+  it('recognises Phollama with --ollama-compat as phollama, not ollama', async () => {
+    const server = await serveRoutes(phollamaRoutes([PHOLLAMA_ENTRY], { ollamaCompat: true }));
+    expect((await detect([server.origin])).map((entry) => entry.kind)).toEqual(['phollama']);
+  });
+
+  it('falls back to generic when /health at Phollama port reports another engine', async () => {
+    const otherHealth = await serveRoutes({
+      'GET /health': () => ({ status: 200, json: { status: 'ok', engine: 'OtherServer' } }),
+      'GET /v1/models': () => ({ status: 200, json: { object: 'list', data: [{ id: 'served-model', object: 'model' }] } }),
+    });
+    expect(await detect([otherHealth.origin], kindsAt('phollama', otherHealth.port))).toEqual([
+      { kind: GENERIC_SERVER_KIND, provider: `srv-127.0.0.1-${otherHealth.port}`, address: `${otherHealth.origin}/v1`, models: [{ id: 'served-model', tools: 'unknown' }] },
+    ]);
+  });
+
+  it('does not offer a Phollama server whose /v1/models rejects unauthenticated requests', async () => {
+    const server = await serveRoutes(phollamaRoutes([PHOLLAMA_ENTRY], { requireApiKey: true }));
+    expect(await detect([server.origin])).toEqual([]);
   });
 });

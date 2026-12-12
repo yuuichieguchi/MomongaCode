@@ -100,15 +100,23 @@ describe('server names in a settings file', () => {
     expect([...models.models.keys()]).toEqual(['unknown/m']);
   });
 
-  it('the name of a server kind is refused on a connection that uses another API; lmstudio on an OpenAI-compatible connection is accepted', async () => {
+  it('the name of a server kind is refused on a connection that uses another API; lmstudio and phollama on an OpenAI-compatible connection are accepted', async () => {
     expect(await sentenceOf({ models: { connections: [chatConnection('http://127.0.0.1:8080/v1', ['m'], { provider: 'ollama' })] } })).toBe(
       'models.connections[0].provider: "ollama" is the name of Ollama servers, which use the Ollama API; this server uses the OpenAI-compatible API. Choose another name.',
+    );
+    expect(await sentenceOf({ models: { connections: [ollamaConnection('http://127.0.0.1:11434', ['m'], { provider: 'phollama' })] } })).toBe(
+      'models.connections[0].provider: "phollama" is the name of Phollama servers, which use the OpenAI-compatible API; this server uses the Ollama API. Choose another name.',
     );
     expect(await sentenceOf({ models: { connections: [chatConnection('http://127.0.0.1:8080/v1', ['m'], { provider: 'Home_PC' })] } })).toBe(
       'models.connections[0].provider: "Home_PC" must start with a lower-case letter and use only lower-case letters, digits, . _ -',
     );
-    const { models } = await loadModelsSection({ connections: [chatConnection('http://127.0.0.1:1234/v1', ['m'], { provider: 'lmstudio' })] });
-    expect([...models.models.keys()]).toEqual(['lmstudio/m']);
+    const { models } = await loadModelsSection({
+      connections: [
+        chatConnection('http://127.0.0.1:1234/v1', ['m'], { provider: 'lmstudio' }),
+        chatConnection('http://127.0.0.1:11435/v1', ['m'], { provider: 'phollama' }),
+      ],
+    });
+    expect([...models.models.keys()]).toEqual(['lmstudio/m', 'phollama/m']);
   });
 
   it('a second Anthropic connection needs a written name', async () => {

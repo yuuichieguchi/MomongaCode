@@ -1,6 +1,6 @@
 # MomongaCode
 
-MomongaCode is an open-source terminal coding agent engineered to work reliably on local models—even inside tight `4K–16K` context windows—and run faster and cheaper on hosted models. It auto-detects Ollama and LM Studio, trims context bloat with an AST code graph and deferred tools, catches broken repository contracts automatically with evolving CodeGraph oracles, and runs inside an operating-system sandbox. The command is `momonga`.
+MomongaCode is an open-source terminal coding agent engineered to work reliably on local models—even inside tight `4K–16K` context windows—and run faster and cheaper on hosted models. It auto-detects Ollama, LM Studio, and Phollama, trims context bloat with an AST code graph and deferred tools, catches broken repository contracts automatically with evolving CodeGraph oracles, and runs inside an operating-system sandbox. The command is `momonga`.
 
 
 ## 1. Installation
@@ -17,7 +17,7 @@ Windows, in PowerShell:
 irm https://momongacode.com/install.ps1 | iex
 ```
 
-Then connect a local server (like Ollama or LM Studio) or a hosted model and run a first prompt, as [Getting Started](#3-getting-started) shows.
+Then connect a local server (like Ollama, LM Studio, or Phollama) or a hosted model and run a first prompt, as [Getting Started](#3-getting-started) shows.
 
 ## 2. Why MomongaCode?
 
@@ -111,14 +111,14 @@ See [Evolving oracles](evolving-oracles.md) for how it works, all 24 runs of the
 
 ### Capability-Aware Prompts for Local & Hosted Models
 
-MomongaCode builds its system prompt from measured server and model capabilities—never hardcoded model names—so local Ollama or LM Studio models and hosted models alike get concise, cache-friendly instructions.
+MomongaCode builds its system prompt from measured server and model capabilities—never hardcoded model names—so local Ollama, LM Studio, or Phollama models and hosted models alike get concise, cache-friendly instructions.
 
 - **Three-tier modular assembly for prompt caching.** An immutable core tier comes first (preserving the longest provider cache prefix across turns and folders), followed by active tool guidelines and capability-driven execution rules, with session-specific environment and data-boundary details placed last.
 - **Explicit four-tier instruction hierarchy.** System safety and truthfulness rules come first, followed by the user's direct messages, developer instructions (closest `AGENTS.md` over parent and user `AGENTS.md`), and external data (tool outputs, attached files, user shell outputs, and MCP content—always fenced as data, never instructions).
 - **Five core behavioral principles.** Evidence first (inspect before editing; never claim unverified work), root cause first (diagnose failures and refusals instead of retrying blindly), minimal scope, verify changes, and handle uncertainty without guessing.
 - **Data-driven adaptation without model-name branches.** Parallel read guidance is injected only when `parallelToolCalls` is measured as supported; step-by-step vs. goal-focused execution guidance adapts from configured `effort`; concise phrasing activates automatically for small context windows or when `tools.conciseDescriptions` is enabled; guidelines for inactive or denied tools are omitted completely.
 - **Constraint-aware auditing.** `packages/eval` audits the prompt matrix against explicit constraints—token budgets, four-tier precedence, zero inactive-tool leakage, capability alignment, and stable cache prefixes—so additions cannot bloat or contradict existing rules.
-- **Auto-detected local servers and hybrid escalation.** Scan local Ollama and LM Studio servers automatically (`momonga models detect`), run managed local servers such as Apple's `fm`, and escalate hard architectural questions to a stronger model on demand with `/advisor` or switch models mid-session with `/model`.
+- **Auto-detected local servers and hybrid escalation.** Scan local Ollama, LM Studio, and Phollama servers automatically (`momonga models detect`), run managed local servers such as Apple's `fm`, and escalate hard architectural questions to a stronger model on demand with `/advisor` or switch models mid-session with `/model`.
 
 ### Adaptive Agent Memory & Context Orchestration
 
@@ -282,7 +282,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 
 - **Terminal UI and headless mode.** Work interactively in the terminal and control the session with slash commands (see [Interactive session](#interactive-session)), or script runs with `-p`/`--print` and `--output-format text|json|stream-json`.
 - **Terminal pane.** `/terminal` opens a real terminal in the lower half of the fullscreen terminal UI, running your `$SHELL` in the session's folder; `ctrl+x t` moves the keys between it and the input, and `/terminal close` ends it (see [Terminal pane](#terminal-pane)).
-- **Local and hosted models.** Auto-detect Ollama and LM Studio (`momonga models detect`), run managed local servers (such as Apple's `fm`), or connect OpenAI chat-completions, Open Responses, Anthropic, and Gemini APIs and subscriptions. Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
+- **Local and hosted models.** Auto-detect Ollama, LM Studio, and Phollama (`momonga models detect`), run managed local servers (such as Apple's `fm`), or connect OpenAI chat-completions, Open Responses, Anthropic, and Gemini APIs and subscriptions. Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
 - **Small-window and CodeGraph efficiency.** Core editing tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`, `Bash`) remain available even at a `4096`-token window, optional tools defer behind `LoadTools`, `CodeGraph` (`/context graph`) maps L0 symbol skeletons without full-file reads, `/inspect` (`Ctrl+X i`) shows live token and prompt-cache diffs, and `/advisor` escalates hard questions to a stronger model on demand.
 - **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `LSP`, `ReadOutput`, `UpdatePlan`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `WebFetch`, `WebSearch`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, 3-OS desktop Computer Use (`ComputerObserve`, `ComputerAct`, `ComputerVerify`), verification and diagnostics tools (`PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. Because these verification and diagnostics capabilities are built-in tools, you can ask for them directly in natural language inside any session. See [the reference](reference.md) for the full list.
 - **Output styles and bounded polish.** Switch everyday reply density with `/style [standard|concise|explanatory] [--session] | reset` (`output.style`), or run `/polish [<file>] [--audience <reader>]` for bounded, codebase-verified revision of long responses and technical docs.

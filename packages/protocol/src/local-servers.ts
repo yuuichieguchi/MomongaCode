@@ -1,4 +1,4 @@
-export const LOCAL_SERVER_CANDIDATES: readonly string[] = ['http://127.0.0.1:11434', 'http://127.0.0.1:1234'];
+export const LOCAL_SERVER_CANDIDATES: readonly string[] = ['http://127.0.0.1:11434', 'http://127.0.0.1:1234', 'http://127.0.0.1:11435'];
 
 export type LocalServerToolSupport = 'yes' | 'no' | 'unknown';
 

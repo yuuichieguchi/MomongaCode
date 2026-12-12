@@ -13,6 +13,12 @@ const JSON_CHECK_SCHEMA = {
     {
       type: 'object',
       additionalProperties: false,
+      required: ['path', 'equals'],
+      properties: { path: { type: 'array', items: { type: 'string' } }, equals: { type: 'string' } },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
       required: ['path', 'eachHas', 'atLeastOne'],
       properties: { path: { type: 'array', items: { type: 'string' } }, eachHas: { type: 'array', items: { type: 'string' }, minItems: 1 }, atLeastOne: { const: true } },
     },
@@ -100,8 +106,8 @@ const kindNamed = (kind: string) => {
 };
 
 describe('the registry of server kinds (design-model-names 2.8, 4.14)', () => {
-  it('lists ollama, lmstudio, anthropic, gemini and the generic kind, in that order', () => {
-    expect(SERVER_KINDS.map((entry) => entry.kind)).toEqual(['ollama', 'lmstudio', 'anthropic', 'gemini', GENERIC_SERVER_KIND]);
+  it('lists ollama, lmstudio, phollama, anthropic, gemini and the generic kind, in that order', () => {
+    expect(SERVER_KINDS.map((entry) => entry.kind)).toEqual(['ollama', 'lmstudio', 'phollama', 'anthropic', 'gemini', GENERIC_SERVER_KIND]);
   });
 
   it('gives only ollama a default tag, and it is latest', () => {
@@ -114,6 +120,22 @@ describe('the registry of server kinds (design-model-names 2.8, 4.14)', () => {
     expect(lmstudio.adapter).toBe('chat-completions');
     expect(lmstudio.settings).toEqual({ billing: 'local', maxConcurrency: 1 });
     expect(lmstudio.baseUrlSuffix).toBe('/v1');
+  });
+
+  it('describes Phollama as an OpenAI-compatible server at 127.0.0.1:11435 recognised by /health and read from /v1/models', () => {
+    const phollama = kindNamed('phollama');
+    expect(phollama.label).toBe('Phollama');
+    expect(phollama.adapter).toBe('chat-completions');
+    expect(phollama.address).toEqual({ host: '127.0.0.1', port: 11435 });
+    expect(phollama.baseUrlSuffix).toBe('/v1');
+    expect(phollama.settings).toEqual({ billing: 'local', maxConcurrency: 1 });
+    expect(phollama.recognise).toEqual({ requests: [{ method: 'GET', path: '/health', expect: [{ path: ['engine'], equals: 'Phollama' }] }] });
+    expect(phollama.read).toEqual({
+      list: { path: '/v1/models', array: 'data', id: 'id' },
+      window: 'context_window',
+      ceiling: 'max_context_length',
+      tools: 'unknown',
+    });
   });
 
   it('knows ollama, anthropic and gemini by their adapter alone, and no other kind', () => {

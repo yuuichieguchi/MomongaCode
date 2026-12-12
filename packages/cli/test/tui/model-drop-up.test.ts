@@ -718,4 +718,52 @@ describe('drop-up tooltip placement and error row truncation', () => {
     expect(tip!.left + tip!.boxWidth).toBe(59);
     expect(tip!.lines).toEqual(['srv-127.0.0.1-11435/qwen3.5:4b']);
   });
+
+  it('labels detected Phollama servers as Phollama and disambiguates multiple Phollama instances by address', () => {
+    const listed: PlanAccountsResponse = { profiles: [], accounts: [] };
+    const phollamaA: DetectedLocalServer = {
+      kind: 'phollama',
+      provider: 'phollama',
+      address: 'http://127.0.0.1:11435/v1',
+      models: [{ id: 'qwen4:35b-a3b', tools: 'unknown', contextWindow: 32768, ceiling: 131072 }],
+    };
+    const phollamaB: DetectedLocalServer = {
+      kind: 'phollama',
+      provider: 'phollama-127.0.0.1-18080',
+      address: 'http://127.0.0.1:18080/v1',
+      models: [{ id: 'qwen3.5:4b', tools: 'unknown', contextWindow: 16384, ceiling: 32768 }],
+    };
+
+    const single = buildModelDropUpProviders({
+      entries: [],
+      current: undefined,
+      shownModel: (id) => id,
+      listed,
+      edit: makeEdit([]),
+      detectedServers: [phollamaA],
+    });
+    expect(single.find((p) => p.id === 'local:phollama:http://127.0.0.1:11435/v1')).toMatchObject({
+      label: 'Phollama',
+      models: [
+        {
+          id: 'local:phollama:qwen4:35b-a3b',
+          label: 'phollama/qwen4:35b-a3b',
+          action: { kind: 'detected-local', server: phollamaA, model: phollamaA.models[0], display: 'phollama/qwen4:35b-a3b' },
+        },
+      ],
+    });
+
+    const multiple = buildModelDropUpProviders({
+      entries: [],
+      current: undefined,
+      shownModel: (id) => id,
+      listed,
+      edit: makeEdit([]),
+      detectedServers: [phollamaA, phollamaB],
+    });
+    expect(multiple.filter((p) => p.id.startsWith('local:phollama:')).map((p) => p.label)).toEqual([
+      'Phollama (http://127.0.0.1:11435/v1)',
+      'Phollama (http://127.0.0.1:18080/v1)',
+    ]);
+  });
 });

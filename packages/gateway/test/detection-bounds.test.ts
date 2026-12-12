@@ -116,7 +116,7 @@ describe('detection is bounded by the limits of each request and by the signal o
       return { ok: true, body: jsonBody({ version: '1', models: 'not a list', data: 'not a list' }) };
     };
     expect(await search(fetchFn, [GOOD])).toEqual([]);
-    expect(asked).toEqual([`${GOOD}/api/version`, `${GOOD}/api/tags`, `${GOOD}/api/v0/models`, `${GOOD}/v1/models`]);
+    expect(asked).toEqual([`${GOOD}/api/version`, `${GOOD}/api/tags`, `${GOOD}/api/v0/models`, `${GOOD}/health`, `${GOOD}/v1/models`]);
     expect(asked.length).toBeLessThanOrEqual(2 * SERVER_KINDS.length);
   });
 

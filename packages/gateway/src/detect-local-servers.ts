@@ -90,6 +90,7 @@ const valueAt = (source: unknown, path: readonly string[]): unknown => path.redu
 const holds = (answer: unknown, check: JsonCheck): boolean => {
   const value = valueAt(answer, check.path);
   if ('eachHas' in check) return Array.isArray(value) && value.length > 0 && value.every((entry: unknown) => isRecord(entry) && check.eachHas.every((key) => Object.hasOwn(entry, key)));
+  if ('equals' in check) return value === check.equals;
   if (check.is === 'array') return Array.isArray(value);
   if (check.is === 'object') return isRecord(value);
   return typeof value === check.is;

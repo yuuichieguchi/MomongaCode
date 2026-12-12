@@ -74,6 +74,47 @@ export const ollamaRoutes = (): Record<string, FakeRoute> => ({
   },
 });
 
+export const PHOLLAMA_ENTRY = {
+  id: 'qwen4:35b-a3b',
+  object: 'model',
+  created: 1765000000,
+  owned_by: 'Phollama',
+  architecture: 'qwen4exp',
+  format: 'safetensors',
+  quantization: 'MLX_NVFP4',
+  context_window: 32768,
+  context_length: 32768,
+  max_model_len: 32768,
+  max_context_length: 131072,
+  loaded: true,
+};
+
+export const phollamaRoutes = (
+  entries: readonly unknown[] = [PHOLLAMA_ENTRY],
+  options: { ollamaCompat?: boolean; requireApiKey?: boolean } = {},
+): Record<string, FakeRoute> => {
+  const health = () => ({ status: 200, json: { status: 'ok', engine: 'Phollama', version: '0.6.3' } });
+  const v1Models = () =>
+    options.requireApiKey ? { status: 401, json: { error: { message: 'Invalid or missing API key', type: 'authentication_error', code: 'invalid_api_key' } } } : { status: 200, json: { object: 'list', data: entries } };
+  if (!options.ollamaCompat) {
+    return { 'GET /health': health, 'GET /v1/models': v1Models };
+  }
+  return {
+    'GET /health': health,
+    'GET /v1/models': v1Models,
+    'GET /api/tags': () => ({
+      status: 200,
+      json: {
+        models: entries.map((entry) => {
+          const id = (entry as { id: string }).id;
+          return { name: id.includes(':') ? id : `${id}:latest`, model: id.includes(':') ? id : `${id}:latest` };
+        }),
+      },
+    }),
+    'POST /api/show': () => ({ status: 200, json: { capabilities: ['completion', 'tools'] } }),
+  };
+};
+
 export const genericRoutes = (): Record<string, FakeRoute> => ({
   'GET /v1/models': () => ({ status: 200, json: { object: 'list', data: [{ id: 'served-model', object: 'model' }] } }),
 });
