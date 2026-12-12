@@ -168,14 +168,30 @@ const layersAbove = (place: SettingsPlace, layer: SettingsLayer, trusted: boolea
 
 export const honouredPartOf = (layer: SettingsLayer, document: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => (layer === 'user' ? document : honouredBelowUserTrust(document));
 
-const shadowOf = async (place: SettingsPlace, layer: SettingsLayer, trusted: boolean, operation: SettingsOperation, asker: Asker): Promise<SettingsShadow | undefined> => {
+type ShadowLookup = { readonly shadow: SettingsShadow; readonly value: unknown };
+
+const shadowLookup = async (place: SettingsPlace, layer: SettingsLayer, trusted: boolean, operation: SettingsOperation, asker: Asker): Promise<ShadowLookup | undefined> => {
   const keys = pathOf(operation);
   if (keys === undefined) return undefined;
   for (const above of layersAbove(place, layer, trusted)) {
     const { file } = await locate(place, above, asker);
-    if (isLeafValue(leafAt(honouredPartOf(above, await documentOf(file, asker)), keys))) return { layer: above, file };
+    const value = leafAt(honouredPartOf(above, await documentOf(file, asker)), keys);
+    if (isLeafValue(value)) return { shadow: { layer: above, file }, value };
   }
   return undefined;
+};
+
+const shadowOf = async (place: SettingsPlace, layer: SettingsLayer, trusted: boolean, operation: SettingsOperation, asker: Asker): Promise<SettingsShadow | undefined> =>
+  (await shadowLookup(place, layer, trusted, operation, asker))?.shadow;
+
+const checkedApply = async (settingsPlace: SettingsPlace, layer: SettingsLayer, located: Located, document: Record<string, unknown>, operation: SettingsOperation, asker: Asker, options: Pick<EditSettingsOptions, 'env' | 'planProfiles'>): Promise<boolean> => {
+  const before = canonicalJson(document);
+  const written = await writtenLoadOf(settingsPlace, options.env, layer, located, document, asker, options.planProfiles);
+  apply(document, located.file, operation);
+  if (canonicalJson(document) === before) return false;
+  const refusal = discardedByLoader(written, await loaderWarnings(settingsPlace, options.env, layer, located, document, asker, options.planProfiles));
+  if (refusal !== undefined) throw new ConfigError(refusal);
+  return true;
 };
 
 export const editSettings = async (settingsPlace: SettingsPlace, layer: SettingsLayer, operation: SettingsOperation, options: EditSettingsOptions): Promise<EditSettingsResult> => {
@@ -200,18 +216,36 @@ export const editSettings = async (settingsPlace: SettingsPlace, layer: Settings
   }
   await editUserSettings(
     located.file,
-    async (document) => {
-      const before = canonicalJson(document);
-      const written = await writtenLoadOf(settingsPlace, options.env, layer, located, document, asker, options.planProfiles);
-      apply(document, located.file, operation);
-      if (canonicalJson(document) === before) return false;
-      const refusal = discardedByLoader(written, await loaderWarnings(settingsPlace, options.env, layer, located, document, asker, options.planProfiles));
-      if (refusal !== undefined) throw new ConfigError(refusal);
-      return true;
-    },
+    (document) => checkedApply(settingsPlace, layer, located, document, operation, asker, options),
     settingsWriterPorts(settingsPlace.home, options),
   );
   return { shadowedBy: await configError(() => shadowOf(settingsPlace, layer, options.trusted, operation, asker), asker) };
+};
+
+export type SettingsEditPreview = {
+  readonly file: string;
+  readonly before: unknown;
+  readonly after: unknown;
+  readonly changed: boolean;
+  readonly shadowedBy: SettingsShadow | undefined;
+  readonly shadowValue: unknown;
+};
+
+export type PreviewSettingsOptions = Pick<EditSettingsOptions, 'planProfiles' | 'env' | 'trusted' | 'signal'>;
+
+export const previewSettingsEdit = async (settingsPlace: SettingsPlace, layer: SettingsLayer, operation: SettingsOperation, options: PreviewSettingsOptions): Promise<SettingsEditPreview> => {
+  const asker = askerOf(options.signal);
+  return configError(async () => {
+    const located = await locate(settingsPlace, layer, asker);
+    const document = await documentOf(located.file, asker);
+    const keys = pathOf(operation);
+    const before = keys === undefined ? undefined : leafAt(document, keys);
+    const working = structuredClone(document);
+    const changed = await checkedApply(settingsPlace, layer, located, working, operation, asker, options);
+    const after = keys === undefined ? undefined : leafAt(working, keys);
+    const lookup = await shadowLookup(settingsPlace, layer, options.trusted, operation, asker);
+    return { file: located.file, before, after, changed, shadowedBy: lookup?.shadow, shadowValue: lookup?.value };
+  }, asker);
 };
 
 const documentOf = async (file: string, asker: Asker): Promise<Record<string, unknown>> => {

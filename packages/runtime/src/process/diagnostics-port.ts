@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { defaultSandboxSetting, defaultSecuritySettings, mergeSkillPolicySpec } from '@momonga/config';
+import { ConfigError, applySettingsChange, defaultSandboxSetting, defaultSecuritySettings, mergeSkillPolicySpec, previewSettingsChange, readSettingsSnapshot, settingsViewOf } from '@momonga/config';
+import type { PlanProfiles, SettingsChangeRequest } from '@momonga/config';
 import { SUPPORTED_CODE_GRAPH_LANGUAGES, detectCodeGraphLanguage } from '@momonga/context';
 import {
   ATTESTATION_SCHEMA_VERSION,
@@ -13,6 +14,7 @@ import {
   formatPrProofBundleMarkdown,
   isProofCarryingAttestation,
   isProofCarryingPrBundle,
+  isRecord,
   parseOutsideJson,
   sha256Hex,
   signAttestation,
@@ -29,6 +31,7 @@ import type {
   FileSystem,
   HelperSelf,
   KernelLockMechanism,
+  LayoutEnvironment,
   PrProofBundlePayload,
   PrProofVerificationResult,
   ProofCarryingAttestation,
@@ -57,6 +60,7 @@ import type {
   OracleCheckInput,
   PolicyVerifyInput,
   SessionForkInput,
+  SettingsManageInput,
   SkillEvolveInput,
   SkillInspectInput,
   TraceAttestInput,
@@ -87,6 +91,8 @@ export type DiagnosticsPortOptions = {
   readonly helperSelf: HelperSelf;
   readonly tmpdir: string;
   readonly env?: Readonly<Record<string, string>>;
+  readonly layoutEnv?: LayoutEnvironment;
+  readonly planProfiles?: PlanProfiles;
   readonly sandboxKind: (signal: AbortSignal) => Promise<SandboxKind>;
   readonly sandboxConfig?: () => { readonly configuredSandbox: string; readonly sandboxWritten?: boolean };
   readonly socketGuard?: () => Promise<string>;
@@ -308,10 +314,59 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
   const execGit = createHostExec(options.env ?? { PATH: MINIMAL_CHILD_PATH });
   const verifyFile = options.verifyPolicyFile ?? defaultStandalonePolicyFileVerifier;
 
+  const settingsRequestOf = (input: SettingsManageInput): SettingsChangeRequest | undefined =>
+    input.action === 'get' || typeof input.key !== 'string' || input.key.trim() === ''
+      ? undefined
+      : { action: input.action, key: input.key.trim(), ...(input.value === undefined ? {} : { value: input.value }), ...(input.layer === undefined ? {} : { layer: input.layer }), aiMode: true };
+  const settingsTermsOf = async (session: Session, signal: AbortSignal) => ({
+    planProfiles: options.planProfiles ?? {},
+    env: options.layoutEnv ?? options.env ?? {},
+    trusted: await options.settings.trusted(session, signal),
+    signal,
+  });
+  const settingsPlaceOf = (session: Session) => ({ home: options.home, projectDir: session.cwd });
+  const settingsPreviewOf = async (session: Session, input: SettingsManageInput, signal: AbortSignal) => {
+    const request = settingsRequestOf(input);
+    if (request === undefined) return { ok: false as const, reason: 'SettingsManage set and unset need a key.' };
+    return previewSettingsChange(settingsPlaceOf(session), request, await settingsTermsOf(session, signal));
+  };
+
   return {
+    settingsGuard: async (session, rawInput, signal) => {
+      const input = (isRecord(rawInput) ? rawInput : {}) as SettingsManageInput;
+      const preview = await settingsPreviewOf(session, input, signal);
+      if (!preview.ok) return { kind: 'deny', reason: preview.reason };
+      return { kind: 'ask', summary: preview.summary };
+    },
     load: async (session, currentRunId) => {
       const momongaRoot = path.join(options.home, '.momonga');
       const port: DiagnosticsToolPort = {
+        settingsManagePreview: async (input: SettingsManageInput, signal: AbortSignal): Promise<string | undefined> => {
+          const preview = await settingsPreviewOf(session, input, signal);
+          return preview.ok ? preview.summary : undefined;
+        },
+        settingsManage: async (input: SettingsManageInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
+          try {
+            const terms = await settingsTermsOf(session, signal);
+            const place = settingsPlaceOf(session);
+            if (input.action === 'get') {
+              const snapshot = await readSettingsSnapshot({ ...place, ...terms });
+              return settingsViewOf(snapshot, input.key);
+            }
+            const request = settingsRequestOf(input);
+            if (request === undefined) return { ok: false, output: 'SettingsManage set and unset need a key.' };
+            if (input.dryRun === true) {
+              const preview = await previewSettingsChange(place, request, terms);
+              return preview.ok ? { ok: true, output: `Dry run, nothing written. ${preview.summary}` } : { ok: false, output: preview.reason };
+            }
+            const result = await applySettingsChange(place, request, { ...terms, lock: options.lock });
+            if (!result.ok) return { ok: false, output: result.reason };
+            return { ok: true, output: result.output, ...(result.mutated ? { mutated: true as const } : {}) };
+          } catch (error) {
+            if (error instanceof ConfigError) return { ok: false, output: error.message };
+            throw error;
+          }
+        },
         traceAttest: async (input: TraceAttestInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
           const action = input.action ?? 'attest';
           if (action === 'pubkey') {

@@ -94,6 +94,8 @@ export const CODE_GRAPH_TOOL_NAME = 'CodeGraph';
 
 export const ORACLE_CHECK_TOOL_NAME = 'OracleCheck';
 
+export const SETTINGS_MANAGE_TOOL_NAME = 'SettingsManage';
+
 export const TOOL_NAMES: readonly string[] = [
   ...BUILTIN_TOOL_NAMES,
   POWERSHELL_TOOL_NAME,
@@ -125,4 +127,5 @@ export const TOOL_NAMES: readonly string[] = [
   ADVISOR_CONSULT_TOOL_NAME,
   CODE_GRAPH_TOOL_NAME,
   ORACLE_CHECK_TOOL_NAME,
+  SETTINGS_MANAGE_TOOL_NAME,
 ];

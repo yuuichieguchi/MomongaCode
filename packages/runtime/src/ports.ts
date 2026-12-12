@@ -201,8 +201,11 @@ export type CodeGraphOraclePort = {
   ): Promise<CodeGraphOracleStopGateResult>;
 };
 
+export type SettingsGuardVerdict = { readonly kind: 'deny'; readonly reason: string } | { readonly kind: 'ask'; readonly summary: string };
+
 export type DiagnosticsPort = {
   load(session: Session, runId: string, signal: AbortSignal): Promise<DiagnosticsSet>;
+  settingsGuard?(session: Session, input: unknown, signal: AbortSignal): Promise<SettingsGuardVerdict>;
 };
 
 export type AgentCatalogPort = { load(session: Session, signal: AbortSignal): Promise<AgentSet> };

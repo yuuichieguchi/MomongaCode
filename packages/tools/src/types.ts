@@ -230,6 +230,7 @@ export type ToolBody<Input> = {
   outputSchema?: Record<string, unknown>;
   server?: string;
   deferByDefault?: boolean;
+  planModePerCall?: true;
   alwaysLoad?: boolean;
   validatorIdentity?: string;
   timeoutMs: number | ((input: Input, limits: ToolLimits) => number);

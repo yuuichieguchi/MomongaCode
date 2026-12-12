@@ -1,7 +1,7 @@
 import type { CommandSyntax, NetworkRequest } from '@momonga/foundation';
 import type { GoverningEnforcement, GoverningFactView, GoverningKind, MemoryKind, MemoryScope, SideEffect, ToolKind } from '@momonga/protocol';
 
-export type PolicyTool = { name: string; policyName?: string; kind: ToolKind } & (
+export type PolicyTool = { name: string; policyName?: string; kind: ToolKind; planModePerCall?: true } & (
   | { sideEffect: 'read_only'; subjectKind?: PermissionSubject['kind'] }
   | { sideEffect: Exclude<SideEffect, 'read_only'>; subjectKind: PermissionSubject['kind'] }
 );

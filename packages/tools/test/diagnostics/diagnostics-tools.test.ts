@@ -18,6 +18,7 @@ import {
   TRACE_ATTEST_TOOL_NAME,
   TRACE_INSPECT_TOOL_NAME,
   WORKTREE_MANAGE_TOOL_NAME,
+  SETTINGS_MANAGE_TOOL_NAME,
 } from '@momonga/protocol';
 import {
   ToolExecutionError,
@@ -55,6 +56,8 @@ const makePort = (): DiagnosticsToolPort => ({
   advisorConsult: vi.fn(async (input) => ({ ok: true, output: `advisor:${input.question}` })),
   codeGraph: vi.fn(async (input) => ({ ok: true, output: `graph:${String(input.sinceHead ?? false)}` })),
   oracleCheck: vi.fn(async (input) => ({ ok: true, output: `oracle:${String(input.sinceHead ?? true)}` })),
+  settingsManage: vi.fn(async (input) => ({ ok: true, output: `settings:${input.action}:${input.key ?? ''}`, ...(input.action === 'get' || input.dryRun === true ? {} : { mutated: true as const }) })),
+  settingsManagePreview: vi.fn(async (input) => `preview:${input.key ?? ''}`),
 });
 
 const stubContext = (cwd: string, extras: Partial<ToolContext> = {}): ToolContext =>
@@ -66,7 +69,7 @@ const stubContext = (cwd: string, extras: Partial<ToolContext> = {}): ToolContex
   }) as unknown as ToolContext;
 
 describe('createDiagnosticsTools', () => {
-  it('registers all 14 MomongaCode native diagnostic, workflow, and verification tools with expected sideEffect classifications', () => {
+  it('registers all 15 MomongaCode native diagnostic, workflow, and verification tools with expected sideEffect classifications', () => {
     const port = makePort();
     const tools = createDiagnosticsTools({ port });
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
@@ -86,6 +89,7 @@ describe('createDiagnosticsTools', () => {
       ADVISOR_CONSULT_TOOL_NAME,
       CODE_GRAPH_TOOL_NAME,
       ORACLE_CHECK_TOOL_NAME,
+      SETTINGS_MANAGE_TOOL_NAME,
     ]);
     expect(byName.get(ORACLE_CHECK_TOOL_NAME)?.sideEffect).toBe('read_only');
     expect(byName.get(SESSION_FORK_TOOL_NAME)?.sideEffect).toBe('write');
@@ -189,6 +193,53 @@ describe('createDiagnosticsTools', () => {
       status: 'failed',
       output: 'status: tampered',
     });
+  });
+});
+
+describe('SettingsManage tool', () => {
+  const settingsTool = (port = makePort()) => createDiagnosticsTools({ port }).find((tool) => tool.name === SETTINGS_MANAGE_TOOL_NAME)!;
+
+  it('is a deferred optional write tool whose plan-mode handling is per call', () => {
+    const tool = settingsTool();
+    expect(tool.sideEffect).toBe('write');
+    expect(tool.tier).toBe('optional');
+    expect(tool.deferByDefault).toBe(true);
+    expect(tool.planModePerCall).toBe(true);
+    expect(tool.output).toBe('harness');
+    expect(tool.subject({ action: 'get' }, {} as never)).toEqual({ kind: 'none', tool: SETTINGS_MANAGE_TOOL_NAME });
+  });
+
+  it('requires a key for unset and a key and value for set', async () => {
+    const tool = settingsTool();
+    await expect(tool.precondition?.({ action: 'set', key: 'tui.theme' }, {} as never)).rejects.toThrow(ToolInputError);
+    await expect(tool.precondition?.({ action: 'set', value: 'dark' }, {} as never)).rejects.toThrow(ToolInputError);
+    await expect(tool.precondition?.({ action: 'unset' }, {} as never)).rejects.toThrow(ToolInputError);
+    await expect(tool.precondition?.({ action: 'set', key: 'tui.sidebar', value: false }, {} as never)).resolves.toBeUndefined();
+    await expect(tool.precondition?.({ action: 'get' }, {} as never)).resolves.toBeUndefined();
+  });
+
+  it('titles each action with the key, value and layer', async () => {
+    const tool = settingsTool();
+    expect(await tool.title({ action: 'get' }, {} as never)).toBe('SettingsManage get');
+    expect(await tool.title({ action: 'set', key: 'tui.theme', value: 'dark' }, {} as never)).toBe('SettingsManage set tui.theme = "dark" (user)');
+    expect(await tool.title({ action: 'unset', key: 'tui.theme', layer: 'local', dryRun: true }, {} as never)).toBe('SettingsManage unset tui.theme (local) (dry-run)');
+  });
+
+  it('shows the previewed change in the approval of a real write only', async () => {
+    const port = makePort();
+    const tool = settingsTool(port);
+    const ctx = { signal: new AbortController().signal } as never;
+    expect(await tool.approval?.({ action: 'set', key: 'tui.theme', value: 'dark' }, ctx)).toEqual({ effect: 'preview:tui.theme' });
+    expect(await tool.approval?.({ action: 'get', key: 'tui.theme' }, ctx)).toEqual({});
+    expect(await tool.approval?.({ action: 'set', key: 'tui.theme', value: 'dark', dryRun: true }, ctx)).toEqual({});
+    expect(port.settingsManagePreview).toHaveBeenCalledTimes(1);
+  });
+
+  it('delegates execution to the port and forwards the mutated flag only for a real write', async () => {
+    const tool = settingsTool();
+    const ctx = stubContext('/work');
+    expect(await tool.execute({ action: 'get', key: 'tui.theme' }, ctx, undefined)).toEqual({ status: 'completed', output: 'settings:get:tui.theme' });
+    expect(await tool.execute({ action: 'set', key: 'tui.theme', value: 'dark' }, ctx, undefined)).toEqual({ status: 'completed', output: 'settings:set:tui.theme', mutated: true });
   });
 });
 

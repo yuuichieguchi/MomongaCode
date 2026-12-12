@@ -6,7 +6,7 @@ import { Text, useApp, useStdout } from 'ink';
 import { createKeyedSerializer } from '@momonga/foundation';
 import { addPlanModel, editModelsSettings } from '@momonga/config';
 import type { ResolvedConnection } from '@momonga/config';
-import { DEFAULT_PERMISSION_MODE, LOCAL_SERVER_CANDIDATES, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, PROVIDER_RATE_LIMITED_CODE, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isChainCapabilities, isConversationCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
+import { DEFAULT_PERMISSION_MODE, LOCAL_SERVER_CANDIDATES, PLAN_NOT_ELIGIBLE_CODE, PLAN_USE_NOT_ENABLED_CODE, PROVIDER_RATE_LIMITED_CODE, SETTINGS_MANAGE_TOOL_NAME, SIGN_IN_REQUIRED_CODE, USAGE_LIMIT_CODES, USAGE_PAUSED_CODE, agentReadiness, autoModeNotice, displayMapOf, escapeTerminalLine, isChainCapabilities, isConversationCapabilities, isOpaqueEvent, messageOf, PLAN_DISABLED_STATE } from '@momonga/protocol';
 import { agentViewWithFact, answersRequest, canDoJob, modelJobRefusal, modelRequestRefusal } from '@momonga/protocol';
 import type { AgentAccountView, AgentProfileView, AgentSessionView, CarriedScreen, SessionScreen, ModelJob, OutputStyle, ReasoningEffort, ChainCapabilities, DetectedLocalServer, ImageAttachment, InboxDelivery, InboxRowView, MemoryJudgementView, MomongaModelEntry, PermissionMode, PlanAccountRef, PlanAccountsResponse, PlanProfileView } from '@momonga/protocol';
 import { listingViewsOf } from '../client/gateway-client.ts';
@@ -148,6 +148,7 @@ import type { KeyEvent, MouseEvent, TerminalEvent } from './terminal/events.ts';
 import type { ScreenMode } from './terminal/modes.ts';
 import { NEWLINE_HINT } from './terminal/negotiation.ts';
 import { UNSTORED_TUI_SETTINGS, useAttention } from './screen/notify.ts';
+import { effectiveTuiOf } from './live-tui-settings.ts';
 import type { AttentionTerminal, WaitingNotice } from './screen/notify.ts';
 import { approvalHeading, approvalWording, elicitationHeading, trustHeading } from './screen/prompt-panel.tsx';
 import type { NotifyMode, TuiSettingsPort } from './screen/notify.ts';
@@ -414,6 +415,8 @@ export function App(props: AppProps) {
   const [previewedTheme, setPreviewedTheme] = useState<ThemeId | undefined>(undefined);
   const [notify, setNotify] = useState<NotifyMode>(tuiSettings.initial.notify);
   const [copyOnSelect, setCopyOnSelect] = useState<boolean>(props.copyOnSelect ?? tuiSettings.initial.copyOnSelect);
+  const settingsManageCallsRef = useRef<Set<string>>(new Set());
+  const syncLiveTuiRef = useRef<(() => Promise<void>) | undefined>(undefined);
   applyTheme(previewedTheme ?? theme);
   const [waits] = useState(() =>
     createWaitStore(
@@ -2059,6 +2062,10 @@ export function App(props: AppProps) {
         else if (event.type === 'tool.elicitation.requested') seenPromptIdsRef.current.add(event.inputId);
         const seq = 'seq' in event ? event.seq : undefined;
         firstSeq ??= seq;
+        if (replay === undefined) {
+          if (event.type === 'tool.call' && event.name === SETTINGS_MANAGE_TOOL_NAME) settingsManageCallsRef.current.add(event.callId);
+          else if (event.type === 'tool.completed' && settingsManageCallsRef.current.delete(event.callId) && event.status === 'completed' && event.mutated === true) syncLiveTuiRef.current?.().catch(reportError);
+        }
         const first = firstSeq;
         const handing = handOver;
         handOver = undefined;
@@ -3350,6 +3357,21 @@ export function App(props: AppProps) {
     sidebarFocusRef.current = entry;
     setSidebarFocus(entry);
   };
+
+  const syncLiveTui = useEffectEvent(async (): Promise<void> => {
+    const next = effectiveTuiOf(await backend.settings());
+    setTheme(next.theme);
+    setNotify(next.notify);
+    if (props.copyOnSelect === undefined) setCopyOnSelect(next.copyOnSelect);
+    suggestionsOnRef.current = next.promptSuggestions;
+    setSuggestionsOnState(next.promptSuggestions);
+    if (!next.promptSuggestions) dropSuggestion();
+    sidebarOnRef.current = next.sidebar;
+    setSidebarOn(next.sidebar);
+    if (!next.sidebar) focusSidebar(undefined);
+    waits.update((state) => ({ ...state, a11y: { screenReader: next.screenReader, reducedMotion: next.reducedMotion } }));
+  });
+  syncLiveTuiRef.current = syncLiveTui;
 
   const sidebarFactsNow = (): SidebarFacts => ({ ...sidebarFactsRef.current, scroll: sidebarScrollRef.current });
 

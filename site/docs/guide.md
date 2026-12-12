@@ -486,8 +486,9 @@ You do not need to memorize slash commands to use MomongaCode's verification and
 | *"Check the latest run's trace spans and execution ledger"* | `TraceInspect` | `/trace`, `/trace verify` | Read-only (auto-allowed) |
 | *"Show token spend, USD cost, and prompt-cache hit rate"* | `CostInspect` | `/cost --breakdown` | Read-only (auto-allowed) |
 | *"Verify memory authority chains and HMAC seals"* | `MemoryVerify` | `/memory verify` | Read-only (auto-allowed) |
+| *"Switch the theme to dark"* / *"What is my bash timeout setting?"* | `SettingsManage` | `/config` | Reading a setting and `dryRun` previews are auto-allowed (secrets hidden); every change always needs your approval, shows the file and the before and after values, and is refused in `plan` mode, in subagents and in non-interactive runs |
 
-Authority-changing actions (`/permissions`, `/trust`, `/config`, `/login`, `/hooks`, `/mcp`, `/memory review`, `/sessions approve`, and `/mode` escalation) stay strictly human-only and are never exposed as AI tools.
+Authority-changing actions (`/permissions`, `/trust`, `/config`, `/login`, `/hooks`, `/mcp`, `/memory review`, `/sessions approve`, and `/mode` escalation) stay strictly human-only and are never exposed as AI tools. `SettingsManage` changes only preferences and tuning such as `tui.theme`, `output.style`, `context.*`, `tools.bash.*` and `memory.*`; it refuses the security and authority settings (`permissions`, `sandbox`, `security`, `hooks`, `mcpServers`, `env`, `credentials`, `network`, `models.connections` and the like), which you change yourself in `/config`.
 
 **Slash and shell commands:**
 
@@ -638,6 +639,18 @@ Read-only previews (`dryRun: true`) and status inspections run automatically; wr
 
   ```text
   Show a token and USD cost breakdown for this session—including prompt-cache hit rate—and verify the latest run's execution ledger.
+  ```
+
+#### 6. Read and change preferences in plain language (`SettingsManage`)
+
+Reading a setting and `dryRun` previews run automatically with secrets hidden; every change shows the file and the before and after values and waits for your approval:
+
+  ```text
+  Use SettingsManage to show my tools.bash.defaultTimeoutMs, then preview raising it to 600000 with dryRun before saving it.
+  ```
+
+  ```text
+  Use SettingsManage to switch the theme to dark and turn the sidebar off.
   ```
 
 ## 6. Configuration

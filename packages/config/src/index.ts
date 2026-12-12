@@ -48,8 +48,23 @@ export { credentialNamesOf, forgeCredentialNamesOf, isCredentialEnvName, stripCr
 export type { CredentialNaming, CredentialRules } from './credential-env.ts';
 export { loadSettings } from './load-settings.ts';
 export { DEFAULT_WEB_SEARCH_PROVIDER, MODEL_ROLES, TUI_NOTIFY_MODES, TUI_SCREEN_MODES, TUI_THEMES, WEB_SEARCH_PROVIDERS } from './settings-schema.ts';
-export { editSettings, honouredPartOf, readSettingsSnapshot } from './edit-settings.ts';
-export type { EditSettingsOptions, EditSettingsResult, SettingsShadow, SettingsLayer, SettingsLayerView, SettingsOperation, SettingsPath, SettingsPlace, SettingsSnapshot, SettingsSnapshotRequest } from './edit-settings.ts';
+export { editSettings, honouredPartOf, previewSettingsEdit, readSettingsSnapshot } from './edit-settings.ts';
+export type { EditSettingsOptions, EditSettingsResult, PreviewSettingsOptions, SettingsEditPreview, SettingsShadow, SettingsLayer, SettingsLayerView, SettingsOperation, SettingsPath, SettingsPlace, SettingsSnapshot, SettingsSnapshotRequest } from './edit-settings.ts';
+export {
+  AI_EDITABLE_SETTINGS_KEYS,
+  REDACTED_SETTING,
+  applySettingsChange,
+  classifySettingKey,
+  isUserOnlySettingKey,
+  previewSettingsChange,
+  redactSettingsDocument,
+  redactSettingsValue,
+  schemaAtSettingPath,
+  settingAppliesText,
+  settingPathOf,
+  settingsViewOf,
+} from './settings-manage.ts';
+export type { SettingKeyClass, SettingsChangePreview, SettingsChangeRequest, SettingsChangeResult, SettingsViewResult } from './settings-manage.ts';
 export { writeTuiSetting } from './tui-settings.ts';
 export { writeMemoryAutoReview } from './memory-auto-review.ts';
 export { defaultOutputSettings, mergeOutputSettings, writeOutputStyleSetting } from './output-settings.ts';

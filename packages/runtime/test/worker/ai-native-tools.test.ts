@@ -98,6 +98,7 @@ const createStubDiagnosticsPort = (): { port: DiagnosticsPort; calls: string[] }
       calls.push(`OracleCheck:sinceHead=${String(input.sinceHead !== false)}`);
       return { ok: true, output: 'oracle summary' };
     },
+    settingsManage: async () => ({ ok: true, output: 'settings summary' }),
   };
   return {
     calls,

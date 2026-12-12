@@ -1044,6 +1044,8 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       helperSelf,
       tmpdir: tmpdir(),
       env: minimalChildEnv(process.env),
+      layoutEnv: process.env,
+      planProfiles,
       sandboxKind: readSandboxKind,
       sandboxConfig: () => {
         const snap = settingsComposition.takeUserSnapshot();

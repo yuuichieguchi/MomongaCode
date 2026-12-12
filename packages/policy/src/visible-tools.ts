@@ -9,7 +9,7 @@ export const policyNameOf = (tool: PolicyTool): string => tool.policyName ?? too
 export type VisibleToolsOptions = { mode: PermissionMode; rules: PermissionRule[] };
 
 export const planModeRefuses = (tool: PolicyTool): boolean =>
-  tool.sideEffect !== 'read_only' && tool.subjectKind !== 'command' && tool.subjectKind !== 'governance';
+  tool.sideEffect !== 'read_only' && tool.subjectKind !== 'command' && tool.subjectKind !== 'governance' && tool.planModePerCall !== true;
 
 export const modelVisibleTools = (tools: PolicyTool[], { mode, rules }: VisibleToolsOptions): PolicyTool[] => {
   const blanketDenies = rules.filter((rule) => rule.effect === 'deny' && rule.specifier === undefined);

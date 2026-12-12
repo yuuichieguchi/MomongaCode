@@ -369,6 +369,7 @@ export type {
   PolicyVerifyInput,
   SandboxCheckInput,
   SessionForkInput,
+  SettingsManageInput,
   SkillEvolveInput,
   SkillInspectInput,
   TraceAttestInput,

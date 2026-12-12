@@ -1,4 +1,4 @@
-import { defaultSecuritySettings, settingsLayerOfRule } from '@momonga/config';
+import { classifySettingKey, defaultSecuritySettings, isUserOnlySettingKey, settingPathOf, settingsLayerOfRule } from '@momonga/config';
 import { PinnedOverflowError, formatToolOutput, formattedHeader, outlineSourceFile, readersOffered } from '@momonga/context';
 import { canonicalJson, hostPaths, isRecord, unixSocketPolicyOf, parseBoundedJson, spanValueOfJsonText } from '@momonga/foundation';
 import {
@@ -10,6 +10,7 @@ import {
   COMPUTER_VERIFY_TOOL_NAME,
   MCP_INSPECT_TOOL_NAME,
   SESSION_FORK_TOOL_NAME,
+  SETTINGS_MANAGE_TOOL_NAME,
   SKILL_EVOLVE_TOOL_NAME,
   TRACE_ATTEST_TOOL_NAME,
   WORKTREE_MANAGE_TOOL_NAME,
@@ -542,6 +543,30 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       const action = typeof raw['action'] === 'string' ? raw['action'] : 'list';
       if (action === 'list') return { kind: 'allow', overrideModeAsk: true };
       return { kind: 'ask', humanOnly: true, reason: `Git worktree ${action} requires human approval` };
+    }
+    if (guardInput.tool.name === SETTINGS_MANAGE_TOOL_NAME) {
+      const raw = isRecord(guardInput.input) ? guardInput.input : {};
+      const action = typeof raw['action'] === 'string' ? raw['action'] : 'get';
+      if (action === 'get' || raw['dryRun'] === true) return { kind: 'allow', overrideModeAsk: true };
+      if (session.permissionMode === 'plan') {
+        return { kind: 'deny', source: 'mode', reason: `plan mode only allows read-only operations; SettingsManage "${action}" requires leaving plan mode (or set dryRun: true to preview).` };
+      }
+      if (!interactive || run.parentRunId !== null) {
+        return { kind: 'deny', source: 'mode', reason: 'Modifying settings with SettingsManage requires an interactive root session so a person can approve the exact change.' };
+      }
+      if (options.diagnostics?.settingsGuard !== undefined) {
+        const verdict = await options.diagnostics.settingsGuard(session, raw, ctx.control.signal);
+        if (verdict.kind === 'deny') return { kind: 'deny', source: 'setting', reason: verdict.reason };
+        return { kind: 'ask', humanOnly: true, reason: verdict.summary };
+      }
+      const key = typeof raw['key'] === 'string' ? raw['key'].trim() : '';
+      const layer = typeof raw['layer'] === 'string' ? raw['layer'] : 'user';
+      if (settingPathOf(key) === undefined || classifySettingKey(key) !== 'editable') {
+        return { kind: 'deny', source: 'setting', reason: `"${key}" cannot be changed by an AI tool; only a person can change it with /config.` };
+      }
+      if (layer === 'project' && !trusted) return { kind: 'deny', source: 'setting', reason: 'This project folder is not trusted, so project settings cannot be written.' };
+      if (layer !== 'user' && isUserOnlySettingKey(key)) return { kind: 'deny', source: 'setting', reason: `"${key}" is only honored in user settings; use layer "user".` };
+      return { kind: 'ask', humanOnly: true, reason: `Changing setting "${key}" requires human approval.` };
     }
     if (guardInput.tool.name === MCP_INSPECT_TOOL_NAME) {
       const raw = isRecord(guardInput.input) ? guardInput.input : {};
