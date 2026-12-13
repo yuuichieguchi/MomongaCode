@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { TOOL_OUTPUT_TAG, tokensForText } from '@momonga/protocol';
+import type { FakeTimers } from './fake-timers.ts';
 import { fmSchemaRefusalOf, fmToolsRefusalOf } from './fm-schema-decoding.ts';
 import { REAL_PROCESS_TEST_TIMEOUT_MS } from './test-support.ts';
 import { waitForFile } from './wait-for.ts';
@@ -35,6 +36,7 @@ export interface FakeChatCompletionsOptions {
   rateLimitSizedImages?: { count: number; retryAfter: string };
   guardrailTrigger?: string;
   latencyMs?: number;
+  timers?: Pick<FakeTimers, 'setTimeout' | 'clearTimeout'>;
   holdFirstUntilFile?: string;
   reasoning?: { tokens: number; effort: 'honoured' | 'ignored' | 'rejected'; reportsUsage?: boolean; field?: 'reasoning_content' | 'reasoning' };
   parallelToolCalls?: boolean;
@@ -333,6 +335,25 @@ export const startFakeChatCompletions = async (
   const failConstrainedSamples = options.failConstrainedSamples ?? [];
   const stallNativeSamples = options.stallNativeSamples ?? [];
   const stallMs = options.stallMs ?? 2000;
+  const waitDelay = (ms: number, signal: AbortSignal): Promise<void> => {
+    const timers = options.timers;
+    if (timers === undefined) return delay(ms, undefined, { signal });
+    return new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      const onAbort = (): void => {
+        timers.clearTimeout(handle);
+        reject(signal.reason);
+      };
+      const handle = timers.setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  };
   const nativeValidity = options.nativeValidity ?? 1;
   const constrainedValidity = options.constrainedValidity ?? 1;
   const unsupportedKeywords = options.unsupportedKeywords ?? [];
@@ -662,7 +683,7 @@ export const startFakeChatCompletions = async (
     if (reply.kind === 'stream' && reply.delayMs !== undefined && reply.delayMs > 0) {
       const disconnected = new AbortController();
       response.once('close', () => disconnected.abort());
-      await delay(reply.delayMs, undefined, { signal: disconnected.signal }).catch(() => undefined);
+      await waitDelay(reply.delayMs, disconnected.signal).catch(() => undefined);
       if (response.destroyed || disconnected.signal.aborted) return;
     }
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -697,11 +718,11 @@ export const startFakeChatCompletions = async (
 
   const handleCompletion = async (body: Json, response: http.ServerResponse, signal: AbortSignal): Promise<void> => {
     validateCompletionRequest(body);
-    if (latencyMs > 0) await delay(latencyMs, undefined, { signal });
+    if (latencyMs > 0) await waitDelay(latencyMs, signal);
     if (options.holdFirstUntilFile !== undefined && completionCount === 0) await untilFileExists(options.holdFirstUntilFile, signal);
     completionCount += 1;
     const out = complete(body);
-    if (out.delayMs !== undefined) await delay(out.delayMs, undefined, { signal });
+    if (out.delayMs !== undefined) await waitDelay(out.delayMs, signal);
     const id = `chatcmpl-fake-${completionCount}`;
     if (body['stream'] === true || (options.wire === 'fm' && body['stream'] !== false)) {
       writeStream(response, body, out, id);

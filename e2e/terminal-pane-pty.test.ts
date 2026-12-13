@@ -220,9 +220,21 @@ describe('the terminal pane through a pty', () => {
     const { home } = await prepare();
     const pty = await startTui(home);
     await pty.type('/tui scrollback');
-    await pty.key('enter', { until: [{ lacks: '/tui scrollback', in: 'input' }, { lacks: SIDEBAR_SESSIONS_HEADING }] });
+    await pty.key('enter', {
+      until: [
+        { lacks: '/tui scrollback', in: 'input' },
+        { lacks: SIDEBAR_SESSIONS_HEADING },
+        { shows: 'screen: scrollback', in: 'transcript' },
+        { shows: '◇ manual', in: 'input' },
+      ],
+    });
     await pty.type('/terminal');
-    const refused = await pty.key('enter', { until: wrapped(TERMINAL_NEEDS_FULLSCREEN) });
+    const refused = await pty.key('enter', {
+      until: [
+        { shows: wrapped(TERMINAL_NEEDS_FULLSCREEN), in: 'transcript' },
+        { shows: '◇ manual', in: 'input' },
+      ],
+    });
     expect(refused.region('screen').join('\n')).not.toMatch(wrapped(TERMINAL_RULES_NOTICE));
     await exitTui(pty);
 
@@ -347,12 +359,25 @@ describe('the terminal pane through a pty', () => {
     const pids = await panePids(home, pty);
     await runInPane(pty, 'echo m$((7+8))', outputRow('m15'));
     await pty.press(['ctrlX', 't', '/tui scrollback'], { until: { shows: '/tui scrollback', in: 'input' } });
-    await pty.key('enter', { until: [{ lacks: outputRow('m15') }, paneGone(pids), { lacks: SIDEBAR_SESSIONS_HEADING }] });
+    await pty.key('enter', {
+      until: [
+        { lacks: outputRow('m15') },
+        paneGone(pids),
+        { lacks: SIDEBAR_SESSIONS_HEADING },
+        { shows: 'screen: scrollback', in: 'transcript' },
+        { shows: '◇ manual', in: 'input' },
+      ],
+    });
     expect(pids.every((pid) => processRunning(pid))).toBe(true);
     await pty.type('hello draft');
     await pty.key('ctrlC', { until: { lacks: 'hello draft', in: 'input' } });
     await pty.type('/terminal');
-    await pty.key('enter', { until: wrapped(TERMINAL_NEEDS_FULLSCREEN) });
+    await pty.key('enter', {
+      until: [
+        { shows: wrapped(TERMINAL_NEEDS_FULLSCREEN), in: 'transcript' },
+        { shows: '◇ manual', in: 'input' },
+      ],
+    });
     await pty.type('/tui fullscreen');
     await pty.key('enter', { until: { shows: outputRow('m15'), in: 'terminal' } });
     const unfocused = await pty.type('typed after the return');
