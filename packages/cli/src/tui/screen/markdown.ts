@@ -3,7 +3,7 @@ import type { FileLinks } from './file-links.ts';
 import { highlightCode } from './highlight.ts';
 import type { CodeSpan } from './highlight.ts';
 import type { StyleToken } from './tokens.ts';
-import { cutToWidth, displayWidth, inertText, parseWebUrl, wrapLine } from './wrap.ts';
+import { cutToWidth, displayWidth, edgeRow, inertText, parseWebUrl, wrapLine } from './wrap.ts';
 import type { CodeCopyAction, Link, Row, RowFill, Span } from './wrap.ts';
 
 export const MARKDOWN_UNIT_BYTES = 16 * 1024;
@@ -13,6 +13,7 @@ export const HIGHLIGHT_MAX_BYTES = 64 * 1024;
 const INLINE_NESTING_MAX = 8;
 const WIDEST_GRAPHEME_COLUMNS = 2;
 const CODE_INDENT = '  ';
+const CODE_RIGHT_PADDING = 2;
 const CODE_BLOCK_INDENT = 4;
 const CODE_FILL_SURFACE = 'surface.card' as const;
 export const CODE_COPY_LABEL = '[Copy]';
@@ -480,6 +481,10 @@ const languageRows = (info: string, width: number): Row[] => {
 const withCodeFill = (rows: readonly Row[], width: number, filled: boolean): Row[] =>
   !filled || width <= 0 ? [...rows] : rows.map((row): Row => ({ ...row, fills: [{ surface: CODE_FILL_SURFACE, from: 0, to: width }] }));
 
+const codeBodyWidth = (width: number, filled: boolean): number => (filled && width >= 6 ? width - CODE_RIGHT_PADDING : width);
+
+const codeEdgeRow = (side: 'top' | 'bottom', width: number): Row => edgeRow(side, { surface: CODE_FILL_SURFACE, from: 0, to: width });
+
 const codeHeaderRows = (info: string, width: number, copyText: string | undefined, filled: boolean): Row[] => {
   const [language = ''] = info.split(SPACE);
   if (copyText === undefined || width < CODE_COPY_WIDTH) {
@@ -744,14 +749,17 @@ const blockAt = (look: Look, index: number, state: BlockState, page: Page): Bloc
     if (quote > 0) return quoteBlock(look, index, quote, OUTSIDE, page);
   }
   const fence = fenceOf(line);
-  if (state.fence !== undefined) return fence !== undefined && closes(fence, state.fence) ? one([], { ...state, fence: undefined, code: undefined }) : one(withCodeFill(codeRows(line, width, 'code'), width, page.filled), state);
+  if (state.fence !== undefined) return fence !== undefined && closes(fence, state.fence) ? one([], { ...state, fence: undefined, code: undefined }) : one(withCodeFill(codeRows(line, codeBodyWidth(width, page.filled), 'code'), width, page.filled), state);
   if (state.records !== undefined) return isTableRow(line) ? one(recordAt(line, state.records, page), state) : blockAt(look, index, { ...state, records: undefined }, page);
   if (line.trim() === '') return one([EMPTY_ROW], { ...state, paragraph: 'none' });
   if (overUnit(line)) return one(wrapLine(line, width, { links: false }), OUTSIDE);
   const indent = indentOf(line);
   const inside = state.list !== undefined && indent >= state.list;
   const list = inside ? state.list : undefined;
-  if (fence !== undefined) return one(withCodeFill(languageRows(fence.info, width), width, page.filled), { ...OUTSIDE, list, fence });
+  if (fence !== undefined) {
+    const opened = withCodeFill(languageRows(fence.info, width), width, page.filled);
+    return one(page.filled && width > 0 ? [codeEdgeRow('top', width), ...opened] : opened, { ...OUTSIDE, list, fence });
+  }
   const item = LIST_ITEM.exec(line);
   const codeFrom = (list ?? 0) + CODE_BLOCK_INDENT;
   if (indent >= codeFrom && state.paragraph === 'none' && (item === null || state.list === undefined)) return one(codeRows(line.slice(codeFrom), width, 'code'), { ...OUTSIDE, list });
@@ -813,17 +821,20 @@ export const parseMarkdown = (text: string, from: ParsePoint, width: number, rea
   let taken = 0;
   const finishCodeBlock = (code: CodeBlock, to: number): void => {
     const inside = insideQuote(page, code.quote);
+    const bodyWidth = codeBodyWidth(inside.width, page.filled);
     const rawCode = rawCodeOf(text, code.from, to, code.quote);
     const codeLines = codeLinesOf(text, code.from, to, code.quote);
     const copyText = page.codeCopyButton && rawCode.length > 0 ? rawCode : undefined;
-    const coloured = blockRowsOf(codeLines, code.language, inside.width);
-    if (coloured === undefined && copyText === undefined) return;
-    const body = withCodeFill(coloured ?? codeLines.flatMap((line) => codeRows(line, inside.width, 'code')), inside.width, page.filled);
+    const coloured = blockRowsOf(codeLines, code.language, bodyWidth);
+    if (coloured === undefined && copyText === undefined && !page.filled) return;
+    const body = withCodeFill(coloured ?? codeLines.flatMap((line) => codeRows(line, bodyWidth, 'code')), inside.width, page.filled);
     const header = codeHeaderRows(code.language, inside.width, copyText, page.filled);
+    const inner = [...header, ...body];
+    const framed = page.filled && inside.width > 0 && inner.length > 0 ? [codeEdgeRow('top', inside.width), ...inner, codeEdgeRow('bottom', inside.width)] : inner;
     const dropped = Math.min(code.rows, rows.length);
     rows.length -= dropped;
     retract += code.rows - dropped;
-    for (const row of prefixedRows([...header, ...body], QUOTE_GUTTER.repeat(code.quote))) rows.push(row);
+    for (const row of prefixedRows(framed, QUOTE_GUTTER.repeat(code.quote))) rows.push(row);
   };
   const nextBlockState = (before: BlockState, block: Block): BlockState => {
     const after = block.state;

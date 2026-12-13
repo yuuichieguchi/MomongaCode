@@ -65,10 +65,11 @@ describe('extractCodeBlocks', () => {
 });
 
 describe('fenced code block background fill and [Copy] header', () => {
-  it('adds [Copy] header and surface.card fill on fenced code blocks when enabled', () => {
+  it('adds rounded top/bottom edges, [Copy] header, and surface.card fill on fenced code blocks when enabled', () => {
     const rows = markdownRowsWith('```bash\nnpm run build\n```', 40, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: true });
-    expect(rows).toHaveLength(2);
-    const [header, body] = rows;
+    expect(rows).toHaveLength(4);
+    const [topEdge, header, body, bottomEdge] = rows;
+    expect(topEdge).toEqual({ text: '', spans: [], wrapped: false, prefixCols: 0, kind: 'edge', edge: 'top', fills: [{ surface: 'surface.card', from: 0, to: 40 }] });
     expect(header?.kind).toBe('label');
     expect(header?.text.endsWith(CODE_COPY_LABEL)).toBe(true);
     expect(header?.text.startsWith('  bash ')).toBe(true);
@@ -80,9 +81,19 @@ describe('fenced code block background fill and [Copy] header', () => {
     });
     expect(header?.fills).toEqual([{ surface: 'surface.card', from: 0, to: 40 }]);
     expect(body?.fills).toEqual([{ surface: 'surface.card', from: 0, to: 40 }]);
+    expect(bottomEdge).toEqual({ text: '', spans: [], wrapped: false, prefixCols: 0, kind: 'edge', edge: 'bottom', fills: [{ surface: 'surface.card', from: 0, to: 40 }] });
   });
 
-  it('shows [Copy] header even when no language tag is present, and omits both fill and [Copy] when disabled', () => {
+  it('adds rounded edges around filled blocks even when codeCopyButton is false and omits both when filled is false', () => {
+    const filledNoBtn = markdownRowsWith('```\necho hi\n```', 30, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: false });
+    expect(filledNoBtn).toHaveLength(3);
+    expect(filledNoBtn[0]?.kind).toBe('edge');
+    expect(filledNoBtn[0]?.edge).toBe('top');
+    expect(filledNoBtn[1]?.text).toBe('  echo hi');
+    expect(filledNoBtn[1]?.copyButton).toBeUndefined();
+    expect(filledNoBtn[2]?.kind).toBe('edge');
+    expect(filledNoBtn[2]?.edge).toBe('bottom');
+
     const withCopy = markdownRowsWith('```\necho 1\n```', 30, { tables: 'grid', files: NO_FILE_LINKS, filled: false, codeCopyButton: true });
     expect(withCopy).toHaveLength(2);
     expect(withCopy[0]?.kind).toBe('label');
@@ -95,38 +106,55 @@ describe('fenced code block background fill and [Copy] header', () => {
     expect(plain[0]?.copyButton).toBeUndefined();
   });
 
-  it('does not fill or add [Copy] to 4-space indented code blocks or empty fenced blocks', () => {
-    const rows = markdownRowsWith('```ts\n```\n\n    const indented = 1;', 40, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: true });
+  it('does not fill or add [Copy] to 4-space indented code blocks or orphan edges on empty anonymous blocks', () => {
+    const rows = markdownRowsWith('```\n```\n\n    const indented = 1;', 40, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: true });
     expect(rows.some((row) => row.copyButton !== undefined)).toBe(false);
+    expect(rows.some((row) => row.kind === 'edge')).toBe(false);
     const indented = rows.find((row) => row.text.includes('indented'));
     expect(indented?.fills).toBeUndefined();
+
+    const labelledEmpty = markdownRowsWith('```ts\n```', 40, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: true });
+    expect(labelledEmpty.map((row) => row.kind)).toEqual(['edge', 'label', 'edge']);
+    expect(labelledEmpty[1]?.text).toBe('  ts');
+    expect(labelledEmpty[1]?.copyButton).toBeUndefined();
   });
 
-  it('shifts fills and copyButton after the quote gutter inside blockquotes and keeps trailing paragraph after quote-terminated fence', () => {
+  it('shifts edges, fills, and copyButton after the quote gutter inside blockquotes and keeps trailing paragraph after quote-terminated fence', () => {
     const rows = markdownRowsWith('> ```ts\n> const a = 1;\nAfter quote', 40, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: true });
-    const [header, body, after] = rows;
+    const [topEdge, header, body, bottomEdge, after] = rows;
+    expect(topEdge?.kind).toBe('edge');
+    expect(topEdge?.edge).toBe('top');
+    expect(topEdge?.text).toBe('│ ');
+    expect(topEdge?.fills).toEqual([{ surface: 'surface.card', from: 2, to: 40 }]);
     expect(header?.text.startsWith('│   ts ')).toBe(true);
     expect(header?.copyButton).toBeDefined();
     expect(header?.text.slice(header.copyButton?.start, header.copyButton?.end)).toBe(CODE_COPY_LABEL);
     expect(header?.copyButton?.text).toBe('const a = 1;');
     expect(header?.fills).toEqual([{ surface: 'surface.card', from: 2, to: 40 }]);
     expect(body?.fills).toEqual([{ surface: 'surface.card', from: 2, to: 40 }]);
+    expect(bottomEdge?.kind).toBe('edge');
+    expect(bottomEdge?.edge).toBe('bottom');
+    expect(bottomEdge?.text).toBe('│ ');
+    expect(bottomEdge?.fills).toEqual([{ surface: 'surface.card', from: 2, to: 40 }]);
     expect(after?.text).toBe('After quote');
     expect(after?.fills).toBeUndefined();
   });
 
-  it('truncates long language names at narrow widths, hides [Copy] below width 6, and never exceeds width', () => {
+  it('truncates long language names at narrow widths, wraps body with right padding, hides [Copy] below width 6, and never exceeds width', () => {
     const narrow14 = markdownRowsWith('```typescript\nx\n```', 14, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: true });
-    expect(narrow14[0]?.text).toBe('  ty… [Copy]');
-    expect(displayWidth(narrow14[0]?.text ?? '')).toBeLessThanOrEqual(14);
-    expect(narrow14[0]?.copyButton?.text).toBe('x');
+    expect(narrow14[1]?.text).toBe('  ty… [Copy]');
+    expect(displayWidth(narrow14[1]?.text ?? '')).toBeLessThanOrEqual(14);
+    expect(narrow14[1]?.copyButton?.text).toBe('x');
+
+    const wrapped = markdownRowsWith('```ts\nconst longVariableName = 123456;\n```', 20, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: true });
+    for (const row of wrapped.slice(2, -1)) expect(displayWidth(row.text)).toBeLessThanOrEqual(18);
 
     const tight6 = markdownRowsWith('```ts\nx\n```', 6, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: true });
-    expect(tight6[0]?.text).toBe('[Copy]');
-    expect(tight6[0]?.copyButton).toEqual({ start: 0, end: 6, text: 'x' });
+    expect(tight6[1]?.text).toBe('[Copy]');
+    expect(tight6[1]?.copyButton).toEqual({ start: 0, end: 6, text: 'x' });
 
     const tooTight5 = markdownRowsWith('```ts\nx\n```', 5, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: true });
-    expect(tooTight5[0]?.copyButton).toBeUndefined();
+    expect(tooTight5[1]?.copyButton).toBeUndefined();
     for (const width of [4, 5, 6, 7, 8, 9, 10, 14]) {
       for (const row of markdownRowsWith('```typescript\nconsole.log(1)\n```', width, { tables: 'grid', files: NO_FILE_LINKS, filled: true, codeCopyButton: true })) {
         expect(displayWidth(row.text)).toBeLessThanOrEqual(width);

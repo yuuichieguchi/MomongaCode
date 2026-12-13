@@ -73,11 +73,20 @@ export function RowText({ row, selected }: RowTextProps) {
   return row.swing === undefined ? <DrawnRowText row={row} selected={selected} /> : <SwingingRowText row={row} swing={row.swing} selected={selected} />;
 }
 
-function EdgeRowText({ fill, side }: { fill: RowFill; side: EdgeSide }) {
+function EdgeRowText({ row, fill, side }: { row: Row; fill: RowFill; side: EdgeSide }) {
   const color = fillOf(fill.surface);
+  const { fills: _fills, ...gutterRow } = row;
+  const gap = Math.max(0, fill.from - displayWidth(row.text));
   return (
     <Text wrap="truncate">
-      {' '.repeat(fill.from)}
+      {row.text === ''
+        ? null
+        : piecesOf(gutterRow, undefined).map((piece, index) => (
+            <Text key={index} {...piece.style}>
+              {piece.text}
+            </Text>
+          ))}
+      {gap > 0 ? ' '.repeat(gap) : null}
       <Text {...(color === undefined ? {} : { color })}>{edgeText(side, fill.to - fill.from)}</Text>
     </Text>
   );
@@ -102,7 +111,7 @@ function DrawnRowText({ row, selected }: RowTextProps) {
   if (row.kind === 'edge') {
     const [fill] = row.fills ?? NO_FILLS;
     if (fill === undefined || row.edge === undefined) throw new Error('an edge row carries its side and its one run');
-    return <EdgeRowText fill={fill} side={row.edge} />;
+    return <EdgeRowText row={row} fill={fill} side={row.edge} />;
   }
   if (row.text === '' && row.fills === undefined) return <Text> </Text>;
   return (

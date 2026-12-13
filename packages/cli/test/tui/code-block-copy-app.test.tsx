@@ -77,12 +77,14 @@ const askAndAnswer = async (app: ModedTerminalApp, text: string, waitForText: st
 };
 
 describe('code block copy button and /copy picker in the real App', () => {
-  it('renders subtle surface.card background on dark and light terminals and highlights only [Copy] on hover', async () => {
+  it('renders rounded top/bottom edges and subtle surface.card background on dark and light terminals and highlights only [Copy] on hover', async () => {
     const dark = await startApp({ backgroundColor: DARK_REPLY });
     const darkLines = await askAndAnswer(dark, '```bash\necho hello\n```', CODE_COPY_LABEL);
     expect(dark.bytes()).toContain(CARD_ON_DARK);
     const headerRow = darkLines.findIndex((line) => line.includes('bash') && line.includes(CODE_COPY_LABEL));
-    expect(headerRow).toBeGreaterThanOrEqual(0);
+    expect(headerRow).toBeGreaterThan(0);
+    expect(darkLines[headerRow - 1]?.trim()).toMatch(/^▗▄+▖$/);
+    expect(darkLines[headerRow + 2]?.trim()).toMatch(/^▝▀+▘$/);
     const btnCol = darkLines[headerRow]?.indexOf(CODE_COPY_LABEL) ?? -1;
     expect(btnCol).toBeGreaterThan(0);
     const mark = dark.bytes().length;
@@ -90,18 +92,33 @@ describe('code block copy button and /copy picker in the real App', () => {
     dark.close();
 
     const light = await startApp({ backgroundColor: LIGHT_REPLY });
-    await askAndAnswer(light, '```bash\necho hello\n```', CODE_COPY_LABEL);
+    const lightLines = await askAndAnswer(light, '```bash\necho hello\n```', CODE_COPY_LABEL);
     expect(light.bytes()).toContain(CARD_ON_LIGHT);
+    const lightHeader = lightLines.findIndex((line) => line.includes('bash') && line.includes(CODE_COPY_LABEL));
+    expect(lightLines[lightHeader - 1]?.trim()).toMatch(/^▗▄+▖$/);
+    expect(lightLines[lightHeader + 2]?.trim()).toMatch(/^▝▀+▘$/);
     light.close();
 
     const outlined = await startApp();
     const outlinedLines = await askAndAnswer(outlined, '```bash\necho hello\n```', CODE_COPY_LABEL);
     const outRow = outlinedLines.findIndex((line) => line.includes('bash') && line.includes(CODE_COPY_LABEL));
+    expect(outlinedLines[outRow - 1]?.trim()).not.toMatch(/^▗▄+▖$/);
+    expect(outlinedLines[outRow + 2]?.trim()).not.toMatch(/^▝▀+▘$/);
     const outLangCol = outlinedLines[outRow]?.indexOf('bash') ?? 0;
     const outBtnCol = outlinedLines[outRow]?.indexOf(CODE_COPY_LABEL) ?? 0;
     await outlined.type(hover(outBtnCol, outRow), () => outlined.inverseAt(outRow, outBtnCol), 'hover highlights [Copy] only');
     expect(outlined.inverseAt(outRow, outLangCol)).toBe(false);
     outlined.close();
+  });
+
+  it('renders quoted filled code blocks with quote gutter before rounded edges', async () => {
+    const app = await startApp({ backgroundColor: DARK_REPLY });
+    const lines = await askAndAnswer(app, '> ```ts\n> const a = 1;\n> ```', CODE_COPY_LABEL);
+    const headerRow = lines.findIndex((line) => line.includes('ts') && line.includes(CODE_COPY_LABEL));
+    expect(headerRow).toBeGreaterThan(0);
+    expect(lines[headerRow - 1]?.trim()).toMatch(/^│ ▗▄+▖$/);
+    expect(lines[headerRow + 2]?.trim()).toMatch(/^│ ▝▀+▘$/);
+    app.close();
   });
 
   it('copies raw unwrapped code on single or rapid double click on [Copy] and excludes header when dragging', async () => {
