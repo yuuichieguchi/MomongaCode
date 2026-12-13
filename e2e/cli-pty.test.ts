@@ -12,6 +12,19 @@ import { E2E_RUN_COMPLETED_BOUND_MS, E2E_SUPERVISOR_CLOSE_BOUND_MS, E2E_TEST_TIM
 
 const wrapped = (text: string): RegExp => new RegExp(text.split(' ').map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'));
 
+const CLASSIFIER_MENU_SETTLED = [
+  { shows: 'Auto-mode classifier', in: 'input' },
+  { shows: "Use the session's model", in: 'input' },
+  { shows: 'esc: go back', in: 'input' },
+] as const;
+
+const classifierConfirmSettled = (target: string) =>
+  [
+    { shows: `Use ${target} for the auto-mode classifier?`, in: 'input' },
+    { shows: '2. Yes', in: 'input' },
+    { shows: 'esc: No', in: 'input' },
+  ] as const;
+
 describe('cli: interactive TUI through a pty', () => {
   it(titleOf('cli-pty-approval'), { timeout: E2E_TEST_TIMEOUT_MS }, async () => {
     const home = await createE2eHome();
@@ -175,9 +188,9 @@ describe('cli: interactive TUI through a pty', () => {
     await pty.key('enter', { until: [{ shows: '◇ auto', in: 'input' }, { shows: wrapped(`auto: classifier ${sessionRef} has not been measured for this version`), in: 'transcript' }] });
 
     await pty.type('/auto-mode');
-    await pty.key('enter', { until: { shows: 'Auto-mode classifier', in: 'input' } });
+    await pty.key('enter', { until: CLASSIFIER_MENU_SETTLED });
     await pty.key('down', { until: { shows: `› 2. ${secondRef}`, in: 'input' } });
-    await pty.key('enter', { until: { shows: `Use ${secondRef} for the auto-mode classifier?`, in: 'input' } });
+    await pty.key('enter', { until: classifierConfirmSettled(secondRef) });
     await pty.key('down', { until: { shows: '› 2. Yes', in: 'input' } });
     const afterSecond = await pty.key('enter', {
       until: [
@@ -192,7 +205,7 @@ describe('cli: interactive TUI through a pty', () => {
     );
 
     await pty.type('/auto-mode');
-    const menu = await pty.key('enter', { until: { shows: 'Auto-mode classifier', in: 'input' } });
+    const menu = await pty.key('enter', { until: CLASSIFIER_MENU_SETTLED });
     await pty.key('down', { until: { shows: `› 2. ${secondRef}`, in: 'input' } });
     if (menu.region('input').join('\n').includes('momonga-guard-small')) {
       await pty.key('down', { until: { shows: '› 3. momonga-guard-small', in: 'input' } });
@@ -201,7 +214,7 @@ describe('cli: interactive TUI through a pty', () => {
     } else {
       await pty.key('down', { until: { shows: "› 3. Use the session's model", in: 'input' } });
     }
-    await pty.key('enter', { until: { shows: "Use the session's model for the auto-mode classifier?", in: 'input' } });
+    await pty.key('enter', { until: classifierConfirmSettled("the session's model") });
     await pty.key('down', { until: { shows: '› 2. Yes', in: 'input' } });
     const afterInherit = await pty.key('enter', {
       until: [
