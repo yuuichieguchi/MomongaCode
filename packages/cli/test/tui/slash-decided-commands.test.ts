@@ -7,7 +7,7 @@ import type { AgentView, SkillView } from '@momonga/protocol';
 import { readSettingsSnapshot } from '@momonga/config';
 import { AGENTS_TITLE, BUILT_IN_LABEL, builtInAgentText } from '../../src/tui/commands/agents.ts';
 import { CREATE_FROM_TEMPLATE_ROW, OPEN_IN_EDITOR_ROW, SKILLS_TITLE } from '../../src/tui/commands/skills.ts';
-import { NOTHING_TO_COPY } from '../../src/tui/commands/copy.ts';
+import { COPY_FULL_RESPONSE_LABEL, COPY_PICKER_TITLE, NOTHING_TO_COPY } from '../../src/tui/commands/copy.ts';
 import { OPEN_AGENTS_FILE_ROW } from '../../src/tui/commands/memory.ts';
 import { ALSO_START_LABEL, MODE_PICKER_TITLE, modeToastText } from '../../src/tui/slash.ts';
 import { contextOf, runSlash } from './slash-context.ts';
@@ -75,19 +75,48 @@ describe('/tui mouse and /tui copy-on-select (design-screens 12.1 rows 2, 3)', (
 
 describe('/copy (N-SCREEN)', () => {
   it('copies the selection through the clipboard routes and shows the toast', async () => {
-    const { context, recorded, backend } = contextOf({ clipboard: { selected: () => ({ kind: 'text', text: 'chosen text' }), lastAnswer: () => 'the answer' } });
+    const { context, recorded, backend } = contextOf({ clipboard: { selected: () => ({ kind: 'text', text: 'chosen text' }), lastAnswer: () => '```bash\necho hi\n```' } });
     await runSlash('copy', '', context);
     expect(backend.calls).toContain('copy:chosen text');
+    expect(recorded.picks).toEqual([]);
     expect(recorded.toasts).toEqual(['Copied 11 characters']);
   });
 
-  it('copies the last answer when nothing is selected, and says so when there is nothing', async () => {
+  it('copies the last answer directly when nothing is selected and there are no non-empty code blocks, and says so when there is nothing', async () => {
     const answered = contextOf({ clipboard: { selected: () => undefined, lastAnswer: () => 'the answer' } });
     await runSlash('copy', '', answered.context);
+    expect(answered.recorded.picks).toEqual([]);
     expect(answered.backend.calls).toContain('copy:the answer');
+    const emptyBlockOnly = contextOf({ clipboard: { selected: () => undefined, lastAnswer: () => '```ts\n```\ndone' } });
+    await runSlash('copy', '', emptyBlockOnly.context);
+    expect(emptyBlockOnly.recorded.picks).toEqual([]);
+    expect(emptyBlockOnly.backend.calls).toContain('copy:```ts\n```\ndone');
     const empty = contextOf();
     await runSlash('copy', '', empty.context);
     expect(empty.recorded.infos).toEqual([NOTHING_TO_COPY]);
+  });
+
+  it('opens a picker for code blocks in the last answer and copies the chosen block or full response', async () => {
+    const answer = ['Intro', '```bash', 'npm run build', 'npm test', '```', 'Then:', '```', 'single', '```'].join('\n');
+    const first = contextOf({ clipboard: { selected: () => undefined, lastAnswer: () => answer } }, {}, { choices: [{ index: 0, alt: false }] });
+    await runSlash('copy', '', first.context);
+    expect(first.recorded.picks[0]?.title).toBe(COPY_PICKER_TITLE);
+    expect(first.recorded.picks[0]?.rows).toEqual([
+      { label: 'bash (2 lines)', value: 'npm run build' },
+      { label: 'code', value: 'single' },
+      { label: COPY_FULL_RESPONSE_LABEL },
+    ]);
+    expect(first.backend.calls).toContain('copy:npm run build\nnpm test');
+    expect(first.recorded.toasts).toEqual(['Copied 22 characters']);
+
+    const full = contextOf({ clipboard: { selected: () => undefined, lastAnswer: () => answer } }, {}, { choices: [{ index: 2, alt: false }] });
+    await runSlash('copy', '', full.context);
+    expect(full.backend.calls).toContain(`copy:${answer}`);
+
+    const cancelled = contextOf({ clipboard: { selected: () => undefined, lastAnswer: () => answer } }, {}, { choices: [undefined] });
+    await runSlash('copy', '', cancelled.context);
+    expect(cancelled.backend.calls.filter((call) => call.startsWith('copy:'))).toEqual([]);
+    expect(cancelled.recorded.toasts).toEqual([]);
   });
 });
 

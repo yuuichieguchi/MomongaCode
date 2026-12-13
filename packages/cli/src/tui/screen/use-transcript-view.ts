@@ -18,7 +18,7 @@ import { clamped, FOLLOWING, moved, sourceOf, VIEWPORT_CONTEXTS, viewportMoveOf,
 import type { Position, ViewportMove, ViewSource, ViewWindow } from './viewport.ts';
 import { isFileUrl } from './file-links.ts';
 import { parseWebUrl } from './wrap.ts';
-import type { Link, LinkKind } from './wrap.ts';
+import type { CodeCopyAction, Link, LinkKind } from './wrap.ts';
 
 export type ViewportKeyFacts = { panelOpen: boolean; menuOpen: boolean; inputEmpty: boolean };
 
@@ -48,6 +48,7 @@ export type TranscriptViewHost = {
   bannerFigure?: boolean;
   filled: boolean;
   hideBannerChrome?: boolean;
+  codeCopyButton?: boolean;
   timers: ScreenTimers;
   partlyHanded(): number | undefined;
   onSelect?(): void;
@@ -65,18 +66,18 @@ type Held = { store: TranscriptStore; epoch: number; position: Position; selecti
 export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState => {
   const { store, terminal, width, allocation, paneRows } = host;
   const height = host.viewport;
-  const { keys, bannerFigure, filled, hideBannerChrome } = host;
+  const { keys, bannerFigure, filled, hideBannerChrome, codeCopyButton } = host;
   const { screenReader, reducedMotion } = host.a11y;
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const { timers } = host;
   const cache = useMemo(
     () =>
       createRowCache(
-        rowRenderersOf({ keys, a11y: { screenReader, reducedMotion }, filled, ...(bannerFigure === undefined ? {} : { bannerFigure }), ...(hideBannerChrome === undefined ? {} : { hideBannerChrome }) }),
+        rowRenderersOf({ keys, a11y: { screenReader, reducedMotion }, filled, codeCopyButton: codeCopyButton === true, ...(bannerFigure === undefined ? {} : { bannerFigure }), ...(hideBannerChrome === undefined ? {} : { hideBannerChrome }) }),
         { defer: (run) => void timers.setTimeout(run, 0), onRows: redraw },
         { keepsFinalRows: () => terminal.state().screen === 'scrollback' },
       ),
-    [keys, screenReader, reducedMotion, bannerFigure, filled, hideBannerChrome, timers, store, terminal],
+    [keys, screenReader, reducedMotion, bannerFigure, filled, hideBannerChrome, codeCopyButton, timers, store, terminal],
   );
   useEffect(() => () => cache.close(), [cache]);
   const lastReprint = useRef(host.reprintGeneration);
@@ -143,6 +144,15 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
     return written === undefined ? undefined : [written[0], written[1]];
   };
 
+  const copyButtonAt = (point: Point): CodeCopyAction | undefined => {
+    const index = source.indexOfId(point.entryId);
+    const row = index === undefined ? undefined : source.rowsOf(source.at(index))[point.rowIndex];
+    const button = row?.copyButton;
+    if (row === undefined || button === undefined) return undefined;
+    const range = indexRangeOf(row, point.col, point.col);
+    return range !== undefined && button.start <= range[0] && range[0] < button.end ? button : undefined;
+  };
+
   const thoughtHeadAt = (point: Point): string | undefined => {
     const index = source.indexOfId(point.entryId);
     const clicked = index === undefined ? undefined : source.at(index).entry;
@@ -156,6 +166,8 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
     const point = pointAt(event);
     if (point === undefined) return undefined;
     if (thoughtHeadAt(point) !== undefined) return { row: hit.row, range: undefined };
+    const copyButton = copyButtonAt(point);
+    if (copyButton !== undefined) return { row: hit.row, range: [copyButton.start, copyButton.end] };
     const link = linkSpanAt(point);
     return link === undefined ? undefined : { row: hit.row, range: link };
   };
@@ -172,6 +184,10 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
       return;
     }
     host.onSelect?.();
+    if (copyButtonAt(point) !== undefined) {
+      change({ selection: undefined, toast: undefined, drag: { anchor: point, selecting: false } });
+      return;
+    }
     const count = clicks(point);
     const selection = count === 1 ? undefined : count === 2 ? wordSelection(source, point) : lineSelection(source, point);
     change({ selection, toast: undefined, drag: { anchor: selection?.anchor ?? point, selecting: selection !== undefined } });
@@ -199,6 +215,11 @@ export const useTranscriptView = (host: TranscriptViewHost): TranscriptViewState
     const thought = thoughtHeadAt(point);
     if (thought !== undefined) {
       toggleThought(store, thought);
+      return;
+    }
+    const copyButton = copyButtonAt(point);
+    if (copyButton !== undefined) {
+      host.copy(copyButton.text).then(say, host.reportError);
       return;
     }
     const link = linkAt(point);

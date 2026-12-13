@@ -8,7 +8,7 @@ import { listingViewsOf } from '../src/client/gateway-client.ts';
 import { isTerminalStatus } from '../src/run/follow.ts';
 import { continuedSessionWithTerminal, locateSession, resolveSession } from '../src/run/resolve-session.ts';
 import type { FollowHandlers, PlanBackend, StartRunOptions, TuiBackend, UserInputBackend } from '../src/tui/backend.ts';
-import type { ClipboardContent } from '../src/tui/screen/clipboard.ts';
+import type { ClipboardContent, CopyOutcome } from '../src/tui/screen/clipboard.ts';
 import type { ReasoningCapability, ReasoningEffort, UserShellRecord } from '@momonga/protocol';
 import type { PlanProfiles } from '@momonga/config';
 import { PLAN_PROFILES, INHERITED_CLASSIFIER, editProjectMandate, writeProjectMcpServer, editSettings, loadUserSettings, projectMandateState, readSettingsSnapshot, settingsWriterPorts } from '@momonga/config';
@@ -198,7 +198,7 @@ export type FakeBackendOptions = {
   settingsPlace?: { home: string; projectDir: string };
   files?: readonly string[];
   clipboard?: ClipboardContent;
-  copyOutcome?: { kind: 'failed'; cause: string };
+  copyOutcome?: CopyOutcome;
   shell?: UserInputBackend['shell'];
   pendingShell?: readonly UserShellRecord[];
   mcpServers?: readonly McpServerView[];

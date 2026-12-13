@@ -16,7 +16,9 @@ export type RowFill = { readonly surface: FillName; readonly from: number; reado
 
 export type EdgeSide = 'top' | 'bottom';
 
-export type Row = { text: string; spans: readonly Span[]; wrapped: boolean; prefixCols: number; links?: readonly Link[]; kind?: 'label' | 'edge'; edge?: EdgeSide; swing?: Row; fills?: readonly RowFill[] };
+export type CodeCopyAction = { readonly start: number; readonly end: number; readonly text: string };
+
+export type Row = { text: string; spans: readonly Span[]; wrapped: boolean; prefixCols: number; links?: readonly Link[]; kind?: 'label' | 'edge'; edge?: EdgeSide; swing?: Row; fills?: readonly RowFill[]; copyButton?: CodeCopyAction };
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -183,6 +185,7 @@ export const behindGutter = (row: Row, gutter: string, gutterSpans: readonly Spa
     spans: [...gutterSpans, ...row.spans.map(([start, end, token]): Span => [start + shift, end + shift, token])],
     prefixCols: displayWidth(gutter) + row.prefixCols,
     ...(row.links === undefined ? {} : { links: row.links.map(([start, end, url, kind]): Link => [start + shift, end + shift, url, kind]) }),
+    ...(row.copyButton === undefined ? {} : { copyButton: { ...row.copyButton, start: row.copyButton.start + shift, end: row.copyButton.end + shift } }),
     fills,
   };
 };

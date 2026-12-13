@@ -279,11 +279,13 @@ const userRows = (entry: Extract<Entry, { kind: 'user' }>, width: number, facts:
 
 const tablesOf = ({ a11y }: RowFacts): TableDrawing => (a11y.screenReader ? 'records' : 'grid');
 
-export const assistantTextRows = (text: string, width: number, facts: RowFacts, files: FileLinks): Row[] => markdownRowsWith(text, width, { tables: tablesOf(facts), files });
+export const assistantTextRows = (text: string, width: number, facts: RowFacts, files: FileLinks): Row[] =>
+  markdownRowsWith(text, width, { tables: tablesOf(facts), files, filled: facts.filled === true, codeCopyButton: facts.codeCopyButton === true });
 
 export type AnswerReading = { references: References; files: FileLinks; settled: boolean; unit: boolean };
 
-export const answerRowsFrom = (text: string, from: ParsePoint, width: number, reading: AnswerReading, facts: RowFacts): Parsed => parseMarkdown(text, from, width, { ...reading, tables: tablesOf(facts) });
+export const answerRowsFrom = (text: string, from: ParsePoint, width: number, reading: AnswerReading, facts: RowFacts): Parsed =>
+  parseMarkdown(text, from, width, { ...reading, tables: tablesOf(facts), filled: facts.filled === true, codeCopyButton: facts.codeCopyButton === true });
 
 export const plainTextRows = (text: string, width: number): Row[] => wrapText(shown(text), width, { links: false });
 

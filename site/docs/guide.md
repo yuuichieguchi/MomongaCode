@@ -342,7 +342,7 @@ The commands you will use most:
 | `/rename [name|--clear]` | Name the active session, or clear its label. |
 | `/sessions` | List live sessions, send asynchronous plain-text messages, set inbound policy, or approve held messages. |
 | `/compact [instructions]` | Run compaction on the session now; the text after the command is what the summary should focus on. |
-| `/copy` | Copy the selected text, or the last answer when nothing is selected. |
+| `/copy` | Copy the selected text, or choose a code block or the full last answer from a picker (in fullscreen mode with mouse enabled, each code block also has a clickable `[Copy]` button). |
 | `/terminal` | Open or focus the terminal pane, a real shell in the session's folder; `/terminal close` ends it (see [Terminal pane](#terminal-pane)). |
 | `/exit` | Leave; a run that is working continues in the daemon. |
 

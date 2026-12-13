@@ -2982,7 +2982,7 @@ export function App(props: AppProps) {
   const lastAnswer = (): string | undefined => {
     for (let index = store.count() - 1; index >= 0; index -= 1) {
       const { entry } = store.at(index);
-      if (entry.kind === 'assistant') return entry.text;
+      if (entry.kind === 'assistant' && !entry.open) return entry.text;
     }
     return undefined;
   };
@@ -4270,6 +4270,11 @@ export function App(props: AppProps) {
     }
   }, [dropUp, fullscreen, inputShown, a11y.screenReader, slashMenu.open, atMenu.open, settingsShown, inspector.shown, toolViewWillShow]);
   const tailPose = useTailWag(!a11y.reducedMotion && !a11y.screenReader && props.reopen === undefined && props.adoption === undefined && loading === undefined && ((figureFits && onlyEntry?.kind === 'banner' && figureDrawn(onlyEntry.banner, transcriptWidth)) || homeFigureShown), timers);
+  const codeCopyButton =
+    fullscreen &&
+    tuiSettings.initial.mouse &&
+    !a11y.screenReader &&
+    (terminalState.negotiation === 'unknown' || terminalState.enabled.includes('mouse'));
   const view = useTranscriptView({
     store: viewed,
     terminal: columnTerminal,
@@ -4293,6 +4298,7 @@ export function App(props: AppProps) {
     bannerFigure: figureFits,
     filled,
     hideBannerChrome: fullscreen && !a11y.screenReader && (phase.kind === 'ready' || phase.kind === 'unconnected' || (phase.kind === 'starting' && panel === undefined)),
+    codeCopyButton,
     timers,
     partlyHanded: () => shownFeed.partlyHanded(),
     reprintGeneration: historyGeneration,
