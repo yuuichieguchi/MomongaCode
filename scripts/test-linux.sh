@@ -4,7 +4,7 @@ if [ "${WITHOUT_SYSTEM_RIPGREP:-}" = 1 ]; then SYSTEM_RIPGREP=; else SYSTEM_RIPG
 apt-get install -y -qq bubblewrap git lsof procps $SYSTEM_RIPGREP tini openssh-client openjdk-17-jre-headless > /dev/null
 apt-get install -y -qq build-essential libcurl4-openssl-dev libssl-dev zlib1g-dev libexpat1-dev xz-utils > /dev/null
 mkdir /opt/git-build
-curl -fsSL https://mirrors.edge.kernel.org/pub/software/scm/git/git-2.54.0.tar.xz | tar -xJ -C /opt/git-build --strip-components=1
+curl -fsSL https://www.kernel.org/pub/software/scm/git/git-2.54.0.tar.xz | tar -xJ -C /opt/git-build --strip-components=1
 make -C /opt/git-build -j"$(nproc)" prefix=/usr NO_GETTEXT=1 NO_TCLTK=1 NO_PERL=1 NO_PYTHON=1 all install > /opt/git-build.log 2>&1
 git --version
 useradd -m dev
