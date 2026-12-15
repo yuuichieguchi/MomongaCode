@@ -1,4 +1,5 @@
 import { api } from '../api.ts';
+import { isImeComposingKey } from '../format.ts';
 import { escapeHtml } from '../markdown.ts';
 import type { ServerInfo } from '../types.ts';
 
@@ -17,7 +18,7 @@ export const openLanModal = async (
   };
 
   const onEscape = (ev: KeyboardEvent): void => {
-    if (ev.key === 'Escape') close();
+    if (!isImeComposingKey(ev) && ev.key === 'Escape') close();
   };
   document.addEventListener('keydown', onEscape);
 

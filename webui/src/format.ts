@@ -1,6 +1,19 @@
 export const TAIL_WAG_FRAMES = 6;
 export const TAIL_WAG_INTERVAL_MS = 300;
 
+export type ImeKeyEventLike = {
+  readonly isComposing?: boolean;
+  readonly key?: string;
+  readonly keyCode?: number;
+};
+
+/** Detect whether a KeyboardEvent is part of active or just-confirmed IME composition. */
+export const isImeComposingKey = (
+  ev: ImeKeyEventLike,
+  composing = false,
+  justEndedComposition = false,
+): boolean => ev.isComposing === true || composing || ev.key === 'Process' || ev.keyCode === 229 || (justEndedComposition && ev.key === 'Enter');
+
 export const formatThoughtHeader = (startedAt: number, endedAt: number | undefined): string => {
   if (endedAt === undefined) return 'Thinking';
   const seconds = Math.max(0, Math.round((endedAt - startedAt) / 1000));

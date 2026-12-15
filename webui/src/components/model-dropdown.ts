@@ -1,4 +1,5 @@
 import { api } from '../api.ts';
+import { isImeComposingKey } from '../format.ts';
 import { escapeHtml } from '../markdown.ts';
 import type { WebUiModelDropdown, WebUiSnapshot } from '../types.ts';
 
@@ -33,7 +34,7 @@ export const mountModelDropdown = (
   };
 
   const onEscape = (ev: KeyboardEvent): void => {
-    if (ev.key === 'Escape') close();
+    if (!isImeComposingKey(ev) && ev.key === 'Escape') close();
   };
 
   const renderModelsPane = (listEl: HTMLElement): void => {

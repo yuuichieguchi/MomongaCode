@@ -1,4 +1,5 @@
 import { api } from '../api.ts';
+import { isImeComposingKey } from '../format.ts';
 import { escapeHtml } from '../markdown.ts';
 import type { WebUiOverlayState } from '../types.ts';
 
@@ -112,7 +113,9 @@ export const renderOverlayModal = (
   container.querySelector('#overlay-cancel')?.addEventListener('click', () => void cancel());
   container.querySelector('#overlay-close-x')?.addEventListener('click', () => void cancel());
   container.querySelector('#overlay-backdrop')?.addEventListener('keydown', (ev) => {
-    if ((ev as KeyboardEvent).key === 'Escape') void cancel();
+    const kev = ev as KeyboardEvent;
+    if (isImeComposingKey(kev)) return;
+    if (kev.key === 'Escape') void cancel();
   });
 
   if (overlay.kind === 'choose') {

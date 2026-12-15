@@ -14,6 +14,7 @@ import { renderOverlayModal } from './components/overlay-modal.ts';
 import { renderSettingsView } from './components/settings-view.ts';
 import { mountTerminalView } from './components/terminal-view.ts';
 import type { TerminalController } from './components/terminal-view.ts';
+import { isImeComposingKey } from './format.ts';
 import { escapeHtml } from './markdown.ts';
 import type { ServerInfo, SessionSummary, ThemeId, WebUiEvent, WebUiPanel, WebUiSnapshot } from './types.ts';
 
@@ -488,7 +489,7 @@ const bootstrap = async (): Promise<void> => {
   };
 
   const onMoreEscape = (ev: KeyboardEvent): void => {
-    if (ev.key === 'Escape') closeMoreMenu();
+    if (!isImeComposingKey(ev) && ev.key === 'Escape') closeMoreMenu();
   };
 
   const openMoreMenu = (): void => {

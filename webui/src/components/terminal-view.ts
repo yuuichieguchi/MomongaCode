@@ -1,4 +1,5 @@
 import { api } from '../api.ts';
+import { isImeComposingKey } from '../format.ts';
 import { escapeHtml } from '../markdown.ts';
 import type { WebUiTerminalState } from '../types.ts';
 
@@ -79,7 +80,7 @@ export const mountTerminalView = (
   });
 
   screenEl.addEventListener('keydown', (ev) => {
-    if (ev.metaKey) return;
+    if (ev.metaKey || isImeComposingKey(ev)) return;
     ev.preventDefault();
     if (ev.ctrlKey && ev.key.length === 1) {
       const code = ev.key.toUpperCase().charCodeAt(0) - 64;

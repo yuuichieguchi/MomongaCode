@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatStatusMetrics, formatThoughtHeader, renderMomongaFigureHtml } from '../../../../webui/src/format.ts';
+import { formatStatusMetrics, formatThoughtHeader, isImeComposingKey, renderMomongaFigureHtml } from '../../../../webui/src/format.ts';
 import { escapeHtml, isSafeUrl, renderDiffHtml, renderMarkdownSafe } from '../../../../webui/src/markdown.ts';
 import { WEBUI_CSS, WEBUI_FAVICON_SVG, WEBUI_HTML, WEBUI_JS } from '../../src/webui/webui-assets.generated.ts';
 
@@ -63,6 +63,23 @@ describe('Web UI Markdown & XSS safety', () => {
     expect(formatStatusMetrics(1200, 2400, 16000)).toBe('tokens: 1.2k · context: 15%');
     expect(formatStatusMetrics(500, 300, undefined)).toBe('tokens: 500 · context: 300 tok');
   });
+
+  it('ignores IME composition confirmation Enter across browsers without blocking normal Enter', () => {
+    // Chrome/Firefox active composition
+    expect(isImeComposingKey({ isComposing: true, key: 'Enter', keyCode: 229 })).toBe(true);
+    // Safari macOS: compositionend fires before keydown(keyCode=229)
+    expect(isImeComposingKey({ isComposing: false, key: 'Enter', keyCode: 229 })).toBe(true);
+    // WebKit/iPadOS: compositionend fires before keydown(key='Enter', keyCode=13)
+    expect(isImeComposingKey({ isComposing: false, key: 'Enter', keyCode: 13 }, false, true)).toBe(true);
+    // Active composition flag tracked from compositionstart/end
+    expect(isImeComposingKey({ isComposing: false, key: 'Enter', keyCode: 13 }, true, false)).toBe(true);
+    // Windows/Edge IME key='Process'
+    expect(isImeComposingKey({ isComposing: false, key: 'Process', keyCode: 229 })).toBe(true);
+    // Normal Enter after composition finished
+    expect(isImeComposingKey({ isComposing: false, key: 'Enter', keyCode: 13 }, false, false)).toBe(false);
+    // Non-Enter key immediately after compositionend is still allowed
+    expect(isImeComposingKey({ isComposing: false, key: 'a', keyCode: 65 }, false, true)).toBe(false);
+  });
 });
 
 describe('Embedded Web UI assets', () => {
@@ -81,6 +98,9 @@ describe('Embedded Web UI assets', () => {
     expect(WEBUI_JS).toContain('sidebar-agents-list');
     expect(WEBUI_JS).toContain('sidebar-tools-toggle');
     expect(WEBUI_JS).toContain('sidebar-tools-list');
+    expect(WEBUI_JS).toContain('compositionstart');
+    expect(WEBUI_JS).toContain('compositionend');
+    expect(WEBUI_JS).toContain('isComposing');
     expect(WEBUI_CSS).toContain('momonga-tail-wag');
     expect(WEBUI_CSS).toContain('.sidebar-middle');
     expect(WEBUI_CSS).toContain('.sidebar-agents');

@@ -1,5 +1,5 @@
 import { api } from '../api.ts';
-import { TAIL_WAG_FRAMES, TAIL_WAG_INTERVAL_MS, formatStatusMetrics, formatThoughtHeader, renderMomongaFigureHtml } from '../format.ts';
+import { TAIL_WAG_FRAMES, TAIL_WAG_INTERVAL_MS, formatStatusMetrics, formatThoughtHeader, isImeComposingKey, renderMomongaFigureHtml } from '../format.ts';
 import { escapeHtml, renderDiffHtml, renderMarkdownSafe } from '../markdown.ts';
 import type { PendingElicitation, SlashCommandInfo, TranscriptEntry, WebUiSnapshot } from '../types.ts';
 
@@ -410,6 +410,29 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     void api.cancel().catch((err) => onToast(err instanceof Error ? err.message : String(err)));
   });
 
+  let imeComposing = false;
+  let imeJustEnded = false;
+  let imeJustEndedTimer: number | undefined;
+
+  textarea.addEventListener('compositionstart', () => {
+    imeComposing = true;
+    imeJustEnded = false;
+    if (imeJustEndedTimer !== undefined) {
+      window.clearTimeout(imeJustEndedTimer);
+      imeJustEndedTimer = undefined;
+    }
+  });
+
+  textarea.addEventListener('compositionend', () => {
+    imeComposing = false;
+    imeJustEnded = true;
+    if (imeJustEndedTimer !== undefined) window.clearTimeout(imeJustEndedTimer);
+    imeJustEndedTimer = window.setTimeout(() => {
+      imeJustEnded = false;
+      imeJustEndedTimer = undefined;
+    }, 0);
+  });
+
   textarea.addEventListener('input', () => {
     textarea.style.height = 'auto';
     textarea.style.height = `${Math.min(180, textarea.scrollHeight)}px`;
@@ -417,6 +440,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   });
 
   textarea.addEventListener('keydown', (ev) => {
+    if (isImeComposingKey(ev, imeComposing, imeJustEnded)) return;
     if (autocompleteItems.length > 0) {
       if (ev.key === 'ArrowDown') {
         ev.preventDefault();
@@ -634,6 +658,10 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     destroy: () => {
       destroyed = true;
       stopWag();
+      if (imeJustEndedTimer !== undefined) {
+        window.clearTimeout(imeJustEndedTimer);
+        imeJustEndedTimer = undefined;
+      }
       document.removeEventListener('pointerdown', onDocPointerDown);
     },
   };
