@@ -281,7 +281,7 @@ const bootstrap = async (): Promise<void> => {
     const filtered = q === '' ? sessions : sessions.filter((s) => (s.name ?? s.firstPrompt ?? s.id).toLowerCase().includes(q));
     sessionsListEl.innerHTML =
       filtered.length === 0
-        ? '<div style="padding:10px;color:var(--text-muted);font-size:12px;">No conversations yet.</div>'
+        ? '<div style="padding:8px;color:var(--text-muted);font-size:12px;">No conversations yet.</div>'
         : filtered
             .map((s) => {
               const title = s.name || s.firstPrompt || s.id.slice(0, 8);
