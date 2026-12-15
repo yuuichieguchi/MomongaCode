@@ -6,6 +6,7 @@ import type { CliPorts } from '../../src/ports.ts';
 import type { TuiBackend } from '../../src/tui/backend.ts';
 import { startWebUiServer } from '../../src/webui/server.ts';
 import { createWebUiSessionHub } from '../../src/webui/session-hub.ts';
+import type { WebUiEvent } from '../../src/webui/types.ts';
 import { MAX_JSON_DEPTH } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
 import { USER_QUESTION_SERVER, userQuestionSchemaOf } from '@momonga/protocol';
@@ -28,6 +29,18 @@ const httpCall = (
     req.on('error', reject);
     if (options.body !== undefined) req.write(options.body);
     req.end();
+  });
+
+const waitForHubEvent = (
+  hub: ReturnType<typeof createWebUiSessionHub>,
+  predicate: (event: WebUiEvent) => boolean,
+): Promise<WebUiEvent> =>
+  new Promise((resolve) => {
+    const unsubscribe = hub.subscribe((event) => {
+      if (!predicate(event)) return;
+      unsubscribe();
+      resolve(event);
+    });
   });
 
 const createMockHarness = (options: { initialBootTrust?: 'trusted' | 'untrusted' | null; liveTrust?: 'trusted' | 'untrusted' | null } = {}) => {
@@ -599,12 +612,13 @@ describe('Web UI HTTP & SSE server', () => {
     const authHeaders = { authorization: `Bearer ${'f'.repeat(64)}` };
 
     try {
+      const firstSettled = waitForHubEvent(hub, (event) => event.type === 'sessions.changed');
       const firstPrompt = await httpCall(port, 'POST', '/api/prompt', {
         headers: authHeaders,
         body: JSON.stringify({ text: 'hello' }),
       });
       expect(firstPrompt.status).toBe(200);
-      await new Promise((r) => setTimeout(r, 20));
+      await firstSettled;
       expect(suggestCalls).toEqual(['run-1']);
       expect(hub.snapshot().suggestion).toBe('Next suggested command');
 
@@ -629,17 +643,19 @@ describe('Web UI HTTP & SSE server', () => {
       expect(disableRes.status).toBe(200);
       expect(hub.snapshot().suggestion).toBeNull();
 
+      const secondSettled = waitForHubEvent(hub, (event) => event.type === 'sessions.changed');
       await httpCall(port, 'POST', '/api/prompt', {
         headers: authHeaders,
         body: JSON.stringify({ text: 'second' }),
       });
-      await new Promise((r) => setTimeout(r, 20));
+      await secondSettled;
       expect(suggestCalls).toEqual(['run-1']);
       expect(hub.snapshot().suggestion).toBeNull();
 
       // Exposes shellStartedAt while a user shell command is running
+      const shellStarted = waitForHubEvent(hub, (event) => event.type === 'snapshot' && event.state.shellRunning);
       const shellPromise = hub.runUserShell('echo hi', false);
-      await new Promise((r) => setTimeout(r, 10));
+      await shellStarted;
       expect(hub.snapshot().shellRunning).toBe(true);
       expect(typeof hub.snapshot().shellStartedAt).toBe('number');
       releaseShell();
@@ -704,11 +720,15 @@ describe('Web UI HTTP & SSE server', () => {
     const authHeaders = { authorization: `Bearer ${'f'.repeat(64)}` };
 
     try {
+      const elicitationReady = waitForHubEvent(
+        hub,
+        (event) => event.type === 'snapshot' && event.state.elicitation?.userQuestions !== undefined,
+      );
       await httpCall(port, 'POST', '/api/prompt', {
         headers: authHeaders,
         body: JSON.stringify({ text: 'ask me' }),
       });
-      await new Promise((r) => setTimeout(r, 20));
+      await elicitationReady;
       const uq = hub.snapshot().elicitation?.userQuestions;
       expect(uq).toEqual([
         {
