@@ -508,5 +508,19 @@ export const nodePorts = (version: string, interrupt: AbortSignal, home: string,
       }
     },
     acpStdio: () => ({ input: acpInputOf(process.stdin), output: Writable.toWeb(process.stdout) }),
+    webuiHost: {
+      lanAddresses: () => {
+        const seen = new Set<string>();
+        const interfaces = os.networkInterfaces();
+        for (const entries of Object.values(interfaces)) {
+          if (entries === undefined) continue;
+          for (const entry of entries) {
+            if (entry.family === 'IPv4' && !entry.internal && entry.address !== '') seen.add(entry.address);
+          }
+        }
+        return [...seen].sort();
+      },
+      randomHex: (bytes) => systemRandom.hex(bytes),
+    },
   };
 };

@@ -20,6 +20,12 @@ export const ruleVerifierThreadModule = `${repoRoot}packages/runtime/src/process
 export const storeWorkerEntry = `${repoRoot}packages/gateway/src/core/store-worker.ts`;
 export const storeWorkerModule = `${repoRoot}packages/gateway/src/core/store-worker-code.generated.ts`;
 
+export const webuiEntry = `${repoRoot}webui/src/main.ts`;
+export const webuiCssEntry = `${repoRoot}webui/src/styles.css`;
+export const webuiHtmlFile = `${repoRoot}webui/src/index.html`;
+export const webuiFaviconFile = `${repoRoot}webui/src/favicon.svg`;
+export const webuiAssetsModule = `${repoRoot}packages/cli/src/webui/webui-assets.generated.ts`;
+
 export type UpdateSourceInputs = {
   readonly releaseRepo?: string;
   readonly teamId?: string;
@@ -32,6 +38,7 @@ export type BundleOptions = UpdateSourceInputs & {
   readonly journalThreadModule?: string;
   readonly ruleVerifierThreadModule?: string;
   readonly storeWorkerModule?: string;
+  readonly webuiAssetsModule?: string;
 };
 
 export const updateSourceDefines = ({ releaseRepo, teamId, releasePublicKey }: UpdateSourceInputs): Record<string, string> => {
@@ -122,10 +129,78 @@ export const writeStoreWorkerModule = async (modulePath: string = storeWorkerMod
   writeThreadModule(modulePath, 'STORE_WORKER_CODE', await bundleStoreWorker());
 };
 
+export type BundledWebUiAssets = {
+  readonly html: string;
+  readonly js: string;
+  readonly css: string;
+  readonly faviconSvg: string;
+};
+
+export const bundleWebUiAssets = async (): Promise<BundledWebUiAssets> => {
+  const [jsBuild, cssBuild] = await Promise.all([
+    build({
+      entryPoints: [webuiEntry],
+      absWorkingDir: repoRoot,
+      write: false,
+      outdir: `${repoRoot}.cache/webui-js-out`,
+      platform: 'browser',
+      format: 'iife',
+      target: ['es2022'],
+      bundle: true,
+      minify: true,
+      legalComments: 'eof',
+      logLevel: 'error',
+    }),
+    build({
+      entryPoints: [webuiCssEntry],
+      absWorkingDir: repoRoot,
+      write: false,
+      outdir: `${repoRoot}.cache/webui-css-out`,
+      bundle: true,
+      minify: true,
+      legalComments: 'eof',
+      logLevel: 'error',
+    }),
+  ]);
+  const [jsFile, ...extraJs] = jsBuild.outputFiles;
+  const [cssFile, ...extraCss] = cssBuild.outputFiles;
+  if (jsFile === undefined || extraJs.length > 0) throw new Error(`webui js bundle produced ${jsBuild.outputFiles.length} files, expected 1`);
+  if (cssFile === undefined || extraCss.length > 0) throw new Error(`webui css bundle produced ${cssBuild.outputFiles.length} files, expected 1`);
+  return {
+    html: fs.readFileSync(webuiHtmlFile, 'utf8'),
+    js: jsFile.text,
+    css: cssFile.text,
+    faviconSvg: fs.readFileSync(webuiFaviconFile, 'utf8'),
+  };
+};
+
+export const writeWebUiAssetsModule = async (modulePath: string = webuiAssetsModule): Promise<void> => {
+  const assets = await bundleWebUiAssets();
+  fs.mkdirSync(path.dirname(modulePath), { recursive: true });
+  const temporary = path.join(path.dirname(modulePath), `.${path.basename(modulePath)}.${randomUUID()}.tmp`);
+  try {
+    fs.writeFileSync(
+      temporary,
+      [
+        `export const WEBUI_HTML = ${JSON.stringify(assets.html)};`,
+        `export const WEBUI_JS = ${JSON.stringify(assets.js)};`,
+        `export const WEBUI_CSS = ${JSON.stringify(assets.css)};`,
+        `export const WEBUI_FAVICON_SVG = ${JSON.stringify(assets.faviconSvg)};`,
+        '',
+      ].join('\n'),
+    );
+    fs.renameSync(temporary, modulePath);
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw error;
+  }
+};
+
 export const writeThreadModules = async (): Promise<void> => {
   await writeJournalThreadModule();
   await writeRuleVerifierThreadModule();
   await writeStoreWorkerModule();
+  if (fs.existsSync(webuiEntry)) await writeWebUiAssetsModule();
 };
 
 const bundleBuildOptions = ({
@@ -136,6 +211,7 @@ const bundleBuildOptions = ({
   journalThreadModule: generatedModule = journalThreadModule,
   ruleVerifierThreadModule: generatedVerifierModule = ruleVerifierThreadModule,
   storeWorkerModule: generatedStoreModule = storeWorkerModule,
+  webuiAssetsModule: generatedWebUiModule = webuiAssetsModule,
 }: Omit<BundleOptions, 'outfile'>): BuildOptions => ({
   entryPoints: [entry],
   define: updateSourceDefines({
@@ -156,6 +232,7 @@ const bundleBuildOptions = ({
         build.onResolve({ filter: /(^|\/)journal-thread-code\.generated(\.ts)?$/ }, () => ({ path: generatedModule }));
         build.onResolve({ filter: /(^|\/)rule-verifier-thread-code\.generated(\.ts)?$/ }, () => ({ path: generatedVerifierModule }));
         build.onResolve({ filter: /(^|\/)store-worker-code\.generated(\.ts)?$/ }, () => ({ path: generatedStoreModule }));
+        build.onResolve({ filter: /(^|\/)webui-assets\.generated(\.ts)?$/ }, () => ({ path: generatedWebUiModule }));
       },
     },
   ],
@@ -171,6 +248,7 @@ export const bundle = async (options: BundleOptions): Promise<void> => {
   await writeJournalThreadModule(options.journalThreadModule ?? journalThreadModule);
   await writeRuleVerifierThreadModule(options.ruleVerifierThreadModule ?? ruleVerifierThreadModule);
   await writeStoreWorkerModule(options.storeWorkerModule ?? storeWorkerModule);
+  if (fs.existsSync(webuiEntry)) await writeWebUiAssetsModule(options.webuiAssetsModule ?? webuiAssetsModule);
   await build({ ...bundleBuildOptions(options), outfile: options.outfile });
 };
 

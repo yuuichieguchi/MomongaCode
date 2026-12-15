@@ -84,6 +84,11 @@ export type CliFiles = Pick<FileSystem, 'readFile' | 'readTextFile' | 'stat' | '
 
 export type HostLaunch = (input: { home: string; platform: NodeJS.Platform; env: Readonly<Record<string, string | undefined>> }, signal: AbortSignal) => Promise<ChildLaunch>;
 
+export type WebUiHostPort = {
+  lanAddresses(): readonly string[];
+  randomHex(bytes: number): string;
+};
+
 export type CliPorts = {
   planProfiles: PlanProfiles;
   version: string;
@@ -117,4 +122,5 @@ export type CliPorts = {
   sandboxCheck(this: Pick<CliPorts, 'cwd'>, options: { signal: AbortSignal }): Promise<SandboxCheckOutcome>;
   acpStdio?: () => AcpStdio;
   handover: HandoverHost;
+  webuiHost?: WebUiHostPort;
 };

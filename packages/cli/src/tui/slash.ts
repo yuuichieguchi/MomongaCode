@@ -40,6 +40,32 @@ export type SelectedText = { kind: 'text'; text: string } | { kind: 'too-large';
 
 export type ClipboardTextPort = { selected(): SelectedText | undefined; lastAnswer(): string | undefined };
 
+export type WebUiStartOptions = {
+  readonly lan?: boolean;
+  readonly port?: number;
+  readonly openBrowser?: boolean;
+};
+
+export type WebUiStatus =
+  | { readonly running: false }
+  | {
+      readonly running: true;
+      readonly url: string;
+      readonly tokenizedUrl: string;
+      readonly lan: boolean;
+      readonly port: number;
+      readonly lanUrls: readonly string[];
+      readonly tokenizedLanUrls: readonly string[];
+      readonly clients: number;
+      readonly qr?: string;
+    };
+
+export type WebUiPort = {
+  start(options: WebUiStartOptions): Promise<Extract<WebUiStatus, { running: true }>>;
+  status(): WebUiStatus;
+  stop(): Promise<boolean>;
+};
+
 export type SlashContext = ModeAvailability & {
   readonly mode: PermissionMode;
   readonly model: string | undefined;
@@ -83,6 +109,7 @@ export type SlashContext = ModeAvailability & {
   openInspector?(tab?: string): void;
   openSettings?(live: readonly LiveSetting[]): Promise<void>;
   readonly pane: { open(): void; close(): void };
+  readonly webui?: WebUiPort;
 };
 
 export type SlashSubcommand = {

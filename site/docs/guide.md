@@ -421,6 +421,16 @@ What it does not do:
 - A program writing the clipboard with OSC 52 is ignored.
 - The program gets the legacy xterm key encoding, not the kitty keyboard protocol; F13 and above and the keypad keys do not reach it.
 
+### Browser Web UI
+
+Run `/webui` inside an active terminal UI session to start the embedded browser Web UI attached to the same live session, or start it directly from the shell with `momonga --webui`:
+
+- **From an active terminal UI session.** `/webui [--lan] [--port <port>] [--no-browser]` starts the local HTTP server bound to the live session so prompts, approvals, tool outputs, diffs, and session switches stay synchronized between the terminal UI and browser. `/webui status` prints the active URLs and connected browser count; `/webui stop` shuts down the server without closing the terminal UI.
+- **Standalone from the shell.** `momonga --webui [--lan] [--webui-port <port>] [--no-browser]` opens the Web UI directly in your browser without requiring a terminal UI, and accepts session flags such as `--model`, `--permission-mode`, `--effort`, `--resume`, `--continue`, `--mandate`, and an initial `[prompt]`.
+- **LAN access for phones and tablets.** Pass `--lan` (`momonga --webui --lan` or `/webui --lan`) to listen on `0.0.0.0`, print the reachable LAN IPv4 addresses and an offline terminal QR code, and scan it from a phone or iPad (or open the LAN/QR modal inside the Web UI).
+- **Full feature parity.** The Web UI includes streaming Markdown replies, syntax-highlighted code blocks, collapsible reasoning, image paste/upload, inline diffs, tool approval and MCP elicitation cards, interactive `/login`, `/model`, and wizard overlays, `/inspect`, `CodeGraph`, `/oracle`, settings across layers, memories, governing rules, MCP/skills/agents, multi-session management, and the embedded terminal.
+- **Security.** By default the server binds only to `127.0.0.1`. It requires a random 256-bit token verified in constant time (exchanged for an `HttpOnly`, `SameSite=Strict` session cookie), rejects mismatched `Host` headers (DNS-rebinding defense) and cross-origin mutations, escapes raw HTML in Markdown, and enforces a strict Content Security Policy.
+
 ### Resuming a session
 
 `/resume <id>` and `momonga --resume <id>` reopen a session of this folder, by its id or a unique prefix of at least 8 characters; without an id they list the sessions of this folder to choose from. When no session of this folder matches and exactly one session of another folder does, that session is reopened in its own folder:

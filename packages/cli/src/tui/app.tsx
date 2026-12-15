@@ -136,7 +136,7 @@ import { DAEMON_STOPPING_TEXT, commandPhaseText, loadingText, WaitingRow, waitin
 import type { Loading, WaitingPhase } from './screen/waiting-row.tsx';
 import { listedModelOf } from '../commands/models.ts';
 import { createSlashRegistry, modeToastText, namesOf, parseSlash, NEEDS_SESSION_NOTE } from './slash.ts';
-import type { AutoModePort, SelectedText, ShellPort, SlashCommand, SlashContext, SlashRegistry } from './slash.ts';
+import type { AutoModePort, SelectedText, ShellPort, SlashCommand, SlashContext, SlashRegistry, WebUiPort } from './slash.ts';
 import { createClickCounter, extractSelection } from './screen/selection.ts';
 import { CLEAR_SCREEN_AND_HISTORY, COPY_MAX_BYTES, SCROLLBACK_REPRINT_WAIT_MS, WHEEL_ROWS } from './screen/constants.ts';
 import { clipboardReadMessage } from './screen/clipboard.ts';
@@ -191,6 +191,9 @@ export type AppProps = {
   tasks?: BackgroundTasks;
   autoMode?: AutoModePort;
   shell?: ShellPort;
+  webui?: WebUiPort;
+  onRunCreated?: (runId: string) => void;
+  onSessionChanged?: () => void;
   keys?: KeyTable;
   keyBindings?: KeyBindings;
   a11y?: AskedA11y;
@@ -1201,6 +1204,7 @@ export function App(props: AppProps) {
     const viewSeq = sessionViewSeq.current;
     pane.sessionLeft();
     openedSession.current = { id: session.id, hasRun: session.latestRunId !== null, createdAt: session.createdAt };
+    props.onSessionChanged?.();
     pane.sessionShown(session.id, paneFocused);
     inspectorRef.current?.resetSession({ id: session.id, cwd: session.cwd, model: session.model });
     const reading = readDisplays();
@@ -2713,6 +2717,7 @@ export function App(props: AppProps) {
         backend.cancel(started.id).catch(reportError);
       }
       if (openedSession.current !== undefined) openedSession.current.hasRun = true;
+      props.onRunCreated?.(started.id);
       waits.around(() => runCreated(store, started.id, now()));
       const ended = await watchRun(started.id, undefined, resubmit, handOverOf(started), viewSeq, viewSignal);
       if (viewSignal.aborted || viewSeq !== sessionViewSeq.current) return;
@@ -2904,6 +2909,7 @@ export function App(props: AppProps) {
       },
       openSettings: (live) => settings.open(context, live),
       pane: { open: () => pane.open('command'), close: () => pane.close() },
+      ...(props.webui === undefined ? {} : { webui: props.webui }),
       setMode: async (chosen) => {
         overlayPorts.closeScreen();
         const session = await runCancellable(() => backend.setMode(chosen));

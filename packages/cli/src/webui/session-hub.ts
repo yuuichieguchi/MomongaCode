@@ -1,0 +1,1315 @@
+import { writeTuiSetting } from '@momonga/config';
+import { isReasoningEffort as isReasoningEffortProtocol } from '@momonga/protocol';
+import type { MomongaPaths } from '@momonga/foundation';
+import { resolveLayoutLocks } from '@momonga/foundation';
+import {
+  DEFAULT_PERMISSION_MODE,
+  canDoJob,
+  displayMapOf,
+  isOpaqueEvent,
+  reopenSessionCommand,
+} from '@momonga/protocol';
+import type {
+  ElicitationAnswerRecord,
+  ImageAttachment,
+  InboxDelivery,
+  OutputStyle,
+  PeerMessageDecision,
+  PermissionMode,
+  ReasoningEffort,
+  SessionForkRequest,
+  SessionUndoRequest,
+} from '@momonga/protocol';
+import { TERMINAL_SCROLLBACK_LINES, createEmulator } from '@momonga/terminal';
+import type { Emulator, TerminalAttachment } from '@momonga/terminal';
+import { listingViewsOf } from '../client/gateway-client.ts';
+import type { RunView, SessionView, TrustView } from '../client/views.ts';
+import { selectableModes } from '../modes.ts';
+import type { CliPorts } from '../ports.ts';
+import { isTerminalStatus } from '../run/follow.ts';
+import type { Reopen } from '../run/resolve-session.ts';
+import { describeFailure } from '../failure.ts';
+import type { FollowHandlers, StartRunOptions, TuiBackend } from '../tui/backend.ts';
+import { DEFAULT_SLASH_COMMANDS, sessionSlashCommands } from '../tui/commands/index.ts';
+import { acceptedEffortsOf, declaredReasoning } from '../tui/effort.ts';
+import { fixedKeyBindings } from '../tui/keys/store.ts';
+import { DEFAULT_KEY_TABLE } from '../tui/keys/table.ts';
+import { createFoundServers } from '../tui/models/context.ts';
+import { createPlanFlows } from '../tui/plan-flows.ts';
+import type { PlanFlows } from '../tui/plan-flows.ts';
+import type { LoadingHint, Loaded, OverlayPorts, PickChoice, PickRequest, PickUpdate, TextRequest, WaitingHandlers, WaitingView } from '../tui/picker.tsx';
+import type { SelectLine } from '../tui/select.tsx';
+import { createTranscriptStore } from '../tui/screen/store.ts';
+import type { TranscriptStore } from '../tui/screen/store.ts';
+import type { AutoModePort, ShellPort, SlashCommand, SlashContext, WebUiPort } from '../tui/slash.ts';
+import { createSlashRegistry, modeToastText, parseSlash } from '../tui/slash.ts';
+import {
+  appendEntry,
+  foldChildEvent,
+  foldLiveEvent,
+  foldReplayedEvent,
+  foldSessionRecord,
+  runCreated,
+  runLeft,
+  runStarting,
+  sessionTokens,
+  subagentEnded,
+  subagentStarted,
+  toggleThought,
+} from '../tui/transcript.ts';
+import type { Entry } from '../tui/transcript.ts';
+import type {
+  WebUiEvent,
+  WebUiOverlayState,
+  WebUiPanel,
+  WebUiSlashCommandInfo,
+  WebUiSnapshot,
+  WebUiTerminalState,
+} from './types.ts';
+
+type PendingOverlay =
+  | {
+      readonly id: string;
+      readonly kind: 'choose';
+      readonly request: PickRequest;
+      highlight: number;
+      rows: PickRequest['rows'];
+      lines: readonly string[];
+      altLabel: string | undefined;
+      unwatch?: () => void;
+      resolve(choice: PickChoice | undefined): void;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'text';
+      readonly request: TextRequest;
+      error?: string;
+      resolve(text: string | undefined): void;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'waiting';
+      readonly view: WaitingView;
+      readonly handlers: WaitingHandlers;
+      delivered: boolean;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'loading';
+      readonly title: string;
+      readonly line?: string;
+      readonly cancellable: boolean;
+      cancel(): void;
+    };
+
+export type WebUiSessionHubOptions = {
+  readonly ports: CliPorts;
+  readonly paths: MomongaPaths;
+  readonly backend: TuiBackend;
+  readonly shell: ShellPort;
+  readonly autoMode: AutoModePort;
+  readonly attachExisting?: boolean;
+  readonly reopen?: Reopen;
+  readonly initialModel?: string;
+  readonly initialPermissionMode?: PermissionMode;
+  readonly initialEffort?: ReasoningEffort;
+  readonly webuiPort?: WebUiPort;
+  readonly onExternalNotice?: (text: string) => void;
+};
+
+const DEFAULT_TERMINAL_COLS = 100;
+const DEFAULT_TERMINAL_ROWS = 28;
+const SNAPSHOT_THROTTLE_WAIT = 40;
+
+const selectLineText = (line: SelectLine): string => (typeof line === 'string' ? line : line.text);
+
+const effortOf = (value: string | undefined): ReasoningEffort | undefined =>
+  value !== undefined && isReasoningEffortProtocol(value) ? value : undefined;
+
+const emulatorLinesOf = (emulator: Emulator): string[] => {
+  const count = emulator.lineCount();
+  const top = emulator.screenTop();
+  const { rows } = emulator.size();
+  const start = Math.max(0, Math.min(top, count - rows));
+  const out: string[] = [];
+  for (let i = start; i < count; i += 1) {
+    const line = emulator.line(i);
+    if (line === undefined) continue;
+    let text = '';
+    for (const cell of line.cells) {
+      if (cell.width === 0) continue;
+      text += cell.chars === '' ? ' ' : cell.chars;
+    }
+    out.push(text.replace(/\s+$/, ''));
+  }
+  return out;
+};
+
+export type WebUiSessionHub = {
+  boot(): Promise<void>;
+  syncFromBackend(): Promise<void>;
+  notifyExternalRun(runId: string): void;
+  notifySessionChanged(): void;
+  snapshot(): WebUiSnapshot;
+  subscribe(listener: (event: WebUiEvent) => void): () => void;
+  decideTrust(decision: 'trusted' | 'untrusted'): Promise<WebUiSnapshot>;
+  submitPrompt(text: string, images?: readonly ImageAttachment[]): Promise<void>;
+  runSlash(input: string): Promise<void>;
+  cancelRun(): Promise<void>;
+  compact(instructions?: string): Promise<void>;
+  resolveApproval(approvalId: string, optionId: string): Promise<void>;
+  resolveElicitation(inputId: string, responses: Readonly<Record<string, ElicitationAnswerRecord>>): Promise<void>;
+  resolveOverlay(overlayId: string, answer: { index?: number; alt?: boolean; text?: string; cancel?: boolean }): Promise<{ ok: true } | { ok: false; error: string }>;
+  toggleThoughtEntry(itemId: string): void;
+  setMode(mode: PermissionMode): Promise<void>;
+  setModel(model: string, effort?: ReasoningEffort): Promise<void>;
+  setEffort(effort: ReasoningEffort | null): Promise<void>;
+  setOutputStyle(style: OutputStyle | null): Promise<void>;
+  newSession(): Promise<void>;
+  resumeSession(id: string): Promise<void>;
+  renameSession(name: string | null): Promise<void>;
+  undoSession(request: SessionUndoRequest): Promise<unknown>;
+  forkSession(request: SessionForkRequest): Promise<unknown>;
+  sendSessionMessage(to: string, text: string, delivery?: InboxDelivery): Promise<unknown>;
+  resolvePeerMessage(messageId: string, decision: PeerMessageDecision): Promise<unknown>;
+  runUserShell(command: string, include: boolean): Promise<void>;
+  stopUserShell(): Promise<void>;
+  openTerminal(cols?: number, rows?: number): Promise<WebUiTerminalState>;
+  closeTerminal(): Promise<WebUiTerminalState>;
+  writeTerminal(data: string): void;
+  resizeTerminal(cols: number, rows: number): void;
+  navigate(panel: WebUiPanel, tab?: string): void;
+  dispose(): void;
+};
+
+export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSessionHub => {
+  const { ports, paths, backend, shell, autoMode } = options;
+  const store: TranscriptStore = createTranscriptStore();
+  const found = createFoundServers();
+  const listeners = new Set<(event: WebUiEvent) => void>();
+  const keyBindings = fixedKeyBindings(DEFAULT_KEY_TABLE);
+
+  let disposed = false;
+  let trustView: TrustView | undefined;
+  let pendingTrustItems = 0;
+  let sessionView: SessionView | undefined;
+  let activeRunId: string | undefined;
+  let busy = false;
+  let suggestion: string | null = null;
+  let shellRunning = false;
+  let currentOverlay: PendingOverlay | undefined;
+  let availableEfforts: readonly ReasoningEffort[] = [];
+  let modelDisplayMap: ReadonlyMap<string, string> = new Map();
+  let runAbort: AbortController | undefined;
+  let sessionInboxAbort: AbortController | undefined;
+  let snapshotTimer: unknown = undefined;
+  let snapshotDirty = false;
+  let emulator: Emulator | undefined;
+  let terminalAttachment: TerminalAttachment | undefined;
+  let terminalOpen = false;
+  let terminalCols = DEFAULT_TERMINAL_COLS;
+  let terminalRows = DEFAULT_TERMINAL_ROWS;
+  let terminalNotices: string | undefined;
+  let terminalBytesQueue: Promise<void> = Promise.resolve();
+  const seenRunIds = new Set<string>();
+
+  const emit = (event: WebUiEvent): void => {
+    if (disposed) return;
+    for (const listener of [...listeners]) listener(event);
+  };
+
+  const emitToast = (text: string): void => {
+    emit({ type: 'toast', text });
+  };
+
+  const scheduleSnapshot = (): void => {
+    if (disposed) return;
+    if (snapshotTimer !== undefined) {
+      snapshotDirty = true;
+      return;
+    }
+    emit({ type: 'snapshot', state: buildSnapshot() });
+    snapshotTimer = ports.timers.setTimeout(() => {
+      snapshotTimer = undefined;
+      if (snapshotDirty && !disposed) {
+        snapshotDirty = false;
+        emit({ type: 'snapshot', state: buildSnapshot() });
+      }
+    }, SNAPSHOT_THROTTLE_WAIT);
+  };
+
+  const flushSnapshotNow = (): void => {
+    if (snapshotTimer !== undefined) {
+      ports.timers.clearTimeout(snapshotTimer);
+      snapshotTimer = undefined;
+    }
+    snapshotDirty = false;
+    emit({ type: 'snapshot', state: buildSnapshot() });
+  };
+
+  const refreshModelsMetadata = async (): Promise<void> => {
+    try {
+      const models = await backend.models();
+      modelDisplayMap = displayMapOf(listingViewsOf(models));
+      if (sessionView !== undefined) {
+        const declared = declaredReasoning(models, sessionView.model);
+        availableEfforts = declared.known ? acceptedEffortsOf(declared) : [];
+      }
+    } catch {
+      // Gateway may not have models ready yet
+    }
+  };
+
+  const shownModel = (modelId: string): string => modelDisplayMap.get(modelId) ?? modelId;
+
+  const currentMode = (): PermissionMode => sessionView?.permissionMode ?? options.initialPermissionMode ?? DEFAULT_PERMISSION_MODE;
+  const currentBypassAllowed = (): boolean => sessionView?.bypassAllowed ?? false;
+
+  const buildTerminalState = (): WebUiTerminalState => ({
+    open: terminalOpen,
+    cols: terminalCols,
+    rows: terminalRows,
+    lines: emulator === undefined ? [] : emulatorLinesOf(emulator),
+    ...(terminalNotices === undefined ? {} : { notices: terminalNotices }),
+  });
+
+  const buildOverlayState = (): WebUiOverlayState | undefined => {
+    if (currentOverlay === undefined) return undefined;
+    switch (currentOverlay.kind) {
+      case 'choose':
+        return {
+          id: currentOverlay.id,
+          kind: 'choose',
+          title: currentOverlay.request.title ?? 'Select an option',
+          lines: currentOverlay.lines,
+          rows: currentOverlay.rows.map((row, index) => ({
+            index,
+            label: row.label,
+            ...(row.description === undefined ? {} : { detail: row.description }),
+            ...(row.disabled === undefined ? {} : { disabled: row.disabled }),
+          })),
+          highlight: currentOverlay.highlight,
+          filter: currentOverlay.request.filter ?? currentOverlay.rows.length >= 10,
+          ...(currentOverlay.altLabel === undefined ? {} : { altLabel: currentOverlay.altLabel }),
+        };
+      case 'text':
+        return {
+          id: currentOverlay.id,
+          kind: 'text',
+          title: currentOverlay.request.title,
+          lines: currentOverlay.request.lines ?? [],
+          initial: currentOverlay.request.initial ?? '',
+          hidden: currentOverlay.request.hidden === true,
+          structured: currentOverlay.request.structured === true,
+          ...(currentOverlay.error === undefined ? {} : { error: currentOverlay.error }),
+        };
+      case 'waiting':
+        return {
+          id: currentOverlay.id,
+          kind: 'waiting',
+          title: currentOverlay.view.title,
+          lines: currentOverlay.view.lines,
+          url: currentOverlay.view.url.toString(),
+          state: currentOverlay.view.state,
+          delivered: currentOverlay.delivered,
+        };
+      case 'loading':
+        return {
+          id: currentOverlay.id,
+          kind: 'loading',
+          title: currentOverlay.title,
+          ...(currentOverlay.line === undefined ? {} : { line: currentOverlay.line }),
+          cancellable: currentOverlay.cancellable,
+        };
+    }
+  };
+
+  const buildElicitationState = (): WebUiSnapshot['elicitation'] => {
+    const pending = store.state().elicitation;
+    if (pending === undefined) return undefined;
+    const req = pending.flow.requests[pending.flow.index];
+    return {
+      inputId: pending.inputId,
+      callId: pending.callId,
+      server: pending.server,
+      submitted: pending.submitted,
+      title: `${pending.server}: ${req?.message ?? 'Input required'}`,
+      requests: pending.flow.fields.map((field) => ({
+        key: field.name,
+        kind: field.kind,
+        label: field.title,
+        ...(field.description === undefined ? {} : { description: field.description }),
+        required: field.required,
+        ...(field.options.length > 0
+          ? { options: field.options.map((opt) => ({ value: opt.value, label: opt.label })) }
+          : {}),
+        ...(req?.mode === 'url' ? { url: req.url } : {}),
+      })),
+    };
+  };
+
+  const slashInfoOf = (cmd: SlashCommand): WebUiSlashCommandInfo => ({
+    name: cmd.name,
+    ...(cmd.otherNames === undefined ? {} : { otherNames: cmd.otherNames }),
+    description: cmd.description,
+    ...(cmd.usage === undefined ? {} : { usage: cmd.usage }),
+    ...(cmd.subcommands === undefined
+      ? {}
+      : {
+          subcommands: cmd.subcommands.map((sub) => ({
+            name: sub.name,
+            description: sub.description,
+            ...(sub.usage === undefined ? {} : { usage: sub.usage }),
+          })),
+        }),
+    ...(cmd.needsSession === undefined ? {} : { needsSession: cmd.needsSession }),
+  });
+
+  const clearOverlay = (overlayId?: string): void => {
+    if (currentOverlay === undefined) return;
+    if (overlayId !== undefined && currentOverlay.id !== overlayId) return;
+    if (currentOverlay.kind === 'choose') currentOverlay.unwatch?.();
+    currentOverlay = undefined;
+    flushSnapshotNow();
+  };
+
+  const overlays: OverlayPorts = {
+    pick: async (request) => {
+      const chosen = await overlays.choose(request);
+      return chosen?.index;
+    },
+    choose: (request) =>
+      new Promise<PickChoice | undefined>((resolve) => {
+        if (disposed) {
+          resolve(undefined);
+          return;
+        }
+        const id = ports.uuid();
+        const entry: Extract<PendingOverlay, { kind: 'choose' }> = {
+          id,
+          kind: 'choose',
+          request,
+          highlight: request.initial ?? 0,
+          rows: request.rows,
+          lines: (request.lines ?? []).map(selectLineText),
+          altLabel: request.alt?.label,
+          resolve: (choice) => {
+            clearOverlay(id);
+            resolve(choice);
+          },
+        };
+        if (request.watch !== undefined) {
+          entry.unwatch = request.watch((update: PickUpdate) => {
+            if (currentOverlay?.id !== id || currentOverlay.kind !== 'choose') return;
+            currentOverlay.rows = update.rows;
+            if (update.lines !== undefined) currentOverlay.lines = update.lines.map(selectLineText);
+            currentOverlay.highlight = update.highlight;
+            if ('alt' in update) currentOverlay.altLabel = update.alt?.label;
+            flushSnapshotNow();
+          });
+        }
+        currentOverlay = entry;
+        flushSnapshotNow();
+      }),
+    captureKey: async () => undefined,
+    promptText: (request) =>
+      new Promise<string | undefined>((resolve) => {
+        if (disposed) {
+          resolve(undefined);
+          return;
+        }
+        const id = ports.uuid();
+        currentOverlay = {
+          id,
+          kind: 'text',
+          request,
+          resolve: (value) => {
+            clearOverlay(id);
+            resolve(value);
+          },
+        };
+        flushSnapshotNow();
+      }),
+    waiting: (view, handlers) => {
+      const id = ports.uuid();
+      currentOverlay = { id, kind: 'waiting', view, handlers, delivered: false };
+      flushSnapshotNow();
+    },
+    closeWaiting: () => {
+      if (currentOverlay?.kind === 'waiting') clearOverlay(currentOverlay.id);
+    },
+    delivered: () => {
+      if (currentOverlay?.kind === 'waiting') {
+        currentOverlay.delivered = true;
+        flushSnapshotNow();
+      }
+    },
+    loading: async <T>(title: string, read: () => Promise<T>, hint: LoadingHint): Promise<Loaded<T>> => {
+      const id = ports.uuid();
+      let cancelled = false;
+      let cancelWaiter: (() => void) | undefined;
+      const cancelPromise = new Promise<'cancelled'>((resolve) => {
+        cancelWaiter = () => {
+          cancelled = true;
+          resolve('cancelled');
+        };
+      });
+      currentOverlay = {
+        id,
+        kind: 'loading',
+        title,
+        cancellable: hint === 'readingAndCancel',
+        cancel: () => cancelWaiter?.(),
+      };
+      flushSnapshotNow();
+      try {
+        const result = await Promise.race([
+          read().then((value): Loaded<T> => ({ kind: 'read', value })),
+          cancelPromise.then((): Loaded<T> => ({ kind: 'cancelled' })),
+        ]);
+        return cancelled ? { kind: 'cancelled' } : result;
+      } finally {
+        clearOverlay(id);
+      }
+    },
+    read: async <T>(read: () => Promise<T>): Promise<Loaded<T>> => ({ kind: 'read', value: await read() }),
+    closeScreen: () => {
+      if (currentOverlay !== undefined) {
+        if (currentOverlay.kind === 'choose' || currentOverlay.kind === 'text') currentOverlay.resolve(undefined);
+        else if (currentOverlay.kind === 'waiting') currentOverlay.handlers.cancel();
+        else if (currentOverlay.kind === 'loading') currentOverlay.cancel();
+        clearOverlay();
+      }
+    },
+  };
+
+  const appendInfo = (text: string): void => {
+    appendEntry(store, { kind: 'info', text });
+    flushSnapshotNow();
+  };
+
+  const appendError = (text: string): void => {
+    appendEntry(store, { kind: 'error', text });
+    flushSnapshotNow();
+  };
+
+  const followHandlersOf = (runId: string, replay: boolean): FollowHandlers => {
+    let firstSeq: number | undefined;
+    const folding = {
+      phase: (step: () => void) => step(),
+      entries: (step: () => void) => step(),
+    };
+    return {
+      onEvent: (frame) => {
+        const event = frame.data;
+        if (isOpaqueEvent(event)) return;
+        if (firstSeq === undefined && 'seq' in event) firstSeq = event.seq;
+        if (replay) {
+          foldReplayedEvent(store, event, firstSeq, (record) => {
+            appendEntry(store, { kind: 'info', text: `$ ${record.command}\n${record.output}`, tone: 'output' });
+          }, folding);
+        } else {
+          foldLiveEvent(store, event, firstSeq, folding);
+        }
+        if (event.type === 'run.status' && isTerminalStatus(event.to)) {
+          if (activeRunId === runId) {
+            busy = false;
+            runLeft(store);
+          }
+        }
+        scheduleSnapshot();
+      },
+      onChildEvent: (frame, agent) => {
+        const event = frame.data;
+        if (isOpaqueEvent(event)) return;
+        foldChildEvent(store, event, agent, folding.entries);
+        scheduleSnapshot();
+      },
+      onChildStarted: (agent, childRunId) => {
+        subagentStarted(store, agent, childRunId, ports.clock.now());
+        scheduleSnapshot();
+      },
+      onChildEnded: (_agent, childRunId) => {
+        subagentEnded(store, childRunId);
+        scheduleSnapshot();
+      },
+      onReconnecting: () => {
+        emitToast('Reconnecting to daemon...');
+      },
+      onDaemonStopping: () => {
+        appendEntry(store, { kind: 'notice', level: 'info', text: 'The daemon is stopping.' });
+        flushSnapshotNow();
+      },
+    };
+  };
+
+  const followLiveRun = async (runId: string): Promise<void> => {
+    if (seenRunIds.has(runId) && busy && activeRunId === runId) return;
+    seenRunIds.add(runId);
+    activeRunId = runId;
+    busy = true;
+    runAbort?.abort();
+    const controller = new AbortController();
+    runAbort = controller;
+    flushSnapshotNow();
+    try {
+      const finished = await backend.follow(runId, followHandlersOf(runId, false), controller.signal);
+      if (controller.signal.aborted || disposed) return;
+      activeRunId = finished.id;
+      busy = false;
+      runLeft(store);
+      if (finished.status === 'FAILED' && finished.error !== undefined) {
+        appendError(finished.error.message);
+      } else if (finished.status === 'CANCELLED') {
+        appendEntry(store, { kind: 'notice', level: 'info', text: 'Run cancelled.' });
+      }
+      suggestion = await backend.suggest(finished.id, controller.signal).catch(() => null);
+      sessionView = await backend.session().catch(() => sessionView);
+      await refreshModelsMetadata();
+      flushSnapshotNow();
+      emit({ type: 'sessions.changed' });
+    } catch (error) {
+      if (!controller.signal.aborted && !disposed) {
+        busy = false;
+        runLeft(store);
+        appendError(describeFailure(error));
+        flushSnapshotNow();
+      }
+    }
+  };
+
+  const replayCurrentSession = async (): Promise<void> => {
+    runAbort?.abort();
+    store.reset();
+    seenRunIds.clear();
+    activeRunId = undefined;
+    busy = false;
+    suggestion = null;
+    if (sessionView === undefined) {
+      flushSnapshotNow();
+      return;
+    }
+    await refreshModelsMetadata();
+    const runs = await backend.runs().catch(() => []);
+    let runningRun: RunView | undefined;
+    for (const run of runs) {
+      if (run.parentRunId !== null) continue;
+      seenRunIds.add(run.id);
+      if (isTerminalStatus(run.status)) {
+        await backend.follow(run.id, followHandlersOf(run.id, true), undefined, { coalesce: 'deltas', knownTerminalRun: run }).catch(() => undefined);
+      } else {
+        runningRun = run;
+      }
+    }
+    if (runningRun !== undefined) {
+      runCreated(store, runningRun.id, runningRun.createdAt);
+      void followLiveRun(runningRun.id);
+    }
+    flushSnapshotNow();
+  };
+
+  const startSessionEventsWatcher = (): void => {
+    sessionInboxAbort?.abort();
+    if (sessionView === undefined) return;
+    const controller = new AbortController();
+    sessionInboxAbort = controller;
+    void backend.inbox
+      .follow(
+        sessionView.id,
+        sessionView.lastEventId,
+        {
+          opened: () => undefined,
+          changed: () => undefined,
+          memoryJudged: () => undefined,
+          sessionRecord: (event) => {
+            foldSessionRecord(store, event);
+            scheduleSnapshot();
+          },
+          sessionUpdated: (patch) => {
+            if (sessionView !== undefined) {
+              sessionView = { ...sessionView, ...patch };
+              flushSnapshotNow();
+              emit({ type: 'sessions.changed' });
+            }
+          },
+          modeChanged: (nextMode) => {
+            if (sessionView !== undefined) {
+              sessionView = { ...sessionView, permissionMode: nextMode };
+              flushSnapshotNow();
+            }
+          },
+        },
+        controller.signal,
+      )
+      .catch(() => undefined);
+  };
+
+  const ensureActiveSession = async (): Promise<SessionView> => {
+    if (sessionView !== undefined) return sessionView;
+    const opened =
+      options.reopen === undefined
+        ? await backend.openSession(options.initialModel, options.initialPermissionMode, options.initialEffort)
+        : options.reopen.kind === 'id'
+          ? await backend.resumeSession(options.reopen.id)
+          : await backend.continueSession();
+    sessionView = opened;
+    await replayCurrentSession();
+    startSessionEventsWatcher();
+    return opened;
+  };
+
+  const refreshTrust = async (): Promise<void> => {
+    await backend.boot();
+    trustView = await backend.trust();
+    if (trustView.decision === 'trusted') {
+      const items = await backend.trustItems().catch(() => undefined);
+      pendingTrustItems = items?.items.length ?? 0;
+    } else {
+      pendingTrustItems = 0;
+    }
+  };
+
+  const syncFromBackend = async (): Promise<void> => {
+    await refreshTrust();
+    if (trustView?.decision !== 'trusted' && trustView?.decision !== 'untrusted') {
+      flushSnapshotNow();
+      return;
+    }
+    try {
+      sessionView = await backend.session();
+      await replayCurrentSession();
+      startSessionEventsWatcher();
+    } catch {
+      await ensureActiveSession();
+    }
+  };
+
+  const buildFlows = (): PlanFlows =>
+    createPlanFlows({
+      ...overlays,
+      backend,
+      info: appendInfo,
+      failed: appendError,
+      warn: (text) => {
+        appendEntry(store, { kind: 'notice', level: 'warning', text });
+        flushSnapshotNow();
+      },
+      toast: emitToast,
+      connected: async (nextModel) => {
+        if (sessionView === undefined) {
+          sessionView = await backend.openSession(nextModel, options.initialPermissionMode, options.initialEffort);
+          await replayCurrentSession();
+          startSessionEventsWatcher();
+        } else {
+          sessionView = await backend.setModel(nextModel);
+          await refreshModelsMetadata();
+          flushSnapshotNow();
+        }
+      },
+      switchedThen: async (nextModel, nextEffort, then) => {
+        await setModelInternal(nextModel, nextEffort);
+        await then();
+      },
+      effort: () => effortOf(sessionView?.effort),
+      setEffort: setEffortInternal,
+      shownModel,
+      timers: ports.timers,
+      refreshConnection: async () => {
+        await refreshModelsMetadata();
+        flushSnapshotNow();
+      },
+      signedIn: async () => {
+        await refreshModelsMetadata();
+        flushSnapshotNow();
+      },
+      found,
+      model: () => sessionView?.model,
+      wait: async <T>(phase: string, work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>): Promise<T> => {
+        const controller = new AbortController();
+        const loaded = await overlays.loading(phase, () => work(controller.signal), 'readingAndCancel');
+        if (loaded.kind === 'cancelled') {
+          controller.abort();
+          throw new Error('Cancelled');
+        }
+        return loaded.value;
+      },
+      cancellable: async <T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> => work(new AbortController().signal),
+      invitationAnswered: () => undefined,
+      untilNextKey: () => new AbortController().signal,
+    });
+
+  const setModeInternal = async (mode: PermissionMode): Promise<void> => {
+    const view = await ensureActiveSession();
+    sessionView = view.permissionMode === mode ? view : await backend.setMode(mode);
+    emitToast(modeToastText(mode));
+    flushSnapshotNow();
+  };
+
+  const setModelInternal = async (model: string, effort?: ReasoningEffort): Promise<void> => {
+    if (sessionView === undefined) {
+      sessionView = await backend.openSession(model, options.initialPermissionMode, effort ?? options.initialEffort);
+      await replayCurrentSession();
+      startSessionEventsWatcher();
+      return;
+    }
+    sessionView = await backend.setModel(model, effort);
+    await refreshModelsMetadata();
+    emitToast(`model: ${shownModel(sessionView.model)}`);
+    flushSnapshotNow();
+  };
+
+  const setEffortInternal = async (effort: ReasoningEffort | null): Promise<void> => {
+    await ensureActiveSession();
+    sessionView = await backend.setEffort(effort);
+    flushSnapshotNow();
+  };
+
+  const flows = buildFlows();
+  const baseCommands = sessionSlashCommands(DEFAULT_SLASH_COMMANDS, flows);
+  const slashRegistry = createSlashRegistry(baseCommands);
+
+  const buildSlashContext = (): SlashContext => ({
+    bypassAllowed: currentBypassAllowed(),
+    mode: currentMode(),
+    model: sessionView?.model,
+    effort: effortOf(sessionView?.effort),
+    ...(sessionView?.outputStyle === undefined ? {} : { outputStyle: sessionView.outputStyle }),
+    ...(sessionView?.agent === undefined ? {} : { agent: sessionView.agent }),
+    ...(sessionView?.agent === undefined ? {} : { agentEffort: sessionView.effort }),
+    setAgentMode: async (mode) => {
+      await ensureActiveSession();
+      sessionView = await backend.setAgentMode(mode);
+      flushSnapshotNow();
+    },
+    setAgentEffort: async (effort) => {
+      await ensureActiveSession();
+      sessionView = await backend.setEffort(effort);
+      flushSnapshotNow();
+    },
+    refusedWithoutOwnModel: () => false,
+    shownModel,
+    setEffort: setEffortInternal,
+    setOutputStyle: async (style) => {
+      await ensureActiveSession();
+      if (backend.setOutputStyle !== undefined) {
+        sessionView = await backend.setOutputStyle(style);
+        flushSnapshotNow();
+      }
+    },
+    found,
+    wait: async <T>(phase: string, work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>): Promise<T> => {
+      const controller = new AbortController();
+      const loaded = await overlays.loading(phase, () => work(controller.signal), 'readingAndCancel');
+      if (loaded.kind === 'cancelled') {
+        controller.abort();
+        throw new Error('Cancelled');
+      }
+      return loaded.value;
+    },
+    toast: emitToast,
+    refreshConnection: async () => {
+      await refreshModelsMetadata();
+      flushSnapshotNow();
+    },
+    commands: slashRegistry.list(),
+    backend,
+    info: appendInfo,
+    startRun: async (text, runOptions) => {
+      await submitPrompt(text, undefined, runOptions);
+    },
+    compact: async (instructions) => {
+      await compact(instructions);
+    },
+    exit: () => {
+      emitToast('Web UI session stays active in the browser; close the tab or press Ctrl+C in the terminal to stop.');
+    },
+    setMode: setModeInternal,
+    setModel: setModelInternal,
+    showAutoNotice: () => undefined,
+    background: async <T>(_label: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> => work(new AbortController().signal),
+    autoMode,
+    shell,
+    screen: { current: () => 'fullscreen', set: async () => undefined },
+    keys: keyBindings.table(),
+    negotiation: 'plain',
+    display: {
+      theme: () => 'dark',
+      previewTheme: () => undefined,
+      storeTheme: async (theme, signal) => {
+        await writeTuiSetting(paths.home, paths.settingsFile, 'theme', theme, { lock: resolveLayoutLocks(paths).mechanism, signal });
+      },
+      notify: () => 'off',
+      storeNotify: async (mode, signal) => {
+        await writeTuiSetting(paths.home, paths.settingsFile, 'notify', mode, { lock: resolveLayoutLocks(paths).mechanism, signal });
+      },
+      a11y: () => ({ screenReader: false, reducedMotion: false }),
+      storedA11y: () => false,
+      storeA11y: async () => undefined,
+      storeTui: async () => undefined,
+      promptSuggestions: () => true,
+      pick: overlays.pick,
+    },
+    keyBindings: {
+      store: keyBindings,
+      choose: overlays.choose,
+      captureKey: overlays.captureKey,
+    },
+    overlays: {
+      choose: overlays.choose,
+      promptText: overlays.promptText,
+      closeScreen: overlays.closeScreen,
+    },
+    externalEditor: {
+      open: async () => ({ kind: 'unset' }),
+    },
+    clipboard: {
+      selected: () => undefined,
+      lastAnswer: () => {
+        for (let i = store.count() - 1; i >= 0; i -= 1) {
+          const entry = store.at(i).entry;
+          if (entry.kind === 'assistant') return entry.text;
+        }
+        return undefined;
+      },
+    },
+    refusedWhileRunning: () => {
+      if (!busy) return false;
+      emitToast('A run is currently in progress. Stop it first.');
+      return true;
+    },
+    status: () => [
+      `mode: ${currentMode()}`,
+      `session: ${sessionView?.id ?? 'none'}`,
+      `model: ${sessionView === undefined ? 'none' : shownModel(sessionView.model)}`,
+    ],
+    sessions: {
+      startNew: newSession,
+      resume: resumeSession,
+      current: () => sessionView?.id,
+      now: () => ports.clock.now(),
+      columns: () => DEFAULT_TERMINAL_COLS,
+    },
+    openInspector: (tab) => {
+      emit({ type: 'navigate', panel: 'inspect', ...(tab === undefined ? {} : { tab }) });
+    },
+    openSettings: async () => {
+      emit({ type: 'navigate', panel: 'settings' });
+    },
+    pane: {
+      open: () => {
+        void openTerminal().then(() => emit({ type: 'navigate', panel: 'terminal' })).catch((err) => appendError(describeFailure(err)));
+      },
+      close: () => {
+        void closeTerminal().catch((err) => appendError(describeFailure(err)));
+      },
+    },
+    ...(options.webuiPort === undefined ? {} : { webui: options.webuiPort }),
+  });
+
+  const submitPrompt = async (text: string, images?: readonly ImageAttachment[], runOptions?: StartRunOptions): Promise<void> => {
+    const trimmed = text.trim();
+    if (trimmed === '' && (images === undefined || images.length === 0)) return;
+    const view = await ensureActiveSession();
+    if (busy) {
+      await backend.inbox.add('steer', trimmed, images);
+      emitToast('Steer message queued.');
+      return;
+    }
+    suggestion = null;
+    runStarting(store, ports.clock.now());
+    flushSnapshotNow();
+    try {
+      const created = await backend.startRun(trimmed, {
+        ...runOptions,
+        ...(images !== undefined && images.length > 0 ? { images } : {}),
+      });
+      runCreated(store, created.id, created.createdAt);
+      void followLiveRun(created.id);
+    } catch (error) {
+      busy = false;
+      runLeft(store);
+      appendError(describeFailure(error));
+      flushSnapshotNow();
+    }
+    if (view.id !== sessionView?.id) sessionView = view;
+  };
+
+  const compact = async (instructions?: string): Promise<void> => {
+    await ensureActiveSession();
+    if (busy) {
+      emitToast('Wait for the current run to finish before compacting.');
+      return;
+    }
+    runStarting(store, ports.clock.now());
+    flushSnapshotNow();
+    try {
+      const run = await backend.compact(instructions);
+      runCreated(store, run.id, run.createdAt);
+      void followLiveRun(run.id);
+    } catch (error) {
+      busy = false;
+      runLeft(store);
+      appendError(describeFailure(error));
+      flushSnapshotNow();
+    }
+  };
+
+  const newSession = async (): Promise<void> => {
+    if (busy) {
+      emitToast('Wait for the current run to finish first.');
+      return;
+    }
+    sessionView = await backend.openSession(sessionView?.model ?? options.initialModel, currentMode(), effortOf(sessionView?.effort) ?? options.initialEffort);
+    await replayCurrentSession();
+    startSessionEventsWatcher();
+    emit({ type: 'sessions.changed' });
+  };
+
+  const resumeSession = async (id: string): Promise<void> => {
+    if (busy) {
+      emitToast('Wait for the current run to finish first.');
+      return;
+    }
+    const located = await backend.locateSession(id);
+    if (located.folder === 'other') {
+      appendInfo(`Session ${id} belongs to another folder (${located.session.cwd}). Run:\n${reopenSessionCommand(located.session.id)}`);
+      return;
+    }
+    sessionView = await backend.resumeSession(located.session.id);
+    await replayCurrentSession();
+    startSessionEventsWatcher();
+    emit({ type: 'sessions.changed' });
+  };
+
+  const openTerminal = async (cols = DEFAULT_TERMINAL_COLS, rows = DEFAULT_TERMINAL_ROWS): Promise<WebUiTerminalState> => {
+    const view = await ensureActiveSession();
+    if (terminalOpen && terminalAttachment !== undefined) return buildTerminalState();
+    terminalCols = cols;
+    terminalRows = rows;
+    const signal = new AbortController().signal;
+    const existing = await backend.terminal.lookup(view.id, signal);
+    const location = existing ?? (await backend.terminal.open(view.id, { cols, rows }, signal)).location;
+    if (existing === undefined) terminalNotices = undefined;
+    emulator = createEmulator({ cols, rows, scrollback: TERMINAL_SCROLLBACK_LINES });
+    emulator.onChange(() => {
+      emit({ type: 'terminal.frame', terminal: buildTerminalState() });
+    });
+    terminalAttachment = await backend.terminal.attach(
+      location,
+      { cols, rows, take: 'always' },
+      {
+        onMessage: (message, bytes) => {
+          if (message.op === 'snapshot' || message.op === 'output') {
+            if (bytes !== undefined && bytes.length > 0) {
+              terminalBytesQueue = terminalBytesQueue.then(() => emulator?.write(bytes)).catch(() => undefined);
+            }
+          } else if (message.op === 'ended') {
+            terminalOpen = false;
+            emit({ type: 'terminal.frame', terminal: buildTerminalState() });
+          } else if (message.op === 'error') {
+            terminalNotices = message.cause;
+            emit({ type: 'terminal.frame', terminal: buildTerminalState() });
+          }
+        },
+        onClose: () => {
+          terminalOpen = false;
+          terminalAttachment = undefined;
+          emit({ type: 'terminal.frame', terminal: buildTerminalState() });
+        },
+      },
+      signal,
+    );
+    terminalOpen = true;
+    flushSnapshotNow();
+    return buildTerminalState();
+  };
+
+  const closeTerminal = async (): Promise<WebUiTerminalState> => {
+    if (sessionView !== undefined) {
+      await backend.terminal.close(sessionView.id, new AbortController().signal).catch(() => false);
+    }
+    terminalOpen = false;
+    terminalAttachment = undefined;
+    emulator?.dispose();
+    emulator = undefined;
+    flushSnapshotNow();
+    return buildTerminalState();
+  };
+
+  const buildSnapshot = (): WebUiSnapshot => {
+    const entries: { id: number; entry: Entry }[] = [];
+    for (let i = 0; i < store.count(); i += 1) {
+      const item = store.at(i);
+      if (item.entry.kind !== 'retired') entries.push({ id: item.id, entry: item.entry });
+    }
+    const st = store.state();
+    const trustDecision = trustView?.decision === 'trusted' ? 'trusted' : trustView?.decision === 'untrusted' ? 'untrusted' : 'pending';
+    return {
+      version: ports.version,
+      cwd: backend.cwd,
+      sessionId: sessionView?.id,
+      sessionName: sessionView?.name ?? undefined,
+      runId: activeRunId ?? st.runId,
+      runStatus: st.runStatus,
+      busy,
+      phase: st.phase,
+      model: sessionView?.model,
+      shownModel: sessionView === undefined ? undefined : shownModel(sessionView.model),
+      effort: effortOf(sessionView?.effort),
+      availableEfforts,
+      mode: currentMode(),
+      availableModes: selectableModes({ bypassAllowed: currentBypassAllowed() }),
+      outputStyle: sessionView?.outputStyle,
+      trust: { decision: trustDecision, folder: trustView?.path ?? backend.cwd, pendingItems: pendingTrustItems },
+      entries,
+      approval: st.approval,
+      queuedApprovalsCount: st.queuedApprovals.length,
+      elicitation: buildElicitationState(),
+      queuedElicitationsCount: st.queuedElicitations.length,
+      usage: st.usage,
+      sessionTokens: sessionTokens(st),
+      contextTokens: st.contextTokens,
+      subagents: st.subagents,
+      suggestion,
+      overlay: buildOverlayState(),
+      terminal: buildTerminalState(),
+      slashCommands: slashRegistry.list().map(slashInfoOf),
+      shellRunning,
+    };
+  };
+
+  return {
+    boot: async () => {
+      if (options.attachExisting) {
+        await syncFromBackend();
+        return;
+      }
+      await refreshTrust();
+      if (trustView?.decision === 'trusted' || trustView?.decision === 'untrusted') {
+        await ensureActiveSession();
+      } else {
+        flushSnapshotNow();
+      }
+    },
+    syncFromBackend,
+    notifyExternalRun: (runId) => {
+      if (!seenRunIds.has(runId)) void followLiveRun(runId);
+    },
+    notifySessionChanged: () => {
+      void syncFromBackend();
+    },
+    snapshot: buildSnapshot,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    decideTrust: async (decision) => {
+      await backend.decideTrust(decision);
+      await refreshTrust();
+      await ensureActiveSession();
+      flushSnapshotNow();
+      return buildSnapshot();
+    },
+    submitPrompt: (text, images) => submitPrompt(text, images),
+    runSlash: async (input) => {
+      const parsed = parseSlash(input);
+      if (parsed === undefined) {
+        await submitPrompt(input);
+        return;
+      }
+      const command = slashRegistry.find(parsed.name);
+      if (command === undefined) {
+        const skill = (await backend.skills().catch(() => ({ skills: [] }))).skills.find((item) => item.name === parsed.name);
+        if (skill !== undefined) {
+          await submitPrompt(parsed.args === '' ? `/${skill.name}` : parsed.args, undefined, { skill: skill.name });
+          return;
+        }
+        appendInfo(`Unknown command /${parsed.name}. Try /help.`);
+        return;
+      }
+      if (command.needsSession !== false && sessionView === undefined) {
+        await ensureActiveSession();
+      }
+      try {
+        await command.run(parsed.args, buildSlashContext());
+      } catch (error) {
+        appendError(describeFailure(error));
+      }
+      flushSnapshotNow();
+    },
+    cancelRun: async () => {
+      if (activeRunId === undefined) return;
+      await backend.cancel(activeRunId);
+      emitToast('Cancelling run...');
+    },
+    compact,
+    resolveApproval: async (approvalId, optionId) => {
+      await backend.resolveApproval(approvalId, optionId);
+      flushSnapshotNow();
+    },
+    resolveElicitation: async (inputId, responses) => {
+      await backend.resolveElicitation(inputId, responses);
+      flushSnapshotNow();
+    },
+    resolveOverlay: async (overlayId, answer) => {
+      if (currentOverlay === undefined || currentOverlay.id !== overlayId) {
+        return { ok: false, error: 'Overlay is no longer active.' };
+      }
+      if (currentOverlay.kind === 'choose') {
+        if (answer.cancel === true || answer.index === undefined) {
+          currentOverlay.resolve(undefined);
+          return { ok: true };
+        }
+        if (answer.index < 0 || answer.index >= currentOverlay.rows.length) {
+          return { ok: false, error: 'Selection index is out of range.' };
+        }
+        currentOverlay.resolve({ index: answer.index, alt: answer.alt === true });
+        return { ok: true };
+      }
+      if (currentOverlay.kind === 'text') {
+        if (answer.cancel === true || answer.text === undefined) {
+          currentOverlay.resolve(undefined);
+          return { ok: true };
+        }
+        const validationError = currentOverlay.request.validate(answer.text);
+        if (validationError !== undefined) {
+          currentOverlay.error = validationError;
+          flushSnapshotNow();
+          return { ok: false, error: validationError };
+        }
+        currentOverlay.resolve(answer.text);
+        return { ok: true };
+      }
+      if (currentOverlay.kind === 'waiting') {
+        if (answer.cancel === true) {
+          currentOverlay.handlers.cancel();
+          clearOverlay(overlayId);
+          return { ok: true };
+        }
+        if (answer.text !== undefined) {
+          currentOverlay.handlers.deliver(answer.text);
+          currentOverlay.delivered = true;
+          flushSnapshotNow();
+          return { ok: true };
+        }
+        return { ok: false, error: 'Provide the pasted redirect URL or cancel.' };
+      }
+      if (answer.cancel === true && currentOverlay.cancellable) {
+        currentOverlay.cancel();
+        clearOverlay(overlayId);
+        return { ok: true };
+      }
+      return { ok: false, error: 'This loading overlay cannot be answered.' };
+    },
+    toggleThoughtEntry: (itemId) => {
+      toggleThought(store, itemId);
+      flushSnapshotNow();
+    },
+    setMode: setModeInternal,
+    setModel: setModelInternal,
+    setEffort: setEffortInternal,
+    setOutputStyle: async (style) => {
+      await ensureActiveSession();
+      if (backend.setOutputStyle !== undefined) {
+        sessionView = await backend.setOutputStyle(style);
+        flushSnapshotNow();
+      }
+    },
+    newSession,
+    resumeSession,
+    renameSession: async (name) => {
+      await ensureActiveSession();
+      if (backend.renameSession !== undefined) {
+        sessionView = await backend.renameSession(name);
+        flushSnapshotNow();
+        emit({ type: 'sessions.changed' });
+      }
+    },
+    undoSession: async (request) => {
+      await ensureActiveSession();
+      if (backend.undoSession === undefined) throw new Error('Session undo is not available.');
+      const res = await backend.undoSession(request);
+      await replayCurrentSession();
+      return res;
+    },
+    forkSession: async (request) => {
+      await ensureActiveSession();
+      if (backend.forkSession === undefined) throw new Error('Session fork is not available.');
+      const forked = await backend.forkSession(request);
+      emit({ type: 'sessions.changed' });
+      return forked;
+    },
+    sendSessionMessage: async (to, text, delivery) => {
+      await ensureActiveSession();
+      if (backend.sendSessionMessage === undefined) throw new Error('Session messaging is not available.');
+      return backend.sendSessionMessage(to, text, delivery);
+    },
+    resolvePeerMessage: async (messageId, decision) => {
+      await ensureActiveSession();
+      if (backend.resolvePeerMessage === undefined) throw new Error('Peer message resolution is not available.');
+      return backend.resolvePeerMessage(messageId, decision);
+    },
+    runUserShell: async (command, include) => {
+      await ensureActiveSession();
+      const id = `shell:${ports.uuid()}`;
+      shellRunning = true;
+      appendEntry(store, { kind: 'tool', callId: id, name: 'Shell', title: `$ ${command}`, toolKind: 'execute', rawInput: { command, include }, status: 'running', calledAt: ports.clock.now(), shownAt: ports.clock.now() }, `call:${id}`);
+      flushSnapshotNow();
+      try {
+        const end = await backend.userInput.shell(command, include, {
+          onOutput: (chunk) => {
+            appendInfo(chunk);
+          },
+          onUnprotected: (reason) => {
+            appendEntry(store, { kind: 'notice', level: 'warning', text: reason });
+            flushSnapshotNow();
+          },
+        });
+        if (end.kind === 'refused') {
+          appendEntry(store, { kind: 'notice', level: 'warning', text: end.reason });
+        } else {
+          appendEntry(store, { kind: 'info', text: `$ ${command} (exit ${end.record.exitCode ?? 'done'})` });
+        }
+      } finally {
+        shellRunning = false;
+        flushSnapshotNow();
+      }
+    },
+    stopUserShell: async () => {
+      await backend.userInput.stopShell();
+      shellRunning = false;
+      flushSnapshotNow();
+    },
+    openTerminal,
+    closeTerminal,
+    writeTerminal: (data) => {
+      terminalAttachment?.input(new TextEncoder().encode(data));
+    },
+    resizeTerminal: (cols, rows) => {
+      terminalCols = cols;
+      terminalRows = rows;
+      emulator?.resize(cols, rows);
+      terminalAttachment?.resize(cols, rows);
+      emit({ type: 'terminal.frame', terminal: buildTerminalState() });
+    },
+    navigate: (panel, tab) => {
+      emit({ type: 'navigate', panel, ...(tab === undefined ? {} : { tab }) });
+    },
+    dispose: () => {
+      disposed = true;
+      if (snapshotTimer !== undefined) {
+        ports.timers.clearTimeout(snapshotTimer);
+        snapshotTimer = undefined;
+      }
+      runAbort?.abort();
+      sessionInboxAbort?.abort();
+      overlays.closeScreen();
+      emulator?.dispose();
+      emulator = undefined;
+      terminalAttachment = undefined;
+      listeners.clear();
+    },
+  };
+};

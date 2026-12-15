@@ -1,0 +1,761 @@
+import { createServer } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { SettingsLayer, SettingsOperation } from '@momonga/config';
+import type {
+  CodeGraphRequest,
+  ElicitationAnswerRecord,
+  ImageAttachment,
+  InboxDelivery,
+  InspectorContextExcludeRequest,
+  InspectorMemoryControlRequest,
+  OracleCheckRequest,
+  OracleEvolveRequest,
+  OracleMutateRequest,
+  OutputStyle,
+  PeerMessageDecision,
+  PermissionMode,
+  ReasoningEffort,
+  SessionForkRequest,
+  SessionUndoRequest,
+} from '@momonga/protocol';
+import { JsonDepthError, isRecord, parseOutsideJson } from '@momonga/foundation';
+import { describeFailure } from '../failure.ts';
+import type { CliPorts } from '../ports.ts';
+import type { MemoryFilter } from '../client/runtime-client.ts';
+import type { TuiBackend } from '../tui/backend.ts';
+import { renderQrSvg, renderQrTerminal } from './qr.ts';
+import {
+  SECURITY_HEADERS,
+  WEBUI_DEFAULT_PORT,
+  WEBUI_MAX_BODY_OCTETS,
+  constantTimeTokenEqual,
+  extractRequestToken,
+  isAllowedHost,
+  isSameOriginMutation,
+  sessionCookieHeader,
+} from './security.ts';
+import type { WebUiSessionHub } from './session-hub.ts';
+import type { WebUiServerInfo } from './types.ts';
+import { WEBUI_CSS, WEBUI_FAVICON_SVG, WEBUI_HTML, WEBUI_JS } from './webui-assets.generated.ts';
+
+export type WebUiServerOptions = {
+  readonly ports: CliPorts;
+  readonly backend: TuiBackend;
+  readonly hub: WebUiSessionHub;
+  readonly lan: boolean;
+  readonly port?: number;
+  readonly token?: string;
+  readonly assets?: {
+    readonly html: string;
+    readonly js: string;
+    readonly css: string;
+    readonly faviconSvg: string;
+  };
+};
+
+export type WebUiServerHandle = {
+  info(): WebUiServerInfo;
+  terminalQr(): string | undefined;
+  close(): Promise<void>;
+};
+
+const SSE_KEEPALIVE_INTERVAL = 15_000;
+
+const MANIFEST_JSON = JSON.stringify({
+  name: 'MomongaCode',
+  short_name: 'MomongaCode',
+  display: 'standalone',
+  start_url: '/',
+  background_color: '#0d1117',
+  theme_color: '#0d1117',
+  icons: [{ src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml' }],
+});
+
+class PayloadTooLargeError extends Error {}
+class InvalidJsonError extends Error {}
+
+const readJsonBody = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
+  let total = 0;
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > WEBUI_MAX_BODY_OCTETS) throw new PayloadTooLargeError('Request body exceeds maximum size.');
+    chunks.push(buf);
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (text === '') return {};
+  let parsed: unknown;
+  try {
+    parsed = parseOutsideJson(text);
+  } catch (error) {
+    if (error instanceof JsonDepthError) throw new InvalidJsonError('Request body JSON exceeds maximum nesting depth.');
+    throw new InvalidJsonError('Request body is not valid JSON.');
+  }
+  if (!isRecord(parsed)) throw new InvalidJsonError('Request body must be a JSON object.');
+  return parsed;
+};
+
+const sendHeaders = (res: ServerResponse, status: number, extra: Readonly<Record<string, string | string[]>> = {}): void => {
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+  for (const [k, v] of Object.entries(extra)) res.setHeader(k, v);
+  res.statusCode = status;
+};
+
+const sendJson = (res: ServerResponse, status: number, body: unknown, extraHeaders: Readonly<Record<string, string | string[]>> = {}): void => {
+  sendHeaders(res, status, { 'content-type': 'application/json; charset=utf-8', ...extraHeaders });
+  res.end(JSON.stringify(body));
+};
+
+const sendText = (res: ServerResponse, status: number, contentType: string, body: string): void => {
+  sendHeaders(res, status, { 'content-type': contentType });
+  res.end(body);
+};
+
+const listenOn = (server: Server, host: string, port: number): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const onError = (err: Error): void => {
+      server.off('listening', onListening);
+      reject(err);
+    };
+    const onListening = (): void => {
+      server.off('error', onError);
+      const address = server.address();
+      if (address === null || typeof address === 'string') {
+        reject(new Error('Web UI server did not bind to a TCP port.'));
+        return;
+      }
+      resolve(address.port);
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, host);
+  });
+
+const stringField = (body: Record<string, unknown>, key: string): string | undefined => (typeof body[key] === 'string' ? body[key] : undefined);
+
+export const startWebUiServer = async (options: WebUiServerOptions): Promise<WebUiServerHandle> => {
+  const { ports, backend, hub, lan } = options;
+  const assets = options.assets ?? { html: WEBUI_HTML, js: WEBUI_JS, css: WEBUI_CSS, faviconSvg: WEBUI_FAVICON_SVG };
+  const token = options.token ?? ports.webuiHost?.randomHex(32) ?? `${ports.uuid().replaceAll('-', '')}${ports.uuid().replaceAll('-', '')}`;
+  const lanAddresses = lan ? (ports.webuiHost?.lanAddresses() ?? []) : [];
+  const sseClients = new Set<{ res: ServerResponse; close(): void }>();
+  let boundPort = 0;
+
+  const isAuthenticated = (req: IncomingMessage): boolean => {
+    const given = extractRequestToken(req.headers);
+    return given !== undefined && constantTimeTokenEqual(given, token);
+  };
+
+  const serverInfo = (): WebUiServerInfo => {
+    const url = `http://127.0.0.1:${boundPort}/`;
+    const tokenizedUrl = `${url}#token=${token}`;
+    const lanUrls = lanAddresses.map((ip) => `http://${ip}:${boundPort}/`);
+    const tokenizedLanUrls = lanUrls.map((base) => `${base}#token=${token}`);
+    const primaryLan = tokenizedLanUrls[0];
+    return {
+      url,
+      tokenizedUrl,
+      lan,
+      port: boundPort,
+      lanUrls,
+      tokenizedLanUrls,
+      ...(primaryLan === undefined ? {} : { primaryQrSvg: renderQrSvg(primaryLan) }),
+      clients: sseClients.size,
+    };
+  };
+
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const method = req.method ?? 'GET';
+    if (!isAllowedHost(req.headers.host, { port: boundPort, lan, lanAddresses })) {
+      sendJson(res, 403, { error: 'Forbidden host.' });
+      return;
+    }
+    if (method !== 'GET' && method !== 'HEAD' && !isSameOriginMutation(req.headers.origin, req.headers.host)) {
+      sendJson(res, 403, { error: 'Cross-origin mutation rejected.' });
+      return;
+    }
+
+    const parsedUrl = new URL(req.url ?? '/', `http://127.0.0.1:${boundPort}`);
+    const pathname = parsedUrl.pathname;
+
+    // Static assets (unauthenticated; JS holds no secrets)
+    if (method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
+      sendText(res, 200, 'text/html; charset=utf-8', assets.html);
+      return;
+    }
+    if (method === 'GET' && pathname === '/app.js') {
+      sendText(res, 200, 'application/javascript; charset=utf-8', assets.js);
+      return;
+    }
+    if (method === 'GET' && pathname === '/app.css') {
+      sendText(res, 200, 'text/css; charset=utf-8', assets.css);
+      return;
+    }
+    if (method === 'GET' && pathname === '/favicon.svg') {
+      sendText(res, 200, 'image/svg+xml; charset=utf-8', assets.faviconSvg);
+      return;
+    }
+    if (method === 'GET' && pathname === '/manifest.json') {
+      sendText(res, 200, 'application/manifest+json; charset=utf-8', MANIFEST_JSON);
+      return;
+    }
+
+    // Auth endpoints
+    if (method === 'POST' && pathname === '/api/auth/session') {
+      const body = await readJsonBody(req);
+      const given = stringField(body, 'token') ?? '';
+      if (!constantTimeTokenEqual(given, token)) {
+        sendJson(res, 401, { error: 'Invalid access token.' });
+        return;
+      }
+      sendJson(res, 200, { authenticated: true }, { 'set-cookie': sessionCookieHeader(token) });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/auth/logout') {
+      sendJson(res, 200, { authenticated: false }, { 'set-cookie': sessionCookieHeader('', true) });
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/auth/check') {
+      if (!isAuthenticated(req)) {
+        sendJson(res, 401, { authenticated: false });
+        return;
+      }
+      sendJson(res, 200, { authenticated: true });
+      return;
+    }
+
+    if (!pathname.startsWith('/api/')) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+
+    if (!isAuthenticated(req)) {
+      sendJson(res, 401, { error: 'Authentication required.' });
+      return;
+    }
+
+    // SSE stream
+    if (method === 'GET' && pathname === '/api/events') {
+      sendHeaders(res, 200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+      });
+      res.flushHeaders?.();
+      const writeFrame = (eventName: string, data: unknown): void => {
+        if (res.writableEnded) return;
+        res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+      let timer: unknown = undefined;
+      const armKeepAlive = (): void => {
+        if (timer !== undefined) ports.timers.clearTimeout(timer);
+        timer = ports.timers.setTimeout(() => {
+          if (!res.writableEnded) {
+            res.write(': keep-alive\n\n');
+            armKeepAlive();
+          }
+        }, SSE_KEEPALIVE_INTERVAL);
+      };
+      const unsubscribe = hub.subscribe((event) => {
+        writeFrame(event.type, event);
+        armKeepAlive();
+      });
+      const clientHandle = {
+        res,
+        close: () => {
+          unsubscribe();
+          if (timer !== undefined) {
+            ports.timers.clearTimeout(timer);
+            timer = undefined;
+          }
+          sseClients.delete(clientHandle);
+          if (!res.writableEnded) res.end();
+        },
+      };
+      sseClients.add(clientHandle);
+      req.on('close', clientHandle.close);
+      res.on('close', clientHandle.close);
+      writeFrame('snapshot', { type: 'snapshot', state: hub.snapshot() });
+      armKeepAlive();
+      return;
+    }
+
+    // State & info
+    if (method === 'GET' && pathname === '/api/state') {
+      sendJson(res, 200, hub.snapshot());
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/server-info') {
+      sendJson(res, 200, serverInfo());
+      return;
+    }
+
+    // Trust
+    if (method === 'POST' && pathname === '/api/trust') {
+      const body = await readJsonBody(req);
+      const decision = stringField(body, 'decision');
+      if (decision !== 'trusted' && decision !== 'untrusted') {
+        sendJson(res, 400, { error: 'decision must be "trusted" or "untrusted".' });
+        return;
+      }
+      sendJson(res, 200, await hub.decideTrust(decision));
+      return;
+    }
+
+    // Chat, slash, approvals, elicitations, overlays
+    if (method === 'POST' && pathname === '/api/prompt') {
+      const body = await readJsonBody(req);
+      const text = stringField(body, 'text') ?? '';
+      const images = Array.isArray(body['images']) ? (body['images'] as ImageAttachment[]) : undefined;
+      await hub.submitPrompt(text, images);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/slash') {
+      const body = await readJsonBody(req);
+      const input = stringField(body, 'input') ?? '';
+      void hub.runSlash(input);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/cancel') {
+      await hub.cancelRun();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/compact') {
+      const body = await readJsonBody(req);
+      await hub.compact(stringField(body, 'instructions'));
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/thought/toggle') {
+      const body = await readJsonBody(req);
+      const itemId = stringField(body, 'itemId');
+      if (itemId === undefined) {
+        sendJson(res, 400, { error: 'itemId is required.' });
+        return;
+      }
+      hub.toggleThoughtEntry(itemId);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname.startsWith('/api/approvals/')) {
+      const approvalId = decodeURIComponent(pathname.slice('/api/approvals/'.length));
+      const body = await readJsonBody(req);
+      const optionId = stringField(body, 'optionId');
+      if (optionId === undefined) {
+        sendJson(res, 400, { error: 'optionId is required.' });
+        return;
+      }
+      await hub.resolveApproval(approvalId, optionId);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname.startsWith('/api/elicitations/')) {
+      const inputId = decodeURIComponent(pathname.slice('/api/elicitations/'.length));
+      const body = await readJsonBody(req);
+      const responses = isRecord(body['responses']) ? (body['responses'] as Readonly<Record<string, ElicitationAnswerRecord>>) : {};
+      await hub.resolveElicitation(inputId, responses);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname.startsWith('/api/overlays/')) {
+      const overlayId = decodeURIComponent(pathname.slice('/api/overlays/'.length));
+      const body = await readJsonBody(req);
+      const result = await hub.resolveOverlay(overlayId, {
+        ...(typeof body['index'] === 'number' ? { index: body['index'] } : {}),
+        ...(typeof body['alt'] === 'boolean' ? { alt: body['alt'] } : {}),
+        ...(typeof body['text'] === 'string' ? { text: body['text'] } : {}),
+        ...(typeof body['cancel'] === 'boolean' ? { cancel: body['cancel'] } : {}),
+      });
+      sendJson(res, result.ok ? 200 : 400, result);
+      return;
+    }
+    if (method === 'GET' && pathname.startsWith('/api/tool-result/')) {
+      const parts = pathname.slice('/api/tool-result/'.length).split('/');
+      if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        sendJson(res, 400, { error: 'Expected /api/tool-result/:runId/:callId.' });
+        return;
+      }
+      const offset = Number(parsedUrl.searchParams.get('offset') ?? '0');
+      const page = await backend.toolResult(decodeURIComponent(parts[0]), decodeURIComponent(parts[1]), Number.isFinite(offset) ? offset : 0);
+      sendJson(res, 200, page);
+      return;
+    }
+
+    // Sessions
+    if (method === 'GET' && pathname === '/api/sessions') {
+      const [sessions, active, peerMessages] = await Promise.all([
+        backend.sessions(),
+        backend.activeSessions?.().catch(() => []) ?? Promise.resolve([]),
+        backend.peerMessages?.().catch(() => []) ?? Promise.resolve([]),
+      ]);
+      sendJson(res, 200, { sessions, active, peerMessages });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/sessions/new') {
+      await hub.newSession();
+      sendJson(res, 200, hub.snapshot());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/sessions/undo') {
+      const body = await readJsonBody(req);
+      const result = await hub.undoSession(body as SessionUndoRequest);
+      sendJson(res, 200, result);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/sessions/fork') {
+      const body = await readJsonBody(req);
+      const result = await hub.forkSession(body as SessionForkRequest);
+      sendJson(res, 200, result);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/sessions/send') {
+      const body = await readJsonBody(req);
+      const to = stringField(body, 'to');
+      const text = stringField(body, 'text');
+      const delivery = stringField(body, 'delivery') as InboxDelivery | undefined;
+      if (to === undefined || text === undefined) {
+        sendJson(res, 400, { error: 'to and text are required.' });
+        return;
+      }
+      sendJson(res, 200, await hub.sendSessionMessage(to, text, delivery));
+      return;
+    }
+    if (method === 'POST' && pathname.startsWith('/api/sessions/peer-messages/')) {
+      const id = decodeURIComponent(pathname.slice('/api/sessions/peer-messages/'.length));
+      const body = await readJsonBody(req);
+      const decision = stringField(body, 'decision') as PeerMessageDecision | undefined;
+      if (decision === undefined) {
+        sendJson(res, 400, { error: 'decision is required.' });
+        return;
+      }
+      sendJson(res, 200, await hub.resolvePeerMessage(id, decision));
+      return;
+    }
+    if (method === 'POST' && pathname.startsWith('/api/sessions/') && pathname.endsWith('/resume')) {
+      const id = decodeURIComponent(pathname.slice('/api/sessions/'.length, -'/resume'.length));
+      await hub.resumeSession(id);
+      sendJson(res, 200, hub.snapshot());
+      return;
+    }
+    if (method === 'POST' && pathname.startsWith('/api/sessions/') && pathname.endsWith('/rename')) {
+      const body = await readJsonBody(req);
+      const name = body['name'] === null ? null : stringField(body, 'name') ?? null;
+      await hub.renameSession(name);
+      sendJson(res, 200, hub.snapshot());
+      return;
+    }
+
+    // Models, mode, effort, style, login/logout
+    if (method === 'GET' && pathname === '/api/models') {
+      const [models, catalog, health] = await Promise.all([backend.models().catch(() => []), backend.modelList(), backend.health()]);
+      sendJson(res, 200, { models, catalog, health });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/model') {
+      const body = await readJsonBody(req);
+      const model = stringField(body, 'model');
+      if (model === undefined) {
+        sendJson(res, 400, { error: 'model is required.' });
+        return;
+      }
+      const effort = stringField(body, 'effort') as ReasoningEffort | undefined;
+      await hub.setModel(model, effort);
+      sendJson(res, 200, hub.snapshot());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/mode') {
+      const body = await readJsonBody(req);
+      const mode = stringField(body, 'mode') as PermissionMode | undefined;
+      if (mode === undefined) {
+        sendJson(res, 400, { error: 'mode is required.' });
+        return;
+      }
+      await hub.setMode(mode);
+      sendJson(res, 200, hub.snapshot());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/effort') {
+      const body = await readJsonBody(req);
+      const effort = body['effort'] === null ? null : (stringField(body, 'effort') as ReasoningEffort | undefined);
+      if (effort === undefined) {
+        sendJson(res, 400, { error: 'effort is required.' });
+        return;
+      }
+      await hub.setEffort(effort);
+      sendJson(res, 200, hub.snapshot());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/style') {
+      const body = await readJsonBody(req);
+      const style = body['style'] === null ? null : (stringField(body, 'style') as OutputStyle | undefined);
+      if (style === undefined) {
+        sendJson(res, 400, { error: 'style is required.' });
+        return;
+      }
+      await hub.setOutputStyle(style);
+      sendJson(res, 200, hub.snapshot());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/login') {
+      const body = await readJsonBody(req);
+      const provider = stringField(body, 'provider') ?? '';
+      void hub.runSlash(provider === '' ? '/login' : `/login ${provider}`);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/logout') {
+      void hub.runSlash('/logout');
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    // Inspector
+    if (method === 'GET' && pathname === '/api/inspect') {
+      sendJson(res, 200, await backend.inspector());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/inspect/exclude') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await backend.inspectorExcludeContextItem(body as InspectorContextExcludeRequest));
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/inspect/memory') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await backend.inspectorControlMemory(body as InspectorMemoryControlRequest));
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/inspect/memory-search') {
+      const q = parsedUrl.searchParams.get('q') ?? '';
+      sendJson(res, 200, await backend.inspectorSearchMemories(q));
+      return;
+    }
+
+    // CodeGraph
+    if (method === 'POST' && pathname === '/api/codegraph') {
+      if (backend.codeGraph === undefined) {
+        sendJson(res, 501, { error: 'CodeGraph is not available.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await backend.codeGraph(body as Omit<CodeGraphRequest, 'cwd'>));
+      return;
+    }
+
+    // Oracles
+    if (method === 'GET' && pathname === '/api/oracles') {
+      if (backend.listOracles === undefined) {
+        sendJson(res, 501, { error: 'Oracles are not available.' });
+        return;
+      }
+      sendJson(res, 200, await backend.listOracles());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/oracles/check') {
+      if (backend.checkOracles === undefined) {
+        sendJson(res, 501, { error: 'Oracles are not available.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await backend.checkOracles(body as Omit<OracleCheckRequest, 'cwd'>));
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/oracles/evolve') {
+      if (backend.evolveOracles === undefined) {
+        sendJson(res, 501, { error: 'Oracles are not available.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await backend.evolveOracles(body as Omit<OracleEvolveRequest, 'cwd'>));
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/oracles/mutate') {
+      if (backend.mutateOracle === undefined) {
+        sendJson(res, 501, { error: 'Oracles are not available.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await backend.mutateOracle(body as Omit<OracleMutateRequest, 'cwd'>));
+      return;
+    }
+
+    // Settings
+    if (method === 'GET' && pathname === '/api/settings') {
+      sendJson(res, 200, { snapshot: await backend.settings(), layers: ['user', 'project', 'local'] });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/settings') {
+      const body = await readJsonBody(req);
+      const layer = stringField(body, 'layer') as SettingsLayer | undefined;
+      const operation = body['operation'] as SettingsOperation | undefined;
+      if (layer === undefined || !isRecord(operation)) {
+        sendJson(res, 400, { error: 'layer and operation are required.' });
+        return;
+      }
+      const result = await backend.editSettings(layer, operation, new AbortController().signal);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    // Memories & rules
+    if (method === 'GET' && pathname === '/api/memories') {
+      const scope = parsedUrl.searchParams.get('scope');
+      const state = parsedUrl.searchParams.get('state');
+      const filter: MemoryFilter = {
+        ...(scope ? { scope: scope as NonNullable<MemoryFilter['scope']> } : {}),
+        ...(state ? { state: state as NonNullable<MemoryFilter['state']> } : {}),
+      };
+      sendJson(res, 200, { memories: await backend.memories(filter), rules: await backend.rules().catch(() => []) });
+      return;
+    }
+    if (method === 'POST' && pathname.startsWith('/api/memories/')) {
+      const rest = pathname.slice('/api/memories/'.length);
+      const slash = rest.lastIndexOf('/');
+      if (slash <= 0) {
+        sendJson(res, 400, { error: 'Expected /api/memories/:id/:action.' });
+        return;
+      }
+      const id = decodeURIComponent(rest.slice(0, slash));
+      const action = rest.slice(slash + 1);
+      const body = await readJsonBody(req);
+      if (action === 'accept') sendJson(res, 200, await backend.acceptMemory(id));
+      else if (action === 'reject') sendJson(res, 200, await backend.rejectMemory(id));
+      else if (action === 'restore') sendJson(res, 200, await backend.restoreMemory(id));
+      else if (action === 'delete') {
+        await backend.deleteMemory(id);
+        sendJson(res, 200, { ok: true });
+      } else if (action === 'edit') {
+        const text = stringField(body, 'text');
+        if (text === undefined) {
+          sendJson(res, 400, { error: 'text is required.' });
+          return;
+        }
+        sendJson(res, 200, await backend.editMemory(id, text));
+      } else {
+        sendJson(res, 400, { error: `Unknown memory action ${action}.` });
+      }
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/rules') {
+      sendJson(res, 200, await backend.rules());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/rules') {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await backend.addRule(body as Parameters<TuiBackend['addRule']>[0]));
+      return;
+    }
+    if (method === 'POST' && pathname.startsWith('/api/rules/') && pathname.endsWith('/retire')) {
+      const id = decodeURIComponent(pathname.slice('/api/rules/'.length, -'/retire'.length));
+      sendJson(res, 200, await backend.retireRule(id));
+      return;
+    }
+
+    // Extensions & files & network
+    if (method === 'GET' && pathname === '/api/extensions') {
+      const [mcp, folderMcp, skills, agents, network] = await Promise.all([
+        backend.mcpServers().catch(() => []),
+        backend.folderMcpServers().catch(() => []),
+        backend.skills().catch(() => ({ skills: [] })),
+        backend.agents().catch(() => ({ agents: [], errors: [] })),
+        backend.network(new AbortController().signal).catch(() => undefined),
+      ]);
+      sendJson(res, 200, { mcp, folderMcp, skills, agents, network });
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/files') {
+      sendJson(res, 200, await backend.userInput.fileCandidates(new AbortController().signal));
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/network') {
+      sendJson(res, 200, await backend.network(new AbortController().signal));
+      return;
+    }
+
+    // Shell & Terminal
+    if (method === 'POST' && pathname === '/api/shell') {
+      const body = await readJsonBody(req);
+      const command = stringField(body, 'command') ?? '';
+      const include = body['include'] !== false;
+      void hub.runUserShell(command, include);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/shell/stop') {
+      await hub.stopUserShell();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/terminal/open') {
+      const body = await readJsonBody(req);
+      const cols = typeof body['cols'] === 'number' ? body['cols'] : undefined;
+      const rows = typeof body['rows'] === 'number' ? body['rows'] : undefined;
+      sendJson(res, 200, await hub.openTerminal(cols, rows));
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/terminal/close') {
+      sendJson(res, 200, await hub.closeTerminal());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/terminal/input') {
+      const body = await readJsonBody(req);
+      const data = stringField(body, 'data') ?? '';
+      hub.writeTerminal(data);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/terminal/resize') {
+      const body = await readJsonBody(req);
+      const cols = typeof body['cols'] === 'number' ? body['cols'] : 100;
+      const rows = typeof body['rows'] === 'number' ? body['rows'] : 28;
+      hub.resizeTerminal(cols, rows);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    sendJson(res, 404, { error: `Unknown API route ${method} ${pathname}.` });
+  };
+
+  const server = createServer((req, res) => {
+    void handleRequest(req, res).catch((error) => {
+      if (res.headersSent) {
+        if (!res.writableEnded) res.end();
+        return;
+      }
+      if (error instanceof PayloadTooLargeError) sendJson(res, 413, { error: error.message });
+      else if (error instanceof InvalidJsonError) sendJson(res, 400, { error: error.message });
+      else sendJson(res, 500, { error: describeFailure(error) });
+    });
+  });
+
+  const bindHost = lan ? '0.0.0.0' : '127.0.0.1';
+  if (options.port !== undefined) {
+    boundPort = await listenOn(server, bindHost, options.port);
+  } else {
+    try {
+      boundPort = await listenOn(server, bindHost, WEBUI_DEFAULT_PORT);
+    } catch (error) {
+      const code = isRecord(error) && typeof error['code'] === 'string' ? error['code'] : undefined;
+      if (code !== 'EADDRINUSE') throw error;
+      boundPort = await listenOn(server, bindHost, 0);
+    }
+  }
+
+  return {
+    info: serverInfo,
+    terminalQr: () => {
+      const primary = serverInfo().tokenizedLanUrls[0];
+      return primary === undefined ? undefined : renderQrTerminal(primary);
+    },
+    close: async () => {
+      for (const client of [...sseClients]) client.close();
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    },
+  };
+};

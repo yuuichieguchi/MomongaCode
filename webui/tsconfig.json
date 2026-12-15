@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2024", "DOM", "DOM.Iterable"],
+    "types": [],
+    "paths": {
+      "highlight.js/lib/core": ["../packages/cli/src/tui/screen/highlight-core.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "../packages/cli/src/tui/screen/highlight-languages.d.ts"]
+}

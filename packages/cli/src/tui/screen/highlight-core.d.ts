@@ -15,7 +15,8 @@ export interface HighlightApi {
   registerLanguage(name: string, language: LanguageFn): void;
   listLanguages(): string[];
   getLanguage(name: string): { aliases?: string[] } | undefined;
-  highlight(code: string, options: { language: string }): object;
+  highlight(code: string, options: { language: string }): { value: string };
+  highlightAuto(code: string): { value: string; language?: string };
 }
 
 declare const hljs: HighlightApi;

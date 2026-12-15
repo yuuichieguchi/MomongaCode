@@ -20,7 +20,9 @@ import type { BackgroundCheckHandle, UpdateWiring } from '../update/background.t
 import { App } from './app.tsx';
 import type { TuiOutcome } from './app.tsx';
 import type { SessionSummary } from './session-list.ts';
-import type { AutoModePort, ShellPort } from './slash.ts';
+import type { AutoModePort, ShellPort, WebUiPort, WebUiStartOptions, WebUiStatus } from './slash.ts';
+import type { WebUiServerHandle } from '../webui/server.ts';
+import type { WebUiSessionHub } from '../webui/session-hub.ts';
 import { autoModeCheck, autoModeCheckPortsOf, autoModeStatus, autoModeStatusPortsOf } from '../commands/auto-mode.ts';
 import { createTuiBackend } from './backend.ts';
 import { createBackgroundTasks } from './background-tasks.ts';
@@ -175,6 +177,78 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   const autoMode: AutoModePort = {
     check: async (checkOptions, write) => autoModeCheck(await autoModeCheckPortsOf(ports, write, checkOptions.signal), checkOptions),
     status: async (statusOptions, write) => autoModeStatus(await autoModeStatusPortsOf(ports, write, statusOptions.signal), statusOptions),
+  };
+  let webuiInstance: { hub: WebUiSessionHub; server: WebUiServerHandle; lan: boolean; port: number | undefined } | undefined;
+  const stopWebUi = async (): Promise<boolean> => {
+    const active = webuiInstance;
+    if (active === undefined) return false;
+    webuiInstance = undefined;
+    await active.server.close();
+    active.hub.dispose();
+    return true;
+  };
+  const webuiPort: WebUiPort = {
+    start: async (startOptions: WebUiStartOptions) => {
+      const requestedLan = startOptions.lan === true;
+      const requestedPort = startOptions.port;
+      if (webuiInstance !== undefined && (webuiInstance.lan !== requestedLan || (requestedPort !== undefined && requestedPort !== webuiInstance.server.info().port))) {
+        await stopWebUi();
+      }
+      if (webuiInstance === undefined) {
+        const [{ createWebUiSessionHub }, { startWebUiServer }] = await Promise.all([import('../webui/session-hub.ts'), import('../webui/server.ts')]);
+        const hub = createWebUiSessionHub({
+          ports,
+          paths,
+          backend,
+          shell,
+          autoMode,
+          attachExisting: true,
+          webuiPort,
+          ...(options.model === undefined ? {} : { initialModel: options.model }),
+          ...(options.permissionMode === undefined ? {} : { initialPermissionMode: options.permissionMode }),
+          ...(options.effort === undefined ? {} : { initialEffort: options.effort }),
+        });
+        await hub.boot();
+        const server = await startWebUiServer({
+          ports,
+          backend,
+          hub,
+          lan: requestedLan,
+          ...(requestedPort === undefined ? {} : { port: requestedPort }),
+        });
+        webuiInstance = { hub, server, lan: requestedLan, port: requestedPort };
+      }
+      const info = webuiInstance.server.info();
+      const qr = info.lan ? webuiInstance.server.terminalQr() : undefined;
+      return {
+        running: true,
+        url: info.url,
+        tokenizedUrl: info.tokenizedUrl,
+        lan: info.lan,
+        port: info.port,
+        lanUrls: info.lanUrls,
+        tokenizedLanUrls: info.tokenizedLanUrls,
+        clients: info.clients,
+        ...(qr === undefined ? {} : { qr }),
+      };
+    },
+    status: (): WebUiStatus => {
+      if (webuiInstance === undefined) return { running: false };
+      const info = webuiInstance.server.info();
+      const qr = info.lan ? webuiInstance.server.terminalQr() : undefined;
+      return {
+        running: true,
+        url: info.url,
+        tokenizedUrl: info.tokenizedUrl,
+        lan: info.lan,
+        port: info.port,
+        lanUrls: info.lanUrls,
+        tokenizedLanUrls: info.tokenizedLanUrls,
+        clients: info.clients,
+        ...(qr === undefined ? {} : { qr }),
+      };
+    },
+    stop: stopWebUi,
   };
   let decided: TuiOutcome | undefined;
   const onExit = (result: TuiOutcome): void => {
@@ -336,6 +410,9 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
           timers={ports.timers}
           autoMode={autoMode}
           shell={shell}
+          webui={webuiPort}
+          onRunCreated={(runId) => webuiInstance?.hub.notifyExternalRun(runId)}
+          onSessionChanged={() => webuiInstance?.hub.notifySessionChanged()}
           externalEditor={externalEditor}
           onExit={onExit}
         />
@@ -345,6 +422,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
     await instance.waitUntilExit();
   } finally {
     closed = true;
+    await stopWebUi().catch(() => undefined);
     stopWatch?.();
     updateTracker.stop();
     earlyInput.stop();

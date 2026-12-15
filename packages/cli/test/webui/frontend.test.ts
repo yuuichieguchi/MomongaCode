@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { escapeHtml, isSafeUrl, renderDiffHtml, renderMarkdownSafe } from '../../../../webui/src/markdown.ts';
+import { WEBUI_CSS, WEBUI_FAVICON_SVG, WEBUI_HTML, WEBUI_JS } from '../../src/webui/webui-assets.generated.ts';
+
+describe('Web UI Markdown & XSS safety', () => {
+  it('escapes raw HTML tags and script payloads', () => {
+    const html = renderMarkdownSafe('<script>alert(1)</script><img src=x onerror="alert(2)">\n\nHello **world**');
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).toContain('<strong>world</strong>');
+  });
+
+  it('blocks javascript: and data: URLs in markdown links and images', () => {
+    expect(isSafeUrl('https://example.com')).toBe(true);
+    expect(isSafeUrl('/docs/guide')).toBe(true);
+    expect(isSafeUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeUrl('data:text/html,<script>alert(1)</script>')).toBe(false);
+
+    const linked = renderMarkdownSafe('[click](javascript:alert(1)) and [ok](https://momongacode.com)');
+    expect(linked).not.toContain('javascript:');
+    expect(linked).toContain('href="https://momongacode.com"');
+  });
+
+  it('highlights code blocks and escapes HTML inside diffs', () => {
+    const codeHtml = renderMarkdownSafe('```ts\nconst x = 1;\n```');
+    expect(codeHtml).toContain('copy-code-btn');
+    expect(codeHtml).toContain('hljs');
+
+    const diffHtml = renderDiffHtml({
+      path: 'a.ts',
+      hunks: [
+        {
+          oldStart: 1,
+          newStart: 1,
+          lines: [
+            { kind: 'remove', text: '<old>' },
+            { kind: 'add', text: '<new>' },
+          ],
+        },
+      ],
+    });
+    expect(diffHtml).toContain('diff-line del');
+    expect(diffHtml).toContain('&lt;old&gt;');
+    expect(diffHtml).toContain('&lt;new&gt;');
+    expect(escapeHtml(`"a'&`)).toBe('&quot;a&#39;&amp;');
+  });
+});
+
+describe('Embedded Web UI assets', () => {
+  it('bundles non-empty HTML, JS, CSS, and SVG into webui-assets.generated.ts', () => {
+    expect(WEBUI_HTML).toContain('<!doctype html>');
+    expect(WEBUI_HTML).toContain('/app.js');
+    expect(WEBUI_HTML).toContain('/app.css');
+    expect(WEBUI_JS.length).toBeGreaterThan(1000);
+    expect(WEBUI_CSS.length).toBeGreaterThan(500);
+    expect(WEBUI_FAVICON_SVG).toContain('<svg');
+  });
+});

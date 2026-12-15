@@ -100,6 +100,10 @@ type RootOptions = {
   resume?: string | true;
   continue?: true;
   screenReader?: true;
+  webui?: true;
+  lan?: true;
+  webuiPort?: number;
+  browser: boolean;
 };
 
 export const reopenOf = (options: Pick<RootOptions, 'resume' | 'continue'>): Reopen | undefined => {
@@ -162,6 +166,12 @@ const PRINT_ONLY_OPTIONS: readonly ModeOption[] = [
 ];
 
 const INTERACTIVE_ONLY_OPTIONS: readonly ModeOption[] = [{ name: 'screenReader', flag: '--screen-reader' }];
+
+const WEBUI_ONLY_OPTIONS: readonly ModeOption[] = [
+  { name: 'lan', flag: '--lan' },
+  { name: 'webuiPort', flag: '--webui-port' },
+  { name: 'browser', flag: '--no-browser' },
+];
 
 const moneyArgument = (text: string): number => {
   const value = Number(text);
@@ -234,6 +244,10 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
     .addOption(new Option('--resume [session-id]', "reopen a conversation by its id or a unique prefix of at least 8 characters, in its own folder when it belongs to another one; without an id, choose from a list of this folder's conversations").conflicts('continue'))
     .option('--continue', 'reopen the newest conversation of this folder')
     .option('--screen-reader', 'draw the interactive session as plain appended lines for a screen reader')
+    .option('--webui', 'start the local browser Web UI instead of the terminal UI')
+    .option('--lan', 'with --webui: listen on all network interfaces (0.0.0.0) so mobile devices and tablets on the LAN can connect')
+    .option('--webui-port <port>', 'with --webui: TCP port to listen on (0 for an automatic port)', integerBetween(0, 65535))
+    .option('--no-browser', 'with --webui: print the Web UI address without opening the browser')
     .action(async (positional: string | undefined, options: RootOptions, command: Command) => {
       const prompt = positional ?? promptsAfterDashDash.get(program);
       if (options.issue !== undefined) {
@@ -242,6 +256,13 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
       }
       const printing = options.print !== undefined || options.issue !== undefined;
       const typed = (name: keyof RootOptions): boolean => command.getOptionValueSource(name) === 'cli';
+      if (options.webui !== true) {
+        const webuiOnly = WEBUI_ONLY_OPTIONS.find((option) => typed(option.name));
+        if (webuiOnly !== undefined) throw new UsageError(`${webuiOnly.flag} requires --webui`);
+      } else {
+        if (printing) throw new UsageError('--webui cannot be combined with --print or --issue');
+        if (options.screenReader === true) throw new UsageError('--webui cannot be combined with --screen-reader');
+      }
       const unapplied = (printing ? INTERACTIVE_ONLY_OPTIONS : PRINT_ONLY_OPTIONS).find((option) => typed(option.name));
       if (unapplied !== undefined) throw new UsageError(messageOf(printing ? 'optionNeedsInteractive' : 'optionNeedsPrint', 'cli', { option: unapplied.flag }));
       if (options.print !== undefined && options.print !== true && prompt !== undefined) throw new UsageError(messageOf('promptGivenTwice', 'cli', { value: options.print, prompt }));
@@ -273,6 +294,31 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
         const capabilitiesOf = (model: string) => asked((gateway) => gateway.capabilitiesOf(model));
         const modelList = () => asked((gateway) => gateway.modelList(deps.interrupt));
         deps.complete(await runHeadless(moved.ports, paths, { capabilitiesOf, modelList, prompt: headlessPrompt, ...(options.issue === undefined ? {} : { issue: options.issue }), format: options.outputFormat, verbose: options.verbose === true, interrupt: deps.interrupt, ...(options.skill === undefined ? {} : { skill: options.skill }), images: options.image, ...bounds, ...session, ...(resumed === undefined ? {} : { reopen: resumed }), ...(moved.resumedIn === undefined ? {} : { resumedIn: moved.resumedIn }) }));
+        return;
+      }
+      if (options.webui === true) {
+        const interactivePaths = await pathsOf(ports);
+        const moved = await inResumedFolder(ports, interactivePaths, reopen);
+        const { runWebUi } = await import('./webui/run-webui.ts');
+        deps.complete(
+          await runWebUi(
+            moved.ports,
+            interactivePaths,
+            {
+              ...(prompt === undefined ? {} : { prompt }),
+              ...(options.skill === undefined ? {} : { skill: options.skill }),
+              images: options.image,
+              ...bounds,
+              ...session,
+              ...(reopen === undefined ? {} : { reopen }),
+              lan: options.lan === true,
+              ...(options.webuiPort === undefined ? {} : { port: options.webuiPort }),
+              openBrowser: options.browser,
+            },
+            await deps.update(),
+            createShellPort({ ...given, ports: { ...given.ports, cwd: moved.ports.cwd } }),
+          ),
+        );
         return;
       }
       if (ports.terminal === undefined) {

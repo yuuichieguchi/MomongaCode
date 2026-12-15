@@ -1,0 +1,402 @@
+import http from 'node:http';
+import { createFakeClock, createFakeTimers } from '@momonga/testkit';
+import { describe, expect, it } from 'vitest';
+import type { SessionView } from '../../src/client/views.ts';
+import type { CliPorts } from '../../src/ports.ts';
+import type { TuiBackend } from '../../src/tui/backend.ts';
+import { startWebUiServer } from '../../src/webui/server.ts';
+import { createWebUiSessionHub } from '../../src/webui/session-hub.ts';
+import { MAX_JSON_DEPTH } from '@momonga/foundation';
+import type { MomongaPaths } from '@momonga/foundation';
+import type { AutoModePort, ShellPort } from '../../src/tui/slash.ts';
+
+type HttpReply = { status: number; headers: http.IncomingHttpHeaders; body: string };
+
+const httpCall = (
+  port: number,
+  method: string,
+  path: string,
+  options: { headers?: Record<string, string>; body?: string } = {},
+): Promise<HttpReply> =>
+  new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path, headers: options.headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    if (options.body !== undefined) req.write(options.body);
+    req.end();
+  });
+
+const createMockHarness = (options: { initialBootTrust?: 'trusted' | 'untrusted' | null; liveTrust?: 'trusted' | 'untrusted' | null } = {}) => {
+  const clock = createFakeClock(1_700_000_000_000);
+  const timers = createFakeTimers(clock);
+  let seqId = 1;
+  let trustDecision: 'trusted' | 'untrusted' | null = options.liveTrust === undefined ? 'trusted' : options.liveTrust;
+  const bootDecision = options.initialBootTrust === undefined ? trustDecision : options.initialBootTrust;
+  const session: SessionView = {
+    id: 'sess-1111',
+    name: 'Test Session',
+    cwd: '/tmp/proj',
+    permissionMode: 'manual',
+    model: 'ollama/qwen3.5:4b',
+    effort: 'medium',
+    bypassAllowed: false,
+    createdAt: 1_700_000_000_000,
+    envKeys: [],
+    activeRunId: null,
+    activeRunAt: null,
+    latestRunId: null,
+    latestRunAt: null,
+    additionalDirectories: [],
+    lastEventId: 0,
+  };
+  let currentSession = session;
+  const approvalsResolved: string[] = [];
+  const promptCalls: string[] = [];
+
+  const backend = {
+    cwd: '/tmp/proj',
+    planProfiles: {},
+    boot: async () => ({ path: '/tmp/proj', decision: bootDecision }),
+    trust: async () => ({ path: '/tmp/proj', decision: trustDecision }),
+    decideTrust: async (decision: 'trusted' | 'untrusted') => {
+      trustDecision = decision;
+    },
+    trustItems: async () => ({ path: '/tmp/proj', items: [] }),
+    openSession: async () => currentSession,
+    resumeSession: async (id: string) => {
+      currentSession = { ...currentSession, id };
+      return currentSession;
+    },
+    locateSession: async (id: string) => ({ folder: 'this' as const, session: { ...currentSession, id } }),
+    sessions: async () => [{ id: currentSession.id, name: currentSession.name ?? null, createdAt: currentSession.createdAt, runs: 1, firstPrompt: 'hello' }],
+    activeSessions: async () => [],
+    peerMessages: async () => [],
+    session: async () => currentSession,
+    runs: async () => [],
+    models: async () => [{ id: 'ollama/qwen3.5:4b', kind: 'ollama', provider: 'ollama', label: 'qwen3.5:4b' }],
+    modelList: async () => ({ localServers: [], accounts: [], models: [] }),
+    health: async () => ({ ok: true, servers: [] }),
+    setMode: async (mode: SessionView['permissionMode']) => {
+      currentSession = { ...currentSession, permissionMode: mode };
+      return currentSession;
+    },
+    setModel: async (model: string) => {
+      currentSession = { ...currentSession, model };
+      return currentSession;
+    },
+    setEffort: async (effort: string | null) => {
+      if (effort === null) {
+        const { effort: _removed, ...rest } = currentSession;
+        currentSession = rest;
+      } else {
+        currentSession = { ...currentSession, effort };
+      }
+      return currentSession;
+    },
+    setOutputStyle: async (outputStyle: SessionView['outputStyle'] | null | undefined) => {
+      if (outputStyle === null || outputStyle === undefined) {
+        const { outputStyle: _removed, ...rest } = currentSession;
+        currentSession = rest;
+      } else {
+        currentSession = { ...currentSession, outputStyle };
+      }
+      return currentSession;
+    },
+    renameSession: async (name: string | null) => {
+      currentSession = { ...currentSession, name };
+      return currentSession;
+    },
+    undoSession: async () => ({ undone: true }),
+    forkSession: async () => ({ id: 'sess-fork' }),
+    startRun: async (text: string) => {
+      promptCalls.push(text);
+      return {
+        id: 'run-1',
+        sessionId: currentSession.id,
+        ordinal: 1,
+        status: 'RUNNING' as const,
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        step: 1,
+        limits: {},
+        createdAt: clock.now(),
+        deadlineAt: clock.now() + 60_000,
+        cancelRequested: false,
+        lastSeq: 1,
+        previousRunId: null,
+        parentRunId: null,
+        parentCallId: null,
+        origin: 'trusted' as const,
+        history: 'inherit' as const,
+      };
+    },
+    follow: async (_runId: string, handlers: Parameters<TuiBackend['follow']>[1]) => {
+      handlers.onEvent({
+        id: 1,
+        event: 'agent.message.delta',
+        data: { type: 'agent.message.delta', runId: 'run-1', itemId: 'm1', step: 1, attempt: 1, text: 'Hello from Web UI', seq: 1, createdAt: clock.now() },
+      } as never);
+      handlers.onEvent({
+        id: 2,
+        event: 'run.status',
+        data: { type: 'run.status', runId: 'run-1', from: 'RUNNING', to: 'COMPLETED', seq: 2, createdAt: clock.now() },
+      } as never);
+      return {
+        id: 'run-1',
+        sessionId: currentSession.id,
+        ordinal: 1,
+        status: 'COMPLETED' as const,
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+        step: 1,
+        limits: {},
+        createdAt: clock.now(),
+        deadlineAt: clock.now() + 60_000,
+        cancelRequested: false,
+        lastSeq: 2,
+        previousRunId: null,
+        parentRunId: null,
+        parentCallId: null,
+        origin: 'trusted' as const,
+        history: 'inherit' as const,
+      };
+    },
+    suggest: async () => null,
+    resolveApproval: async (id: string, optionId: string) => {
+      approvalsResolved.push(`${id}:${optionId}`);
+    },
+    resolveElicitation: async () => undefined,
+    inbox: {
+      follow: async () => undefined,
+      add: async () => undefined,
+      withdraw: async () => undefined,
+      list: async () => [],
+      successor: async () => undefined,
+    },
+    userInput: {
+      fileCandidates: async () => ({ files: ['src/index.ts'], truncated: false }),
+      shell: async () => ({ kind: 'refused' as const, reason: 'disabled in mock' }),
+      stopShell: async () => undefined,
+      pendingShell: async () => [],
+    },
+    inspector: async () => ({ context: { categories: [], items: [], utilization: 0.2 }, usage: { totals: {}, cache: {}, cost: {}, requests: [] }, memory: { active: [] }, execution: { toolCalls: [] }, diagnostics: [] }),
+    inspectorExcludeContextItem: async () => ({}),
+    inspectorControlMemory: async () => ({}),
+    inspectorSearchMemories: async () => ({ candidates: [], selectedCount: 0 }),
+    codeGraph: async () => ({ scannedFilesCount: 1, totalSymbolsCount: 2, edgesCount: 0, tokenReductionRatio: 0.7, estimatedSkeletonTokens: 100, modules: [], delta: null }),
+    listOracles: async () => ({ rules: [], activeCount: 0, candidateCount: 0, demotedCount: 0, summary: 'none' }),
+    settings: async () => ({ settings: { model: 'ollama/qwen3.5:4b' } }),
+    editSettings: async () => ({ ok: true }),
+    memories: async () => [],
+    rules: async () => [],
+    addRule: async () => ({ fact: { id: 'rule-1' } }),
+    retireRule: async () => ({ id: 'rule-1' }),
+    mcpServers: async () => [],
+    folderMcpServers: async () => [],
+    skills: async () => ({ skills: [] }),
+    agents: async () => ({ agents: [], errors: [] }),
+    network: async () => ({ settings: undefined, env: {}, trust: { sources: [], failures: [] } }),
+    terminal: {
+      lookup: async () => undefined,
+      open: async () => ({ location: { terminalId: 't1', socket: '/tmp/s', version: '1' } }),
+      close: async () => true,
+      live: async () => new Set<string>(),
+      attach: async () => ({ input: () => undefined, resize: () => undefined, take: () => undefined, unsentBytes: () => 0 }),
+    },
+    openUrl: () => undefined,
+    close: async () => undefined,
+  } as unknown as TuiBackend;
+
+  const ports = {
+    version: '0.10.0',
+    platform: 'darwin',
+    clock,
+    timers,
+    uuid: () => `uuid-${seqId++}`,
+    webuiHost: {
+      lanAddresses: () => ['192.168.1.44'],
+      randomHex: () => 'f'.repeat(64),
+    },
+  } as unknown as CliPorts;
+
+  const paths = { home: '/tmp/home', settingsFile: '/tmp/home/settings.json' } as unknown as MomongaPaths;
+  const shell: ShellPort = { run: async () => 0 };
+  const autoMode: AutoModePort = {
+    check: async () => ({ kind: 'ok' }) as never,
+    status: async () => ({ kind: 'ok' }) as never,
+  };
+
+  return { backend, ports, paths, shell, autoMode, approvalsResolved, promptCalls };
+};
+
+describe('Web UI HTTP & SSE server', () => {
+  it('enforces authentication, Host checks, CSRF checks, and serves full API + SSE', async () => {
+    const h = createMockHarness();
+    const hub = createWebUiSessionHub({ ports: h.ports, paths: h.paths, backend: h.backend, shell: h.shell, autoMode: h.autoMode });
+    await hub.boot();
+    const server = await startWebUiServer({ ports: h.ports, backend: h.backend, hub, lan: true, port: 0 });
+    const info = server.info();
+
+    try {
+      expect(info.lan).toBe(true);
+      expect(info.tokenizedLanUrls).toEqual([`http://192.168.1.44:${info.port}/#token=${'f'.repeat(64)}`]);
+      expect(info.primaryQrSvg).toContain('<svg');
+
+      // Static HTML served with strict CSP
+      const homeRes = await httpCall(info.port, 'GET', '/');
+      expect(homeRes.status).toBe(200);
+      expect(homeRes.headers['x-frame-options']).toBe('DENY');
+
+      // Spoofed Host rejected
+      const badHost = await httpCall(info.port, 'GET', '/api/state', { headers: { host: `evil.example:${info.port}` } });
+      expect(badHost.status).toBe(403);
+
+      // Unauthenticated /api/state rejected
+      const unauth = await httpCall(info.port, 'GET', '/api/state');
+      expect(unauth.status).toBe(401);
+
+      // Token exchange sets HttpOnly cookie
+      const badAuth = await httpCall(info.port, 'POST', '/api/auth/session', { body: JSON.stringify({ token: 'wrong' }) });
+      expect(badAuth.status).toBe(401);
+
+      const goodAuth = await httpCall(info.port, 'POST', '/api/auth/session', { body: JSON.stringify({ token: 'f'.repeat(64) }) });
+      expect(goodAuth.status).toBe(200);
+      const setCookie = String(goodAuth.headers['set-cookie']?.[0] ?? '');
+      expect(setCookie).toContain('HttpOnly');
+      expect(setCookie).toContain('SameSite=Strict');
+      const cookiePair = setCookie.split(';')[0]!;
+
+      // Cross-origin POST rejected
+      const badOrigin = await httpCall(info.port, 'POST', '/api/mode', {
+        headers: { cookie: cookiePair, origin: 'http://evil.example' },
+        body: JSON.stringify({ mode: 'acceptEdits' }),
+      });
+      expect(badOrigin.status).toBe(403);
+
+      // Open SSE stream and close cleanly
+      const sseFirstChunk = await new Promise<string>((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port: info.port, method: 'GET', path: '/api/events', headers: { cookie: cookiePair } }, (res) => {
+          res.once('data', (chunk) => {
+            req.destroy();
+            resolve(chunk.toString('utf8'));
+          });
+        });
+        req.on('error', reject);
+        req.end();
+      });
+      expect(sseFirstChunk).toContain('event: snapshot');
+
+      // Prompt runs and populates transcript
+      const promptRes = await httpCall(info.port, 'POST', '/api/prompt', {
+        headers: { cookie: cookiePair },
+        body: JSON.stringify({ text: 'explain this' }),
+      });
+      expect(promptRes.status).toBe(200);
+      expect(h.promptCalls).toEqual(['explain this']);
+
+      // Wait for async follow promise microtasks
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const stateAfter = await httpCall(info.port, 'GET', '/api/state', { headers: { cookie: cookiePair } });
+      expect(stateAfter.status).toBe(200);
+      expect(stateAfter.body).toContain('Hello from Web UI');
+
+      // Deep routes work
+      for (const route of ['/api/inspect', '/api/oracles', '/api/settings', '/api/memories', '/api/extensions', '/api/sessions', '/api/models']) {
+        const r = await httpCall(info.port, 'GET', route, { headers: { cookie: cookiePair } });
+        expect(r.status).toBe(200);
+      }
+
+      const cg = await httpCall(info.port, 'POST', '/api/codegraph', { headers: { cookie: cookiePair }, body: '{}' });
+      expect(cg.status).toBe(200);
+      expect(JSON.parse(cg.body).tokenReductionRatio).toBe(0.7);
+    } finally {
+      await server.close();
+      hub.dispose();
+    }
+  });
+
+  it('bridges interactive overlay prompts (choose & promptText) cleanly', async () => {
+    const h = createMockHarness();
+    const hub = createWebUiSessionHub({ ports: h.ports, paths: h.paths, backend: h.backend, shell: h.shell, autoMode: h.autoMode });
+    await hub.boot();
+    const server = await startWebUiServer({ ports: h.ports, backend: h.backend, hub, lan: false, port: 0 });
+    const port = server.info().port;
+    const authHeaders = { authorization: `Bearer ${'f'.repeat(64)}` };
+
+    try {
+      // Trigger /mode picker (no args opens choose overlay)
+      await httpCall(port, 'POST', '/api/slash', { headers: authHeaders, body: JSON.stringify({ input: '/mode' }) });
+      await Promise.resolve();
+
+      const snapRes = await httpCall(port, 'GET', '/api/state', { headers: authHeaders });
+      const snap = JSON.parse(snapRes.body) as { overlay?: { id: string; kind: string; rows: { label: string }[] } };
+      expect(snap.overlay?.kind).toBe('choose');
+      const acceptIdx = snap.overlay!.rows.findIndex((r) => r.label.startsWith('acceptEdits'));
+      expect(acceptIdx).toBeGreaterThanOrEqual(0);
+
+      const ansRes = await httpCall(port, 'POST', `/api/overlays/${snap.overlay!.id}`, {
+        headers: authHeaders,
+        body: JSON.stringify({ index: acceptIdx }),
+      });
+      expect(ansRes.status).toBe(200);
+      await Promise.resolve();
+
+      // Bad JSON nesting depth is rejected cleanly with 400
+      let deep = '[]';
+      for (let i = 1; i <= MAX_JSON_DEPTH + 1; i += 1) deep = `[${deep}]`;
+      const deepRes = await httpCall(port, 'POST', '/api/prompt', { headers: authHeaders, body: `{"nested":${deep}}` });
+      expect(deepRes.status).toBe(400);
+      expect(deepRes.body).toContain('nesting depth');
+
+      const afterRes = await httpCall(port, 'GET', '/api/state', { headers: authHeaders });
+      const after = JSON.parse(afterRes.body) as { mode: string; overlay?: unknown };
+      expect(after.mode).toBe('acceptEdits');
+      expect(after.overlay).toBeUndefined();
+    } finally {
+      await server.close();
+      hub.dispose();
+    }
+  });
+
+  it('reads live trust status via backend.trust() when attaching to an existing TUI session or after decideTrust', async () => {
+    // TUI booted when folder was pending (null), then user approved trust inside TUI
+    const attachHarness = createMockHarness({ initialBootTrust: null, liveTrust: 'trusted' });
+    const attachHub = createWebUiSessionHub({
+      ports: attachHarness.ports,
+      paths: attachHarness.paths,
+      backend: attachHarness.backend,
+      shell: attachHarness.shell,
+      autoMode: attachHarness.autoMode,
+      attachExisting: true,
+    });
+    try {
+      await attachHub.boot();
+      expect(attachHub.snapshot().trust.decision).toBe('trusted');
+      expect(attachHub.snapshot().sessionId).toBe('sess-1111');
+    } finally {
+      attachHub.dispose();
+    }
+
+    // Standalone mode starts pending (null), then user decides trust via decideTrust
+    const standaloneHarness = createMockHarness({ initialBootTrust: null, liveTrust: null });
+    const standaloneHub = createWebUiSessionHub({
+      ports: standaloneHarness.ports,
+      paths: standaloneHarness.paths,
+      backend: standaloneHarness.backend,
+      shell: standaloneHarness.shell,
+      autoMode: standaloneHarness.autoMode,
+    });
+    try {
+      await standaloneHub.boot();
+      expect(standaloneHub.snapshot().trust.decision).toBe('pending');
+      await standaloneHub.decideTrust('trusted');
+      expect(standaloneHub.snapshot().trust.decision).toBe('trusted');
+      expect(standaloneHub.snapshot().sessionId).toBe('sess-1111');
+    } finally {
+      standaloneHub.dispose();
+    }
+  });
+});
