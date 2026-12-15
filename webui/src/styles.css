@@ -796,9 +796,19 @@ button {
 .sidebar-tools-chevron {
   display: inline-flex;
   width: 15px;
+  height: 15px;
+  align-items: center;
   justify-content: center;
-  font-size: 11px;
   flex-shrink: 0;
+}
+
+.sidebar-tools-chevron svg {
+  display: block;
+  transition: transform 0.14s ease;
+}
+
+.sidebar-tools-chevron.open svg {
+  transform: rotate(90deg);
 }
 
 .sidebar-tools-active-hint {
@@ -841,10 +851,16 @@ button {
   background: transparent;
   color: var(--text-muted);
   font-size: 12.5px;
+  line-height: 1.2;
   font-weight: 500;
   text-align: left;
   min-height: 32px;
   transition: background 0.12s ease, color 0.12s ease;
+}
+
+.nav-btn svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .nav-btn:hover {

@@ -42,6 +42,7 @@ const BRAND_SVG = `
 
 const QR_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="4.5" height="4.5" rx="0.8"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="0.8"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="0.8"/><path d="M10 10h1.5v1.5H10zM12.5 10H14v2.5h-1.5zM10 12.5h2V14h-2zM13.2 13.2h.8v.8h-.8z" fill="currentColor" stroke="none"/></svg>`;
 const MORE_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>`;
+const TOOLS_CHEVRON_SVG = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>`;
 
 const TOOLS_NAV: readonly { readonly id: WebUiPanel; readonly label: string; readonly icon: string }[] = [
   {
@@ -264,7 +265,7 @@ const bootstrap = async (): Promise<void> => {
     ).join('');
     navEl.innerHTML = `
       <button type="button" class="nav-btn sidebar-tools-toggle${!toolsExpanded && activeTool !== undefined ? ' active' : ''}" id="sidebar-tools-toggle" aria-expanded="${toolsExpanded ? 'true' : 'false'}">
-        <span class="sidebar-tools-chevron">${toolsExpanded ? '▾' : '▸'}</span>
+        <span class="sidebar-tools-chevron${toolsExpanded ? ' open' : ''}">${TOOLS_CHEVRON_SVG}</span>
         <span>Tools</span>
         ${!toolsExpanded && activeTool !== undefined ? `<span class="sidebar-tools-active-hint">${escapeHtml(activeTool.label)}</span>` : ''}
       </button>
