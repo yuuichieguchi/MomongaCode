@@ -35,8 +35,9 @@ import { acceptedEffortsOf, declaredReasoning } from '../tui/effort.ts';
 import { fixedKeyBindings } from '../tui/keys/store.ts';
 import { DEFAULT_KEY_TABLE } from '../tui/keys/table.ts';
 import { createFoundServers } from '../tui/models/context.ts';
+import { runModelsHub } from '../tui/models/hub.ts';
 import { createPlanFlows } from '../tui/plan-flows.ts';
-import type { PlanFlows } from '../tui/plan-flows.ts';
+import type { AddModelWay, PlanFlows } from '../tui/plan-flows.ts';
 import type { LoadingHint, Loaded, OverlayPorts, PickChoice, PickRequest, PickUpdate, TextRequest, WaitingHandlers, WaitingView } from '../tui/picker.tsx';
 import type { SelectLine } from '../tui/select.tsx';
 import { createTranscriptStore } from '../tui/screen/store.ts';
@@ -165,6 +166,8 @@ export type WebUiSessionHub = {
   setModel(model: string, effort?: ReasoningEffort): Promise<void>;
   setEffort(effort: ReasoningEffort | null): Promise<void>;
   setOutputStyle(style: OutputStyle | null): Promise<void>;
+  addModelWay(way: AddModelWay): Promise<void>;
+  openModelSettings(): Promise<void>;
   newSession(): Promise<void>;
   resumeSession(id: string): Promise<void>;
   renameSession(name: string | null): Promise<void>;
@@ -287,6 +290,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
             label: row.label,
             ...(row.description === undefined ? {} : { detail: row.description }),
             ...(row.disabled === undefined ? {} : { disabled: row.disabled }),
+            ...(row.separator === true ? { separator: true } : {}),
           })),
           highlight: currentOverlay.highlight,
           filter: currentOverlay.request.filter ?? currentOverlay.rows.length >= 10,
@@ -684,6 +688,21 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     }
   };
 
+  const refreshConnection = async (): Promise<void> => {
+    await refreshModelsMetadata();
+    flushSnapshotNow();
+  };
+
+  const waitOverlay = async <T>(phase: string, work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>): Promise<T> => {
+    const controller = new AbortController();
+    const loaded = await overlays.loading(phase, () => work(controller.signal), 'readingAndCancel');
+    if (loaded.kind === 'cancelled') {
+      controller.abort();
+      throw new Error('Cancelled');
+    }
+    return loaded.value;
+  };
+
   const buildFlows = (): PlanFlows =>
     createPlanFlows({
       ...overlays,
@@ -714,25 +733,11 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       setEffort: setEffortInternal,
       shownModel,
       timers: ports.timers,
-      refreshConnection: async () => {
-        await refreshModelsMetadata();
-        flushSnapshotNow();
-      },
-      signedIn: async () => {
-        await refreshModelsMetadata();
-        flushSnapshotNow();
-      },
+      refreshConnection,
+      signedIn: refreshConnection,
       found,
       model: () => sessionView?.model,
-      wait: async <T>(phase: string, work: (signal: AbortSignal, updatePhase?: (phase: string) => void) => Promise<T>): Promise<T> => {
-        const controller = new AbortController();
-        const loaded = await overlays.loading(phase, () => work(controller.signal), 'readingAndCancel');
-        if (loaded.kind === 'cancelled') {
-          controller.abort();
-          throw new Error('Cancelled');
-        }
-        return loaded.value;
-      },
+      wait: waitOverlay,
       cancellable: async <T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> => work(new AbortController().signal),
       invitationAnswered: () => undefined,
       untilNextKey: () => new AbortController().signal,
@@ -1210,6 +1215,30 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     setMode: setModeInternal,
     setModel: setModelInternal,
     setEffort: setEffortInternal,
+    addModelWay: async (way) => {
+      try {
+        await flows.addModelWay(way);
+      } catch (error) {
+        if (error instanceof Error && error.message !== 'Cancelled') appendError(describeFailure(error));
+      }
+      flushSnapshotNow();
+    },
+    openModelSettings: async () => {
+      try {
+        await runModelsHub({
+          backend,
+          overlays: { choose: overlays.choose, promptText: overlays.promptText, closeScreen: overlays.closeScreen },
+          found,
+          model: sessionView?.model,
+          info: appendInfo,
+          refreshConnection,
+          wait: waitOverlay,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message !== 'Cancelled') appendError(describeFailure(error));
+      }
+      flushSnapshotNow();
+    },
     setOutputStyle: async (style) => {
       await ensureActiveSession();
       if (backend.setOutputStyle !== undefined) {

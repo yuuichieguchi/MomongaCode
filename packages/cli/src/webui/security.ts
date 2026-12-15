@@ -119,3 +119,15 @@ export const isSameOriginMutation = (originHeader: string | undefined, hostHeade
     return false;
   }
 };
+
+const lanPriorityTier = (ip: string): number => {
+  if (ip.startsWith('192.168.')) return 0;
+  if (ip.startsWith('10.')) return 1;
+  if (/^172\.(?:1[6-9]|2\d|3[01])\./.test(ip)) return 2;
+  return 3;
+};
+
+export const sortAndFilterLanAddresses = (addresses: readonly string[]): string[] =>
+  [...new Set(addresses.filter((ip) => ip !== '' && !ip.startsWith('127.') && !ip.startsWith('169.254.')))].sort(
+    (a, b) => lanPriorityTier(a) - lanPriorityTier(b) || a.localeCompare(b),
+  );

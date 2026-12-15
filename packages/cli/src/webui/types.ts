@@ -30,6 +30,7 @@ export type WebUiOverlayRow = {
   readonly detail?: string;
   readonly badge?: string;
   readonly disabled?: boolean;
+  readonly separator?: boolean;
 };
 
 export type WebUiOverlayState =
@@ -89,10 +90,12 @@ export type WebUiServerInfo = {
   readonly url: string;
   readonly tokenizedUrl: string;
   readonly lan: boolean;
+  readonly lanToggleable: boolean;
   readonly port: number;
   readonly lanUrls: readonly string[];
   readonly tokenizedLanUrls: readonly string[];
   readonly primaryQrSvg?: string;
+  readonly lanQrSvgs: readonly { readonly url: string; readonly qrSvg: string }[];
   readonly clients: number;
 };
 

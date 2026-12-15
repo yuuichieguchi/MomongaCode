@@ -9,6 +9,7 @@ import {
   isSameOriginMutation,
   parseCookies,
   sessionCookieHeader,
+  sortAndFilterLanAddresses,
 } from '../../src/webui/security.ts';
 
 describe('Web UI security helpers', () => {
@@ -70,6 +71,11 @@ describe('Web UI security helpers', () => {
     expect(SECURITY_HEADERS['content-security-policy']).toContain("frame-ancestors 'none'");
     expect(SECURITY_HEADERS['x-frame-options']).toBe('DENY');
     expect(SECURITY_HEADERS['x-content-type-options']).toBe('nosniff');
+  });
+  it('filters link-local/loopback and orders private LAN IPv4 addresses cleanly', () => {
+    expect(
+      sortAndFilterLanAddresses(['169.254.12.3', '127.0.0.1', '100.64.0.1', '172.20.10.2', '10.0.0.5', '192.168.1.25', '192.168.1.25']),
+    ).toEqual(['192.168.1.25', '10.0.0.5', '172.20.10.2', '100.64.0.1']);
   });
 });
 

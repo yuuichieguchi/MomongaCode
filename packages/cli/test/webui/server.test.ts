@@ -399,4 +399,52 @@ describe('Web UI HTTP & SSE server', () => {
       standaloneHub.dispose();
     }
   });
+
+  it('supports toggling LAN mode for QR access, model add actions, and separator overlay headings', async () => {
+    const h = createMockHarness();
+    let fakeLanIps: string[] = [];
+    const customPorts = {
+      ...h.ports,
+      webuiHost: {
+        lanAddresses: () => fakeLanIps,
+        randomHex: () => 'e'.repeat(64),
+      },
+    } as typeof h.ports;
+    const hub = createWebUiSessionHub({ ports: customPorts, paths: h.paths, backend: h.backend, shell: h.shell, autoMode: h.autoMode });
+    await hub.boot();
+    const server = await startWebUiServer({ ports: customPorts, backend: h.backend, hub, lan: false, port: 0 });
+    const port = server.info().port;
+    const authHeaders = { authorization: `Bearer ${'e'.repeat(64)}` };
+
+    try {
+      expect(server.info().lan).toBe(false);
+      expect(server.info().lanToggleable).toBe(true);
+
+      // No interface available -> 400
+      const emptyLan = await httpCall(port, 'POST', '/api/server/lan', { headers: authHeaders, body: JSON.stringify({ enabled: true }) });
+      expect(emptyLan.status).toBe(400);
+
+      // With bindable loopback v6 address -> dynamically enables LAN & emits QR SVG, then disables
+      fakeLanIps = ['::1'];
+      const enabledRes = await httpCall(port, 'POST', '/api/server/lan', { headers: authHeaders, body: JSON.stringify({ enabled: true }) });
+      expect(enabledRes.status).toBe(200);
+      const enabledInfo = JSON.parse(enabledRes.body) as { lan: boolean; primaryQrSvg?: string; lanQrSvgs: { url: string; qrSvg: string }[] };
+      expect(enabledInfo.lan).toBe(true);
+      expect(enabledInfo.primaryQrSvg).toContain('<svg');
+      expect(enabledInfo.lanQrSvgs.length).toBe(1);
+
+      const disabledRes = await httpCall(port, 'POST', '/api/server/lan', { headers: authHeaders, body: JSON.stringify({ enabled: false }) });
+      expect(disabledRes.status).toBe(200);
+      expect(JSON.parse(disabledRes.body).lan).toBe(false);
+
+      // /api/models/add validates input and accepts hub & search actions
+      const badAdd = await httpCall(port, 'POST', '/api/models/add', { headers: authHeaders, body: JSON.stringify({ kind: 'unknown' }) });
+      expect(badAdd.status).toBe(400);
+      const okAdd = await httpCall(port, 'POST', '/api/models/add', { headers: authHeaders, body: JSON.stringify({ kind: 'hub' }) });
+      expect(okAdd.status).toBe(200);
+    } finally {
+      await server.close();
+      hub.dispose();
+    }
+  });
 });

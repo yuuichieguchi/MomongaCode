@@ -1,18 +1,9 @@
 import { api } from '../api.ts';
+import { TAIL_WAG_FRAMES, TAIL_WAG_INTERVAL_MS, formatThoughtHeader, renderMomongaFigureHtml } from '../format.ts';
 import { escapeHtml, renderDiffHtml, renderMarkdownSafe } from '../markdown.ts';
 import type { PendingElicitation, SlashCommandInfo, TranscriptEntry, WebUiSnapshot } from '../types.ts';
 
 type PendingImage = { readonly name: string; readonly mediaType: string; readonly data: string; readonly previewUrl: string };
-
-const MOMONGA_ASCII = [
-  '     ∩   ∩',
-  '╭────(•ᴥ•)────╮',
-  '╰╮░░░░░░░░░░░╭╯',
-  ' ╰─╮░░░░░░░╭─╯',
-  '   ╰─╮░░░╭─╯',
-  '     ╰─┬─╯',
-  '       ╰─╮',
-].join('\n');
 
 const statusBadge = (status: string): string => {
   if (status === 'completed') return '<span class="badge badge-completed">completed</span>';
@@ -32,13 +23,20 @@ const renderEntry = (id: number, entry: TranscriptEntry, loadedToolOutputs: Map<
       `;
     case 'assistant':
       return `<div class="entry entry-assistant md-body" data-entry-id="${id}">${renderMarkdownSafe(entry.text)}</div>`;
-    case 'thought':
+    case 'thought': {
+      const header = formatThoughtHeader(entry.startedAt, entry.endedAt);
+      const isThinking = entry.endedAt === undefined;
+      const openAttr = isThinking || entry.expanded ? 'open' : '';
       return `
-        <details class="entry entry-thought" data-entry-id="${id}" ${entry.expanded ? 'open' : ''}>
-          <summary data-thought-id="${escapeHtml(entry.itemId)}">Reasoning${entry.endedAt === undefined ? ' (thinking...)' : ''}</summary>
+        <details class="entry entry-thought${isThinking ? ' thinking' : ''}" data-entry-id="${id}" ${openAttr}>
+          <summary data-thought-id="${escapeHtml(entry.itemId)}">
+            <span class="thought-chevron">▸</span>
+            <span class="thought-label">${escapeHtml(header)}</span>
+          </summary>
           <pre>${escapeHtml(entry.text)}</pre>
         </details>
       `;
+    }
     case 'tool': {
       const extraText = entry.stored ? loadedToolOutputs.get(`${entry.stored.runId}:${entry.stored.callId}`) : undefined;
       const shownOutput = extraText ?? entry.output;
@@ -120,13 +118,14 @@ const renderElicitationCard = (elicitation: PendingElicitation): string => `
 export type ChatController = {
   update(snapshot: WebUiSnapshot): void;
   setDraftText(text: string): void;
+  destroy(): void;
 };
 
-export const mountChatView = (
-  container: HTMLElement,
-  onToast: (text: string) => void,
-  onNavigate: (panel: 'inspect' | 'codegraph' | 'models' | 'settings') => void,
-): ChatController => {
+const PLUS_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>`;
+const SEND_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5V3.5M4 7l4-4 4 4"/></svg>`;
+const STOP_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="3.5" width="9" height="9" rx="1.8"/></svg>`;
+
+export const mountChatView = (container: HTMLElement, onToast: (text: string) => void): ChatController => {
   container.innerHTML = `
     <div class="chat-wrap">
       <div class="transcript-scroll" id="transcript-scroll">
@@ -135,15 +134,20 @@ export const mountChatView = (
       <div class="composer-area">
         <div class="composer-inner">
           <div class="autocomplete-popover hidden" id="autocomplete-popover"></div>
-          <div class="status-strip" id="status-strip"></div>
+          <div class="composer-plus-menu hidden" id="composer-plus-menu" role="menu">
+            <button type="button" class="dropdown-item" data-plus-action="image">Attach image…</button>
+            <button type="button" class="dropdown-item" data-plus-action="mention">Reference file (@)</button>
+            <button type="button" class="dropdown-item" data-plus-action="slash">Slash command (/)</button>
+          </div>
           <div class="attachment-strip hidden" id="attachment-strip"></div>
           <div class="composer-box">
             <input type="file" id="image-file-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple class="hidden" />
-            <button type="button" class="btn btn-sm" id="attach-img-btn" title="Attach image">Img</button>
+            <button type="button" class="icon-btn composer-plus-btn" id="composer-plus-btn" title="Attach or insert" aria-label="Attach or insert" aria-haspopup="menu" aria-expanded="false">${PLUS_ICON_SVG}</button>
             <textarea id="composer-input" class="composer-input" rows="1" placeholder="Ask MomongaCode, /command, @file, or !shell..."></textarea>
-            <button type="button" class="btn btn-danger btn-sm hidden" id="stop-run-btn">Stop</button>
-            <button type="button" class="btn btn-primary btn-sm" id="send-btn">Send</button>
+            <button type="button" class="icon-btn stop-run-btn hidden" id="stop-run-btn" title="Stop run" aria-label="Stop run">${STOP_ICON_SVG}</button>
+            <button type="button" class="icon-btn send-btn" id="send-btn" title="Send message" aria-label="Send message">${SEND_ICON_SVG}</button>
           </div>
+          <div class="status-strip" id="status-strip"></div>
         </div>
       </div>
     </div>
@@ -155,7 +159,8 @@ export const mountChatView = (
   const attachStrip = container.querySelector('#attachment-strip') as HTMLElement;
   const popoverEl = container.querySelector('#autocomplete-popover') as HTMLElement;
   const fileInput = container.querySelector('#image-file-input') as HTMLInputElement;
-  const attachBtn = container.querySelector('#attach-img-btn') as HTMLButtonElement;
+  const plusBtn = container.querySelector('#composer-plus-btn') as HTMLButtonElement;
+  const plusMenu = container.querySelector('#composer-plus-menu') as HTMLElement;
   const textarea = container.querySelector('#composer-input') as HTMLTextAreaElement;
   const stopBtn = container.querySelector('#stop-run-btn') as HTMLButtonElement;
   const sendBtn = container.querySelector('#send-btn') as HTMLButtonElement;
@@ -165,8 +170,88 @@ export const mountChatView = (
   let cachedFiles: string[] | undefined;
   let autocompleteItems: { label: string; detail: string; fill: string }[] = [];
   let autocompleteIdx = 0;
+  let wagTimer: number | undefined;
+  let tailSwung = false;
+  let initialWagStarted = false;
+  let destroyed = false;
   const loadedToolOutputs = new Map<string, string>();
   const toolOffsets = new Map<string, number>();
+
+  const prefersReducedMotion = (): boolean =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const stopWag = (): void => {
+    if (wagTimer !== undefined) {
+      window.clearTimeout(wagTimer);
+      wagTimer = undefined;
+    }
+    tailSwung = false;
+  };
+
+  const applyTailToDom = (): void => {
+    const artEl = innerEl.querySelector('#hero-momonga-art');
+    if (artEl !== null) artEl.innerHTML = renderMomongaFigureHtml(tailSwung);
+  };
+
+  const startWag = (): void => {
+    if (destroyed || prefersReducedMotion()) return;
+    stopWag();
+    let frame = 1;
+    const step = (): void => {
+      if (destroyed) return;
+      wagTimer = window.setTimeout(() => {
+        if (destroyed) return;
+        tailSwung = frame % 2 === 1;
+        applyTailToDom();
+        if (frame < TAIL_WAG_FRAMES) {
+          frame += 1;
+          step();
+        } else {
+          wagTimer = undefined;
+          tailSwung = false;
+          applyTailToDom();
+        }
+      }, TAIL_WAG_INTERVAL_MS);
+    };
+    step();
+  };
+
+  const closePlusMenu = (): void => {
+    plusMenu.classList.add('hidden');
+    plusBtn.setAttribute('aria-expanded', 'false');
+  };
+
+  const onDocPointerDown = (ev: Event): void => {
+    const target = ev.target as Node | null;
+    if (target !== null && (plusMenu.contains(target) || plusBtn.contains(target))) return;
+    closePlusMenu();
+  };
+  document.addEventListener('pointerdown', onDocPointerDown);
+
+  plusBtn.addEventListener('click', () => {
+    const opening = plusMenu.classList.contains('hidden');
+    plusMenu.classList.toggle('hidden', !opening);
+    plusBtn.setAttribute('aria-expanded', String(opening));
+  });
+
+  plusMenu.addEventListener('click', (ev) => {
+    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-plus-action]');
+    if (btn === null) return;
+    const action = btn.dataset['plusAction'];
+    closePlusMenu();
+    if (action === 'image') {
+      fileInput.click();
+    } else if (action === 'mention') {
+      const prefix = textarea.value === '' || /\s$/.test(textarea.value) ? '' : ' ';
+      textarea.value = `${textarea.value}${prefix}@`;
+      textarea.focus();
+      void updateAutocomplete();
+    } else if (action === 'slash') {
+      textarea.value = '/';
+      textarea.focus();
+      void updateAutocomplete();
+    }
+  });
 
   const renderAttachments = (): void => {
     if (pendingImages.length === 0) {
@@ -217,7 +302,6 @@ export const mountChatView = (
     renderAttachments();
   };
 
-  attachBtn.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', () => {
     if (fileInput.files) void addImageFiles(fileInput.files);
     fileInput.value = '';
@@ -296,6 +380,7 @@ export const mountChatView = (
   };
 
   const submit = async (): Promise<void> => {
+    closePlusMenu();
     const raw = textarea.value;
     const trimmed = raw.trim();
     if (trimmed === '' && pendingImages.length === 0) return;
@@ -358,6 +443,10 @@ export const mountChatView = (
         return;
       }
     }
+    if (ev.key === 'Escape') {
+      closePlusMenu();
+      return;
+    }
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
       void submit();
@@ -366,6 +455,10 @@ export const mountChatView = (
 
   innerEl.addEventListener('click', (ev) => {
     const target = ev.target as HTMLElement;
+    if (target.closest('#hero-momonga-art') !== null) {
+      startWag();
+      return;
+    }
     const copyBtn = target.closest<HTMLButtonElement>('.copy-code-btn');
     if (copyBtn !== null) {
       const code = copyBtn.closest('.code-block')?.querySelector('pre code')?.textContent ?? '';
@@ -373,16 +466,6 @@ export const mountChatView = (
         copyBtn.textContent = 'Copied';
         onToast('Code copied.');
       });
-      return;
-    }
-    const chipBtn = target.closest<HTMLButtonElement>('[data-quick-action]');
-    if (chipBtn !== null) {
-      const action = chipBtn.dataset['quickAction'];
-      if (action === 'inspect') onNavigate('inspect');
-      else if (action === 'codegraph') onNavigate('codegraph');
-      else if (action === 'models') onNavigate('models');
-      else if (action === 'settings') onNavigate('settings');
-      else if (action === 'help') void api.slash('/help');
       return;
     }
     const trustBtn = target.closest<HTMLButtonElement>('[data-trust-decision]');
@@ -400,6 +483,7 @@ export const mountChatView = (
     }
     const thoughtSummary = target.closest<HTMLElement>('[data-thought-id]');
     if (thoughtSummary !== null) {
+      ev.preventDefault();
       const itemId = thoughtSummary.dataset['thoughtId'] ?? '';
       void api.toggleThought(itemId);
       return;
@@ -450,21 +534,15 @@ export const mountChatView = (
     if (snapshot.entries.length === 0) {
       pieces.push(`
         <div class="hero-banner">
-          <pre class="momonga-art">${escapeHtml(MOMONGA_ASCII)}</pre>
+          <pre class="momonga-art" id="hero-momonga-art" title="MomongaCode">${renderMomongaFigureHtml(tailSwung)}</pre>
           <div class="hero-copy">
-            <h2>MomongaCode Web UI</h2>
-            <p>Local-first coding agent with tight 4K–16K context discipline, AST CodeGraph, and live token inspection.</p>
-            <div class="quick-chips">
-              <button type="button" class="chip" data-quick-action="models">Models &amp; Login</button>
-              <button type="button" class="chip" data-quick-action="codegraph">CodeGraph</button>
-              <button type="button" class="chip" data-quick-action="inspect">/inspect</button>
-              <button type="button" class="chip" data-quick-action="settings">Settings</button>
-              <button type="button" class="chip" data-quick-action="help">/help</button>
-            </div>
+            <h2>MomongaCode <span class="hero-version mono">v${escapeHtml(snapshot.version)}</span></h2>
+            <p class="hero-cwd mono">${escapeHtml(snapshot.cwd)}</p>
           </div>
         </div>
       `);
     } else {
+      stopWag();
       for (const item of snapshot.entries) {
         const html = renderEntry(item.id, item.entry, loadedToolOutputs);
         if (html !== '') pieces.push(html);
@@ -504,6 +582,14 @@ export const mountChatView = (
     }
 
     innerEl.innerHTML = pieces.join('');
+    if (snapshot.entries.length === 0) {
+      const art = innerEl.querySelector('#hero-momonga-art');
+      art?.addEventListener('mouseenter', () => startWag());
+      if (!initialWagStarted) {
+        initialWagStarted = true;
+        startWag();
+      }
+    }
 
     const elicitForm = innerEl.querySelector('#elicitation-form') as HTMLFormElement | null;
     if (elicitForm !== null && snapshot.elicitation !== undefined) {
@@ -526,15 +612,16 @@ export const mountChatView = (
       });
     }
 
-    const phaseText = snapshot.phase ? `${snapshot.phase.text}` : snapshot.busy ? 'Working...' : 'Ready';
+    const phaseText = snapshot.phase ? `${snapshot.phase.text}` : snapshot.busy ? 'Working…' : 'Ready';
     const subagentText = snapshot.subagents.length > 0 ? ` · ${snapshot.subagents.length} subagent${snapshot.subagents.length === 1 ? '' : 's'}` : '';
-    const tokensText = `Session ${snapshot.sessionTokens.toLocaleString()} tok · Context ${snapshot.contextTokens.toLocaleString()} tok`;
+    const tokensText = `${snapshot.sessionTokens.toLocaleString()} tok · ctx ${snapshot.contextTokens.toLocaleString()}`;
     statusStrip.innerHTML = `
       <span>${escapeHtml(phaseText + subagentText)}</span>
       <span class="mono">${escapeHtml(tokensText)}</span>
     `;
 
     stopBtn.classList.toggle('hidden', !snapshot.busy);
+    sendBtn.classList.toggle('hidden', snapshot.busy);
     if (wasAtBottom) scrollEl.scrollTop = scrollEl.scrollHeight;
   };
 
@@ -543,6 +630,11 @@ export const mountChatView = (
     setDraftText: (text: string) => {
       textarea.value = text;
       textarea.focus();
+    },
+    destroy: () => {
+      destroyed = true;
+      stopWag();
+      document.removeEventListener('pointerdown', onDocPointerDown);
     },
   };
 };

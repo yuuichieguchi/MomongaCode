@@ -21,13 +21,15 @@ export const renderOverlayModal = (
       ? `<input id="overlay-filter" class="input-field" type="search" placeholder="Filter options..." autocomplete="off" />`
       : '';
     const rowsHtml = overlay.rows
-      .map(
-        (row) => `
-          <button type="button" class="overlay-row${row.index === overlay.highlight ? ' highlighted' : ''}" data-index="${row.index}" ${row.disabled ? 'disabled' : ''}>
-            <span style="font-weight:500;">${escapeHtml(row.label)}</span>
-            ${row.detail ? `<span style="font-size:12px;color:var(--text-muted);">${escapeHtml(row.detail)}</span>` : ''}
-          </button>
-        `,
+      .map((row) =>
+        row.separator === true
+          ? `<div class="overlay-heading">${escapeHtml(row.label)}</div>`
+          : `
+            <button type="button" class="overlay-row${row.index === overlay.highlight ? ' highlighted' : ''}" data-index="${row.index}" ${row.disabled ? 'disabled' : ''}>
+              <span style="font-weight:500;">${escapeHtml(row.label)}</span>
+              ${row.detail ? `<span style="font-size:12px;color:var(--text-muted);">${escapeHtml(row.detail)}</span>` : ''}
+            </button>
+          `,
       )
       .join('');
     bodyHtml = `${linesHtml}${filterHtml}<div id="overlay-rows" style="display:flex;flex-direction:column;gap:6px;">${rowsHtml}</div>`;
@@ -109,6 +111,9 @@ export const renderOverlayModal = (
 
   container.querySelector('#overlay-cancel')?.addEventListener('click', () => void cancel());
   container.querySelector('#overlay-close-x')?.addEventListener('click', () => void cancel());
+  container.querySelector('#overlay-backdrop')?.addEventListener('keydown', (ev) => {
+    if ((ev as KeyboardEvent).key === 'Escape') void cancel();
+  });
 
   if (overlay.kind === 'choose') {
     const filterInput = container.querySelector('#overlay-filter') as HTMLInputElement | null;

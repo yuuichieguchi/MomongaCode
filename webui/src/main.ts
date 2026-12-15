@@ -7,6 +7,7 @@ import { renderExtensionsView } from './components/extensions-view.ts';
 import { renderInspectView } from './components/inspect-view.ts';
 import { openLanModal } from './components/lan-modal.ts';
 import { renderMemoryRulesView } from './components/memory-rules-view.ts';
+import { mountModelDropdown } from './components/model-dropdown.ts';
 import { renderModelsView } from './components/models-view.ts';
 import { renderOraclesView } from './components/oracles-view.ts';
 import { renderOverlayModal } from './components/overlay-modal.ts';
@@ -14,27 +15,75 @@ import { renderSettingsView } from './components/settings-view.ts';
 import { mountTerminalView } from './components/terminal-view.ts';
 import type { TerminalController } from './components/terminal-view.ts';
 import { escapeHtml } from './markdown.ts';
-import type { SessionSummary, ThemeId, WebUiEvent, WebUiPanel, WebUiSnapshot } from './types.ts';
+import type { ServerInfo, SessionSummary, ThemeId, WebUiEvent, WebUiPanel, WebUiSnapshot } from './types.ts';
 
-const THEMES: readonly ThemeId[] = ['dark', 'light', 'dark-colorblind', 'light-colorblind'];
+const THEMES: readonly { readonly id: ThemeId; readonly label: string }[] = [
+  { id: 'dark', label: 'Dark' },
+  { id: 'light', label: 'Light' },
+  { id: 'dark-colorblind', label: 'Dark CB' },
+  { id: 'light-colorblind', label: 'Light CB' },
+];
 const THEME_STORAGE_KEY = 'momonga.webui.theme';
 
-const NAV_ITEMS: readonly { readonly id: WebUiPanel; readonly label: string }[] = [
-  { id: 'chat', label: 'Chat' },
-  { id: 'inspect', label: 'Inspect' },
-  { id: 'codegraph', label: 'CodeGraph' },
-  { id: 'oracles', label: 'Oracles' },
-  { id: 'models', label: 'Models' },
-  { id: 'settings', label: 'Settings' },
-  { id: 'memory', label: 'Memory' },
-  { id: 'extensions', label: 'MCP & Skills' },
-  { id: 'terminal', label: 'Terminal' },
+const BRAND_SVG = `
+  <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+    <rect width="64" height="64" rx="14" fill="var(--bg-elev-2)"/>
+    <path d="M12 28c2-11 10-16 20-16s18 5 20 16c1 7-2 15-8 19-4 3-8 4-12 4s-8-1-12-4c-6-4-9-12-8-19z" fill="var(--membrane)" opacity="0.28"/>
+    <path d="M21 15l4 7M43 15l-4 7" stroke="var(--fur)" stroke-width="4" stroke-linecap="round"/>
+    <ellipse cx="32" cy="30" rx="14" ry="12" fill="var(--face)"/>
+    <circle cx="27" cy="29" r="2.3" fill="#1b1f24"/>
+    <circle cx="37" cy="29" r="2.3" fill="#1b1f24"/>
+    <path d="M29.5 33.5c1.5 1.4 3.5 1.4 5 0" fill="none" stroke="var(--fur)" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M10 27c4-7 11-10 22-10s18 3 22 10c2 4 0 11-5 15" fill="none" stroke="var(--membrane)" stroke-width="3" stroke-linecap="round"/>
+    <path class="brand-tail" d="M32 42v6c0 4 4 6 8 4" fill="none" stroke="var(--fur)" stroke-width="3.2" stroke-linecap="round"/>
+  </svg>
+`;
+
+const QR_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="4.5" height="4.5" rx="0.8"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="0.8"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="0.8"/><path d="M10 10h1.5v1.5H10zM12.5 10H14v2.5h-1.5zM10 12.5h2V14h-2zM13.2 13.2h.8v.8h-.8z" fill="currentColor" stroke="none"/></svg>`;
+const MORE_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>`;
+
+const FOOTER_NAV: readonly { readonly id: WebUiPanel; readonly label: string; readonly icon: string }[] = [
+  {
+    id: 'inspect',
+    label: 'Inspect',
+    icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14" stroke-linecap="round"/></svg>`,
+  },
+  {
+    id: 'codegraph',
+    label: 'CodeGraph',
+    icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="3.5" cy="8" r="2"/><circle cx="12.5" cy="4" r="2"/><circle cx="12.5" cy="12" r="2"/><path d="M5.4 7.2L10.6 4.8M5.4 8.8l5.2 2.4"/></svg>`,
+  },
+  {
+    id: 'oracles',
+    label: 'Oracles',
+    icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2l5.5 3v6L8 14l-5.5-3V5L8 2z"/><path d="M8 8l5.5-3M8 8v6M8 8L2.5 5"/></svg>`,
+  },
+  {
+    id: 'memory',
+    label: 'Memory & Rules',
+    icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3.5h10v9H3z"/><path d="M5.5 6.5h5M5.5 9.5h3.5" stroke-linecap="round"/></svg>`,
+  },
+  {
+    id: 'extensions',
+    label: 'MCP & Skills',
+    icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6.5 2.5h3v3h3v3h-3v5h-3v-5h-3v-3h3z" stroke-linejoin="round"/></svg>`,
+  },
+  {
+    id: 'terminal',
+    label: 'Terminal',
+    icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M4.5 6l2.5 2-2.5 2M8.2 10.5h3.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1" stroke-linecap="round"/></svg>`,
+  },
 ];
 
 const readStoredTheme = (): ThemeId => {
   try {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved !== null && (THEMES as readonly string[]).includes(saved)) return saved as ThemeId;
+    if (saved !== null && THEMES.some((t) => t.id === saved)) return saved as ThemeId;
   } catch {
     // ignore storage errors
   }
@@ -48,6 +97,11 @@ const applyTheme = (theme: ThemeId): void => {
   } catch {
     // ignore storage errors
   }
+};
+
+const folderNameOf = (cwd: string): string => {
+  const parts = cwd.replace(/\/+$/, '').split('/');
+  return parts[parts.length - 1] || cwd;
 };
 
 const hashToken = (): string | undefined => {
@@ -97,40 +151,51 @@ const bootstrap = async (): Promise<void> => {
   let chatCtrl: ChatController | undefined;
   let terminalCtrl: TerminalController | undefined;
   let unsubscribeSse: (() => void) | undefined;
+  let moreMenuOpen = false;
 
   appEl.innerHTML = `
-    <div class="app-shell">
+    <div class="app-shell" id="app-shell">
       <header class="topbar">
         <div class="topbar-left">
           <button type="button" class="btn btn-sm menu-btn" id="menu-toggle-btn" aria-label="Menu">☰</button>
-          <div class="brand">
-            <img class="brand-mark" src="/favicon.svg" alt="" />
-            <span>MomongaCode</span>
-          </div>
+          <button type="button" class="brand-btn wagging" id="brand-home-btn" title="Back to chat">
+            ${BRAND_SVG}
+            <span class="brand-name">MomongaCode</span>
+          </button>
           <span class="cwd-pill mono" id="cwd-pill"></span>
         </div>
         <div class="topbar-right">
           <span class="status-dot" id="conn-dot" title="Connected"></span>
-          <button type="button" class="btn btn-sm" id="model-pill-btn"></button>
-          <select class="pill-select" id="effort-select" title="Reasoning effort"></select>
+          <div class="dropdown-anchor" id="model-anchor">
+            <button type="button" class="topbar-pill" id="model-pill-btn" aria-haspopup="menu" aria-expanded="false" title="Switch or add model">
+              <span id="model-pill-label"></span>
+              <span class="chevron">▾</span>
+            </button>
+            <div id="model-dropdown-root"></div>
+          </div>
           <select class="pill-select" id="mode-select" title="Permission mode"></select>
-          <button type="button" class="btn btn-sm" id="lan-btn">LAN / QR</button>
-          <button type="button" class="btn btn-sm" id="theme-btn">Theme</button>
+          <select class="pill-select" id="effort-select" title="Reasoning effort"></select>
+          <button type="button" class="icon-btn lan-icon-btn" id="lan-btn" title="Connect &amp; LAN QR code" aria-label="Connect and LAN QR code">
+            ${QR_ICON_SVG}
+            <span class="lan-active-dot hidden" id="lan-active-dot"></span>
+          </button>
+          <div class="dropdown-anchor" id="more-anchor">
+            <button type="button" class="icon-btn" id="more-menu-btn" title="Session &amp; display actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false">${MORE_ICON_SVG}</button>
+            <div id="more-menu-root"></div>
+          </div>
         </div>
       </header>
       <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
       <aside class="sidebar" id="sidebar">
-        <nav class="sidebar-nav" id="sidebar-nav"></nav>
+        <div class="sidebar-top">
+          <button type="button" class="btn btn-primary new-convo-btn" id="new-session-btn">+ New conversation</button>
+        </div>
         <div class="sidebar-sessions-header">
           <span>Sessions</span>
-          <div style="display:flex;gap:4px;">
-            <button type="button" class="btn btn-sm" id="session-undo-btn" title="Undo last run">Undo</button>
-            <button type="button" class="btn btn-sm" id="session-fork-btn" title="Fork session">Fork</button>
-            <button type="button" class="btn btn-sm btn-primary" id="new-session-btn">+ New</button>
-          </div>
         </div>
-        <input id="session-search" class="session-search" type="search" placeholder="Search sessions..." />
+        <input id="session-search" class="session-search" type="search" placeholder="Search sessions…" />
         <div class="sessions-list" id="sessions-list"></div>
+        <nav class="sidebar-footer" id="sidebar-nav" aria-label="Workspace tools"></nav>
       </aside>
       <main class="main-area" id="main-area"></main>
     </div>
@@ -139,11 +204,18 @@ const bootstrap = async (): Promise<void> => {
     <div class="toast-container" id="toast-root"></div>
   `;
 
+  const shellEl = appEl.querySelector('#app-shell') as HTMLElement;
+  const brandBtn = appEl.querySelector('#brand-home-btn') as HTMLButtonElement;
   const cwdPill = appEl.querySelector('#cwd-pill') as HTMLElement;
   const connDot = appEl.querySelector('#conn-dot') as HTMLElement;
   const modelPillBtn = appEl.querySelector('#model-pill-btn') as HTMLButtonElement;
+  const modelPillLabel = appEl.querySelector('#model-pill-label') as HTMLElement;
+  const modelDropdownRoot = appEl.querySelector('#model-dropdown-root') as HTMLElement;
   const effortSelect = appEl.querySelector('#effort-select') as HTMLSelectElement;
   const modeSelect = appEl.querySelector('#mode-select') as HTMLSelectElement;
+  const lanActiveDot = appEl.querySelector('#lan-active-dot') as HTMLElement;
+  const moreBtn = appEl.querySelector('#more-menu-btn') as HTMLButtonElement;
+  const moreMenuRoot = appEl.querySelector('#more-menu-root') as HTMLElement;
   const sidebarEl = appEl.querySelector('#sidebar') as HTMLElement;
   const backdropEl = appEl.querySelector('#sidebar-backdrop') as HTMLElement;
   const navEl = appEl.querySelector('#sidebar-nav') as HTMLElement;
@@ -175,8 +247,9 @@ const bootstrap = async (): Promise<void> => {
   backdropEl.addEventListener('click', closeSidebarMobile);
 
   const renderNav = (): void => {
-    navEl.innerHTML = NAV_ITEMS.map(
-      (item) => `<button type="button" class="nav-btn${item.id === activePanel ? ' active' : ''}" data-panel="${item.id}">${escapeHtml(item.label)}</button>`,
+    navEl.innerHTML = FOOTER_NAV.map(
+      (item) =>
+        `<button type="button" class="nav-btn${item.id === activePanel ? ' active' : ''}" data-panel="${item.id}">${item.icon}<span>${escapeHtml(item.label)}</span></button>`,
     ).join('');
   };
 
@@ -185,7 +258,7 @@ const bootstrap = async (): Promise<void> => {
     const filtered = q === '' ? sessions : sessions.filter((s) => (s.name ?? s.firstPrompt ?? s.id).toLowerCase().includes(q));
     sessionsListEl.innerHTML =
       filtered.length === 0
-        ? '<div style="padding:10px;color:var(--text-muted);font-size:12px;">No sessions yet.</div>'
+        ? '<div style="padding:10px;color:var(--text-muted);font-size:12px;">No conversations yet.</div>'
         : filtered
             .map((s) => {
               const title = s.name || s.firstPrompt || s.id.slice(0, 8);
@@ -210,14 +283,20 @@ const bootstrap = async (): Promise<void> => {
     }
   };
 
+  const updateLanIndicator = (info: ServerInfo): void => {
+    lanActiveDot.classList.toggle('hidden', !info.lan);
+  };
+  void api.serverInfo().then(updateLanIndicator).catch(() => undefined);
+
   const switchPanel = (panel: WebUiPanel, tab?: string): void => {
     activePanel = panel;
     closeSidebarMobile();
     renderNav();
+    chatCtrl?.destroy();
     chatCtrl = undefined;
     terminalCtrl = undefined;
     if (panel === 'chat') {
-      chatCtrl = mountChatView(mainAreaEl, toast, (next) => switchPanel(next));
+      chatCtrl = mountChatView(mainAreaEl, toast);
       chatCtrl.update(snapshot);
     } else if (panel === 'inspect') {
       void renderInspectView(mainAreaEl, toast, tab);
@@ -256,10 +335,11 @@ const bootstrap = async (): Promise<void> => {
   };
 
   const renderTopbarFromSnapshot = (): void => {
-    cwdPill.textContent = snapshot.cwd;
+    cwdPill.textContent = folderNameOf(snapshot.cwd);
     cwdPill.title = snapshot.cwd;
     connDot.classList.toggle('busy', snapshot.busy);
-    modelPillBtn.textContent = snapshot.shownModel ?? snapshot.model ?? 'Connect model';
+    shellEl.classList.toggle('busy', snapshot.busy);
+    modelPillLabel.textContent = snapshot.shownModel ?? snapshot.model ?? 'Connect model';
 
     if (snapshot.availableEfforts.length === 0) {
       effortSelect.classList.add('hidden');
@@ -288,6 +368,173 @@ const bootstrap = async (): Promise<void> => {
     terminalCtrl?.update(next.terminal);
   };
 
+  const modelDropdown = mountModelDropdown(
+    modelPillBtn,
+    modelDropdownRoot,
+    () => snapshot,
+    (next) => {
+      applySnapshot(next);
+      toast(`Model: ${next.shownModel ?? next.model ?? ''}`);
+    },
+    toast,
+  );
+
+  const openRenameDialog = (): void => {
+    const sid = snapshot.sessionId;
+    if (!sid) {
+      toast('No active session to rename.');
+      return;
+    }
+    const currentName = snapshot.sessionName ?? '';
+    lanRootEl.innerHTML = `
+      <div class="modal-backdrop" id="rename-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true" style="max-width:420px;">
+          <div class="modal-header">
+            <h3>Rename Current Session</h3>
+            <button type="button" class="btn btn-sm" id="rename-close">Close</button>
+          </div>
+          <form id="rename-form" class="modal-body">
+            <input id="rename-input" class="input-field" type="text" value="${escapeHtml(currentName)}" placeholder="Session name (blank to clear)" autocomplete="off" />
+            <div class="action-row" style="justify-content:flex-end;">
+              <button type="button" class="btn" id="rename-cancel">Cancel</button>
+              <button type="submit" class="btn btn-primary">Save</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    const closeRename = (): void => {
+      lanRootEl.innerHTML = '';
+    };
+    const inputEl = lanRootEl.querySelector('#rename-input') as HTMLInputElement;
+    lanRootEl.querySelector('#rename-close')?.addEventListener('click', closeRename);
+    lanRootEl.querySelector('#rename-cancel')?.addEventListener('click', closeRename);
+    lanRootEl.querySelector('#rename-backdrop')?.addEventListener('click', (ev) => {
+      if (ev.target === ev.currentTarget) closeRename();
+    });
+    lanRootEl.querySelector('#rename-form')?.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const val = inputEl.value.trim();
+      closeRename();
+      void api
+        .renameSession(sid, val === '' ? null : val)
+        .then((next) => {
+          applySnapshot(next);
+          void refreshSessions();
+          toast(val === '' ? 'Session name cleared.' : `Renamed to ${val}`);
+        })
+        .catch((err) => toast(err instanceof Error ? err.message : String(err)));
+    });
+    inputEl.focus();
+    inputEl.select();
+  };
+
+  const closeMoreMenu = (): void => {
+    if (!moreMenuOpen) return;
+    moreMenuOpen = false;
+    moreMenuRoot.innerHTML = '';
+    moreBtn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', onMoreOutside);
+    document.removeEventListener('keydown', onMoreEscape);
+  };
+
+  const onMoreOutside = (ev: Event): void => {
+    const target = ev.target as Node | null;
+    if (target !== null && (moreMenuRoot.contains(target) || moreBtn.contains(target))) return;
+    closeMoreMenu();
+  };
+
+  const onMoreEscape = (ev: KeyboardEvent): void => {
+    if (ev.key === 'Escape') closeMoreMenu();
+  };
+
+  const openMoreMenu = (): void => {
+    modelDropdown.close();
+    moreMenuOpen = true;
+    moreBtn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', onMoreOutside);
+    document.addEventListener('keydown', onMoreEscape);
+
+    const hasSession = Boolean(snapshot.sessionId);
+    const disableActions = !hasSession || snapshot.busy;
+    moreMenuRoot.innerHTML = `
+      <div class="dropdown-panel more-dropdown" role="menu" aria-label="Session &amp; appearance">
+        <div class="dropdown-section-label">Current Session</div>
+        <button type="button" class="dropdown-item" data-more-action="rename" ${disableActions ? 'disabled' : ''}>
+          <span class="dropdown-item-col">
+            <span class="dropdown-item-label">Rename session</span>
+            <span class="dropdown-item-sub">Set a label for this conversation</span>
+          </span>
+        </button>
+        <button type="button" class="dropdown-item" data-more-action="undo" ${disableActions ? 'disabled' : ''}>
+          <span class="dropdown-item-col">
+            <span class="dropdown-item-label">Undo last turn</span>
+            <span class="dropdown-item-sub">Revert workspace edits &amp; messages of last turn</span>
+          </span>
+        </button>
+        <button type="button" class="dropdown-item" data-more-action="fork" ${disableActions ? 'disabled' : ''}>
+          <span class="dropdown-item-col">
+            <span class="dropdown-item-label">Fork session</span>
+            <span class="dropdown-item-sub">Branch history into a new session</span>
+          </span>
+        </button>
+        <button type="button" class="dropdown-item" data-more-action="compact" ${disableActions ? 'disabled' : ''}>
+          <span class="dropdown-item-col">
+            <span class="dropdown-item-label">Compact context</span>
+            <span class="dropdown-item-sub">Summarize earlier messages</span>
+          </span>
+        </button>
+        <div class="dropdown-divider"></div>
+        <div class="dropdown-section-label">Theme</div>
+        <div class="theme-pills-row">
+          ${THEMES.map((t) => `<button type="button" class="btn btn-sm${t.id === currentTheme ? ' btn-primary' : ''}" data-theme-id="${t.id}">${escapeHtml(t.label)}</button>`).join('')}
+        </div>
+      </div>
+    `;
+
+    for (const btn of moreMenuRoot.querySelectorAll<HTMLButtonElement>('[data-more-action]')) {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset['moreAction'];
+        closeMoreMenu();
+        if (action === 'rename') {
+          openRenameDialog();
+        } else if (action === 'undo') {
+          void api
+            .undoSession('both')
+            .then(() => {
+              toast('Rewound last turn.');
+              return api.state().then(applySnapshot);
+            })
+            .catch((err) => toast(err instanceof Error ? err.message : String(err)));
+        } else if (action === 'fork') {
+          void api
+            .forkSession()
+            .then((res) => {
+              const forkedId = typeof res === 'object' && res !== null ? (res as Record<string, unknown>)['forkedSessionId'] : undefined;
+              toast(typeof forkedId === 'string' ? `Forked into session ${forkedId.slice(0, 8)}` : 'Session forked.');
+              return refreshSessions();
+            })
+            .catch((err) => toast(err instanceof Error ? err.message : String(err)));
+        } else if (action === 'compact') {
+          void api.compact().catch((err) => toast(err instanceof Error ? err.message : String(err)));
+        }
+      });
+    }
+
+    for (const btn of moreMenuRoot.querySelectorAll<HTMLButtonElement>('[data-theme-id]')) {
+      btn.addEventListener('click', () => {
+        currentTheme = btn.dataset['themeId'] as ThemeId;
+        applyTheme(currentTheme);
+        toast(`Theme: ${currentTheme}`);
+        openMoreMenu();
+      });
+    }
+  };
+
+  brandBtn.addEventListener('click', () => {
+    switchPanel('chat');
+  });
+
   navEl.addEventListener('click', (ev) => {
     const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.nav-btn');
     if (btn === null) return;
@@ -299,7 +546,8 @@ const bootstrap = async (): Promise<void> => {
     if (btn === null) return;
     const id = btn.dataset['sessionId'];
     if (id === undefined || id === snapshot.sessionId) {
-      closeSidebarMobile();
+      if (activePanel !== 'chat') switchPanel('chat');
+      else closeSidebarMobile();
       return;
     }
     void api
@@ -323,27 +571,10 @@ const bootstrap = async (): Promise<void> => {
       })
       .catch((err) => toast(err instanceof Error ? err.message : String(err)));
   });
-  appEl.querySelector('#session-undo-btn')?.addEventListener('click', () => {
-    void api
-      .undoSession('last')
-      .then(() => {
-        toast('Undid last run.');
-        return api.state().then(applySnapshot);
-      })
-      .catch((err) => toast(err instanceof Error ? err.message : String(err)));
-  });
-  appEl.querySelector('#session-fork-btn')?.addEventListener('click', () => {
-    void api
-      .forkSession()
-      .then(() => {
-        toast('Session forked.');
-        return refreshSessions();
-      })
-      .catch((err) => toast(err instanceof Error ? err.message : String(err)));
-  });
 
   modelPillBtn.addEventListener('click', () => {
-    void api.slash('/model').catch((err) => toast(err instanceof Error ? err.message : String(err)));
+    closeMoreMenu();
+    modelDropdown.toggle();
   });
   effortSelect.addEventListener('change', () => {
     const val = effortSelect.value === '' ? null : effortSelect.value;
@@ -353,13 +584,13 @@ const bootstrap = async (): Promise<void> => {
     void api.setMode(modeSelect.value).then(applySnapshot).catch((err) => toast(err instanceof Error ? err.message : String(err)));
   });
   appEl.querySelector('#lan-btn')?.addEventListener('click', () => {
-    void openLanModal(lanRootEl, toast).catch((err) => toast(err instanceof Error ? err.message : String(err)));
+    modelDropdown.close();
+    closeMoreMenu();
+    void openLanModal(lanRootEl, toast, updateLanIndicator).catch((err) => toast(err instanceof Error ? err.message : String(err)));
   });
-  appEl.querySelector('#theme-btn')?.addEventListener('click', () => {
-    const nextIdx = (THEMES.indexOf(currentTheme) + 1) % THEMES.length;
-    currentTheme = THEMES[nextIdx]!;
-    applyTheme(currentTheme);
-    toast(`Theme: ${currentTheme}`);
+  moreBtn.addEventListener('click', () => {
+    if (moreMenuOpen) closeMoreMenu();
+    else openMoreMenu();
   });
 
   renderTopbarFromSnapshot();
@@ -383,6 +614,7 @@ const bootstrap = async (): Promise<void> => {
 
   window.addEventListener('beforeunload', () => {
     unsubscribeSse?.();
+    chatCtrl?.destroy();
   });
 };
 

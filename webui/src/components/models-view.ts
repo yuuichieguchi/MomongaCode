@@ -19,8 +19,11 @@ export const renderModelsView = async (
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
             <h2 style="margin:0;">Models &amp; Subscriptions</h2>
             <div class="action-row">
-              <button type="button" class="btn btn-primary" id="models-login-btn">Connect / Sign in (/login)</button>
-              <button type="button" class="btn" id="models-picker-btn">Interactive Picker (/model)</button>
+              <button type="button" class="btn btn-primary" id="models-search-btn">+ Search local servers</button>
+              <button type="button" class="btn" id="models-address-btn">+ Add URL</button>
+              <button type="button" class="btn" id="models-service-btn">+ API key service</button>
+              <button type="button" class="btn" id="models-login-btn">Sign in</button>
+              <button type="button" class="btn" id="models-hub-btn">Model settings…</button>
               <button type="button" class="btn" id="models-logout-btn">Sign out</button>
             </div>
           </div>
@@ -64,8 +67,11 @@ export const renderModelsView = async (
       </div>
     `;
 
-    container.querySelector('#models-login-btn')?.addEventListener('click', () => void api.loginModel());
-    container.querySelector('#models-picker-btn')?.addEventListener('click', () => void api.slash('/model'));
+    container.querySelector('#models-search-btn')?.addEventListener('click', () => void api.addModel('search'));
+    container.querySelector('#models-address-btn')?.addEventListener('click', () => void api.addModel('address'));
+    container.querySelector('#models-service-btn')?.addEventListener('click', () => void api.addModel('service'));
+    container.querySelector('#models-login-btn')?.addEventListener('click', () => void api.addModel('sign-in'));
+    container.querySelector('#models-hub-btn')?.addEventListener('click', () => void api.addModel('hub'));
     container.querySelector('#models-logout-btn')?.addEventListener('click', () => void api.logoutModel());
     for (const btn of container.querySelectorAll<HTMLButtonElement>('.select-model-btn')) {
       btn.addEventListener('click', async () => {

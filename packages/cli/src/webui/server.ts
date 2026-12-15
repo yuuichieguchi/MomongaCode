@@ -135,11 +135,14 @@ const listenOn = (server: Server, host: string, port: number): Promise<number> =
 const stringField = (body: Record<string, unknown>, key: string): string | undefined => (typeof body[key] === 'string' ? body[key] : undefined);
 
 export const startWebUiServer = async (options: WebUiServerOptions): Promise<WebUiServerHandle> => {
-  const { ports, backend, hub, lan } = options;
+  const { ports, backend, hub } = options;
+  const startedAllInterfaces = options.lan;
+  let lan = options.lan;
   const assets = options.assets ?? { html: WEBUI_HTML, js: WEBUI_JS, css: WEBUI_CSS, faviconSvg: WEBUI_FAVICON_SVG };
   const token = options.token ?? ports.webuiHost?.randomHex(32) ?? `${ports.uuid().replaceAll('-', '')}${ports.uuid().replaceAll('-', '')}`;
-  const lanAddresses = lan ? (ports.webuiHost?.lanAddresses() ?? []) : [];
+  let lanAddresses = lan ? (ports.webuiHost?.lanAddresses() ?? []) : [];
   const sseClients = new Set<{ res: ServerResponse; close(): void }>();
+  const lanServers: Server[] = [];
   let boundPort = 0;
 
   const isAuthenticated = (req: IncomingMessage): boolean => {
@@ -150,19 +153,32 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
   const serverInfo = (): WebUiServerInfo => {
     const url = `http://127.0.0.1:${boundPort}/`;
     const tokenizedUrl = `${url}#token=${token}`;
-    const lanUrls = lanAddresses.map((ip) => `http://${ip}:${boundPort}/`);
+    const lanUrls = lan ? lanAddresses.map((ip) => `http://${ip}:${boundPort}/`) : [];
     const tokenizedLanUrls = lanUrls.map((base) => `${base}#token=${token}`);
-    const primaryLan = tokenizedLanUrls[0];
+    const lanQrSvgs = tokenizedLanUrls.map((tokenized) => ({ url: tokenized, qrSvg: renderQrSvg(tokenized) }));
+    const primaryQrSvg = lanQrSvgs[0]?.qrSvg;
     return {
       url,
       tokenizedUrl,
       lan,
+      lanToggleable: !startedAllInterfaces,
       port: boundPort,
       lanUrls,
       tokenizedLanUrls,
-      ...(primaryLan === undefined ? {} : { primaryQrSvg: renderQrSvg(primaryLan) }),
+      ...(primaryQrSvg === undefined ? {} : { primaryQrSvg }),
+      lanQrSvgs,
       clients: sseClients.size,
     };
+  };
+
+  const closeLanServers = async (): Promise<void> => {
+    const current = lanServers.splice(0, lanServers.length);
+    await Promise.all(
+      current.map((srv) => {
+        srv.closeAllConnections?.();
+        return new Promise<void>((resolve) => srv.close(() => resolve()));
+      }),
+    );
   };
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -287,6 +303,52 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       return;
     }
     if (method === 'GET' && pathname === '/api/server-info') {
+      sendJson(res, 200, serverInfo());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/server/lan') {
+      const body = await readJsonBody(req);
+      const enabled = body['enabled'];
+      if (typeof enabled !== 'boolean') {
+        sendJson(res, 400, { error: 'enabled must be a boolean.' });
+        return;
+      }
+      if (!enabled) {
+        if (startedAllInterfaces) {
+          sendJson(res, 400, { error: 'Server was started with --lan on 0.0.0.0; restart without --lan to disable.' });
+          return;
+        }
+        await closeLanServers();
+        lan = false;
+        lanAddresses = [];
+        sendJson(res, 200, serverInfo());
+        return;
+      }
+      if (!lan) {
+        const candidates = ports.webuiHost?.lanAddresses() ?? [];
+        if (candidates.length === 0) {
+          sendJson(res, 400, { error: 'No non-loopback LAN IPv4 interface detected.' });
+          return;
+        }
+        const boundIps: string[] = [];
+        for (const ip of candidates) {
+          const extra = createServer(requestListener);
+          try {
+            await listenOn(extra, ip, boundPort);
+            lanServers.push(extra);
+            boundIps.push(ip);
+          } catch {
+            extra.close();
+          }
+        }
+        if (boundIps.length === 0) {
+          await closeLanServers();
+          sendJson(res, 500, { error: 'Could not bind to any LAN interface on this port.' });
+          return;
+        }
+        lan = true;
+        lanAddresses = boundIps;
+      }
       sendJson(res, 200, serverInfo());
       return;
     }
@@ -512,6 +574,32 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       sendJson(res, 200, { ok: true });
       return;
     }
+    if (method === 'POST' && pathname === '/api/models/add') {
+      const body = await readJsonBody(req);
+      const kind = stringField(body, 'kind');
+      if (kind === 'hub') {
+        void hub.openModelSettings();
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (kind === 'sign-in' || kind === 'search' || kind === 'address' || kind === 'service' || kind === 'program') {
+        void hub.addModelWay({ kind });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (kind === 'built-in') {
+        const serverId = stringField(body, 'serverId');
+        if (serverId === undefined) {
+          sendJson(res, 400, { error: 'serverId is required for built-in.' });
+          return;
+        }
+        void hub.addModelWay({ kind: 'built-in', serverId });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      sendJson(res, 400, { error: 'Unsupported model add kind.' });
+      return;
+    }
 
     // Inspector
     if (method === 'GET' && pathname === '/api/inspect') {
@@ -719,7 +807,7 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
     sendJson(res, 404, { error: `Unknown API route ${method} ${pathname}.` });
   };
 
-  const server = createServer((req, res) => {
+  const requestListener = (req: IncomingMessage, res: ServerResponse): void => {
     void handleRequest(req, res).catch((error) => {
       if (res.headersSent) {
         if (!res.writableEnded) res.end();
@@ -729,7 +817,9 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       else if (error instanceof InvalidJsonError) sendJson(res, 400, { error: error.message });
       else sendJson(res, 500, { error: describeFailure(error) });
     });
-  });
+  };
+
+  const server = createServer(requestListener);
 
   const bindHost = lan ? '0.0.0.0' : '127.0.0.1';
   if (options.port !== undefined) {
@@ -752,6 +842,7 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
     },
     close: async () => {
       for (const client of [...sseClients]) client.close();
+      await closeLanServers();
       server.closeAllConnections?.();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

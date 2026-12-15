@@ -18,6 +18,7 @@ export const api = {
   logoutAuth: () => request<{ authenticated: boolean }>('/api/auth/logout', { method: 'POST', body: '{}' }),
   state: () => request<WebUiSnapshot>('/api/state'),
   serverInfo: () => request<ServerInfo>('/api/server-info'),
+  setLan: (enabled: boolean) => request<ServerInfo>('/api/server/lan', { method: 'POST', body: JSON.stringify({ enabled }) }),
   decideTrust: (decision: 'trusted' | 'untrusted') => request<WebUiSnapshot>('/api/trust', { method: 'POST', body: JSON.stringify({ decision }) }),
   prompt: (text: string, images?: readonly { mediaType: string; data: string }[]) =>
     request<{ ok: boolean }>('/api/prompt', { method: 'POST', body: JSON.stringify({ text, ...(images ? { images } : {}) }) }),
@@ -41,6 +42,8 @@ export const api = {
   undoSession: (scope: string) => request<unknown>('/api/sessions/undo', { method: 'POST', body: JSON.stringify({ scope }) }),
   forkSession: () => request<unknown>('/api/sessions/fork', { method: 'POST', body: '{}' }),
   models: () => request<Record<string, unknown>>('/api/models'),
+  addModel: (kind: 'sign-in' | 'search' | 'address' | 'service' | 'program' | 'built-in' | 'hub', serverId?: string) =>
+    request<{ ok: boolean }>('/api/models/add', { method: 'POST', body: JSON.stringify({ kind, ...(serverId ? { serverId } : {}) }) }),
   setModel: (model: string, effort?: string) => request<WebUiSnapshot>('/api/model', { method: 'POST', body: JSON.stringify({ model, ...(effort ? { effort } : {}) }) }),
   setMode: (mode: string) => request<WebUiSnapshot>('/api/mode', { method: 'POST', body: JSON.stringify({ mode }) }),
   setEffort: (effort: string | null) => request<WebUiSnapshot>('/api/effort', { method: 'POST', body: JSON.stringify({ effort }) }),

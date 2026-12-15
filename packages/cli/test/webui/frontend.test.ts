@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { formatThoughtHeader, renderMomongaFigureHtml } from '../../../../webui/src/format.ts';
 import { escapeHtml, isSafeUrl, renderDiffHtml, renderMarkdownSafe } from '../../../../webui/src/markdown.ts';
 import { WEBUI_CSS, WEBUI_FAVICON_SVG, WEBUI_HTML, WEBUI_JS } from '../../src/webui/webui-assets.generated.ts';
 
@@ -45,6 +46,19 @@ describe('Web UI Markdown & XSS safety', () => {
     expect(diffHtml).toContain('&lt;new&gt;');
     expect(escapeHtml(`"a'&`)).toBe('&quot;a&#39;&amp;');
   });
+  it('formats thinking headers identically to the TUI and renders both tail-wag poses', () => {
+    expect(formatThoughtHeader(1_000, undefined)).toBe('Thinking');
+    expect(formatThoughtHeader(1_000, 1_400)).toBe('Thought for 0s');
+    expect(formatThoughtHeader(1_000, 3_600)).toBe('Thought for 3s');
+    expect(formatThoughtHeader(1_000, 13_400)).toBe('Thought for 12s');
+
+    const resting = renderMomongaFigureHtml(false);
+    const swung = renderMomongaFigureHtml(true);
+    expect(resting).toContain('•ᴥ•');
+    expect(resting).toContain('╰─╮');
+    expect(swung).toContain('╭─╯');
+    expect(resting).not.toBe(swung);
+  });
 });
 
 describe('Embedded Web UI assets', () => {
@@ -55,5 +69,9 @@ describe('Embedded Web UI assets', () => {
     expect(WEBUI_JS.length).toBeGreaterThan(1000);
     expect(WEBUI_CSS.length).toBeGreaterThan(500);
     expect(WEBUI_FAVICON_SVG).toContain('<svg');
+    expect(WEBUI_JS).toContain('Thought for');
+    expect(WEBUI_JS).toContain('model-dropdown');
+    expect(WEBUI_CSS).toContain('momonga-tail-wag');
+    expect(WEBUI_JS).not.toContain('id="attach-img-btn"');
   });
 });
