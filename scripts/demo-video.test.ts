@@ -968,6 +968,7 @@ describe('demo-video Web UI and mobile surfaces (v0.11.0)', () => {
         ],
       };
       const html = buildCompositorHtml(plan, rec);
+      expect(html).toContain('id="browser-window"');
       expect(html).toContain('id="web-img-a"');
       expect(html).toContain('id="mobile-layer"');
       expect(html).toContain('id="mobile-img"');

@@ -108,6 +108,7 @@ export const launchHeadlessChromeCdp = async (options: {
       '--disable-gpu',
       '--no-sandbox',
       '--disable-dev-shm-usage',
+      '--force-color-profile=srgb',
       '--remote-debugging-port=0',
       `--window-size=${options.windowWidth},${options.windowHeight}`,
       '--hide-scrollbars',

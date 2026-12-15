@@ -178,6 +178,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     opacity: 0;
     pointer-events: none;
     transform-origin: 0 0;
+    z-index: 26;
   }
   .pointer svg {
     position: absolute;
@@ -197,6 +198,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     opacity: 0;
     pointer-events: none;
     transform: translate(-50%, -50%);
+    z-index: 25;
   }
   .app-window {
     position: absolute;
@@ -211,6 +213,55 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     overflow: hidden;
     display: flex;
     flex-direction: column;
+    z-index: 5;
+  }
+  .browser-window {
+    position: absolute;
+    left: 76px;
+    top: 46px;
+    width: 1768px;
+    height: 988px;
+    border-radius: 16px;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .browser-titlebar {
+    position: relative;
+    height: 50px;
+    flex-shrink: 0;
+    border-bottom: 1px solid #30363d;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 23px;
+    background: #161b22;
+  }
+  .browser-titlebar-pill {
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 14px;
+    font-weight: 500;
+    color: #7fb2c9;
+    background: #21262d;
+    border: 1px solid #30363d;
+    border-radius: 8px;
+    padding: 5px 12px;
+    z-index: 1;
+  }
+  .browser-content {
+    position: relative;
+    flex: 1;
+    width: 1768px;
+    height: 938px;
+    padding: 0;
+    overflow: hidden;
+    background: #0d1117;
   }
   .titlebar {
     position: relative;
@@ -449,15 +500,15 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     gap: 8px;
     padding: 5px 18px;
     border-radius: 8px;
-    background: #232236;
-    border: 1px solid #353450;
-    color: #cdd6f4;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    color: #e6edf3;
     font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
     font-size: 14px;
     font-weight: 500;
   }
   .browser-lock {
-    color: #7ee787;
+    color: #7ec97e;
     display: inline-flex;
     align-items: center;
   }
@@ -481,9 +532,9 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
     font-size: 15px;
     font-weight: 600;
-    color: #7cc4fa;
-    background: rgba(35, 34, 54, 0.92);
-    border: 1px solid #353450;
+    color: #7fb2c9;
+    background: #161b22;
+    border: 1px solid #30363d;
     border-radius: 999px;
     padding: 7px 16px;
     margin-bottom: 26px;
@@ -493,13 +544,13 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     font-weight: 700;
     line-height: 1.1;
     letter-spacing: -0.025em;
-    color: #f0f4f8;
+    color: #f0f6fc;
     margin-bottom: 20px;
   }
   .mobile-sub {
     font-size: 25px;
     line-height: 1.45;
-    color: #b3becd;
+    color: #8b949e;
     margin-bottom: 34px;
   }
   .mobile-points {
@@ -520,9 +571,9 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     width: 34px;
     height: 34px;
     border-radius: 10px;
-    background: #173324;
-    border: 1px solid #2b6b46;
-    color: #7ee787;
+    background: rgba(126, 201, 126, 0.14);
+    border: 1px solid rgba(126, 201, 126, 0.35);
+    color: #7ec97e;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -534,11 +585,11 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     gap: 12px;
     padding: 12px 20px;
     border-radius: 12px;
-    background: rgba(24, 23, 36, 0.94);
-    border: 1px solid #383752;
+    background: #161b22;
+    border: 1px solid #30363d;
     font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
     font-size: 18px;
-    color: #7cc4fa;
+    color: #7fb2c9;
   }
   .phone-frame {
     position: absolute;
@@ -548,14 +599,14 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     height: 948px;
     padding: 12px;
     border-radius: 56px;
-    background: linear-gradient(145deg, #2d2e44 0%, #171825 55%, #232438 100%);
+    background: linear-gradient(145deg, #2b313a 0%, #161b22 55%, #21262d 100%);
     box-shadow: 0 38px 90px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.14);
   }
   .phone-bezel {
     width: 100%;
     height: 100%;
     border-radius: 44px;
-    background: #0f1219;
+    background: #161b22;
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -567,7 +618,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     display: flex;
     align-items: center;
     justify-content: space-between;
-    color: #f0f4f8;
+    color: #f0f6fc;
     font-size: 14px;
     font-weight: 600;
     position: relative;
@@ -580,7 +631,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     width: 114px;
     height: 26px;
     border-radius: 16px;
-    background: #05060a;
+    background: #05070a;
     border: 1px solid rgba(255, 255, 255, 0.06);
   }
   .phone-url-bar {
@@ -590,7 +641,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     align-items: center;
     justify-content: center;
     padding: 0 18px 4px;
-    border-bottom: 1px solid #1d2433;
+    border-bottom: 1px solid #30363d;
   }
   .phone-url-pill {
     display: inline-flex;
@@ -598,11 +649,11 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     gap: 6px;
     padding: 4px 14px;
     border-radius: 999px;
-    background: #171d29;
-    border: 1px solid #283246;
+    background: #0d1117;
+    border: 1px solid #30363d;
     font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
     font-size: 11.5px;
-    color: #b3becd;
+    color: #8b949e;
   }
   .mobile-screen {
     position: relative;
@@ -610,7 +661,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     height: 820px;
     flex-shrink: 0;
     overflow: hidden;
-    background: #0f1219;
+    background: #0d1117;
   }
   .mobile-img {
     width: 432px;
@@ -624,7 +675,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #0f1219;
+    background: #161b22;
   }
   .phone-home-pill {
     width: 136px;
@@ -641,7 +692,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     margin-left: -14px;
     margin-top: -14px;
     border-radius: 50%;
-    background: rgba(124, 196, 250, 0.42);
+    background: rgba(127, 178, 201, 0.42);
     border: 2.5px solid #ffffff;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
     opacity: 0;
@@ -655,7 +706,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     width: 12px;
     height: 12px;
     border-radius: 50%;
-    border: 3px solid #7cc4fa;
+    border: 3px solid #7fb2c9;
     transform: translate(-50%, -50%);
     opacity: 0;
     pointer-events: none;
@@ -679,8 +730,6 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
       <div class="window-content">
         <canvas class="term-canvas" id="canvas-a" width="${1768 * CANVAS_SUPERSAMPLE}" height="${938 * CANVAS_SUPERSAMPLE}"></canvas>
         <canvas class="term-canvas" id="canvas-b" width="${1768 * CANVAS_SUPERSAMPLE}" height="${938 * CANVAS_SUPERSAMPLE}" style="opacity:0"></canvas>
-        <img class="web-frame" id="web-img-a" alt="" />
-        <img class="web-frame" id="web-img-b" alt="" />
 
         ${evalCardHtml}
         <div class="outro-layer" id="outro-layer">
@@ -698,8 +747,23 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
         </div>
       </div>
     </div>
+    <div class="browser-window" id="browser-window">
+      <div class="browser-titlebar">
+        <div class="traffic-group">
+          <span class="traffic red"></span>
+          <span class="traffic yellow"></span>
+          <span class="traffic green"></span>
+        </div>
+        <div class="titlebar-center" id="browser-url-center"></div>
+        <div class="browser-titlebar-pill" id="browser-titlebar-pill"></div>
+      </div>
+      <div class="browser-content">
+        <img class="web-frame" id="web-img-a" alt="" />
+        <img class="web-frame" id="web-img-b" alt="" />
+      </div>
+    </div>
     <div class="mobile-layer" id="mobile-layer">
-      <div class="mobile-copy">
+      <div class="mobile-copy" id="mobile-copy">
         <div class="mobile-badge" id="mobile-badge">3 · Mobile — Continue Over LAN</div>
         <div class="mobile-title">Continue on Mobile<br />or Tablet</div>
         <div class="mobile-sub">Scan the LAN QR code from your terminal or Web UI — same live session over Wi-Fi, zero cloud.</div>
@@ -710,7 +774,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
         </div>
         <div class="mobile-url-chip" id="mobile-url-chip">http://192.168.1.42</div>
       </div>
-      <div class="phone-frame">
+      <div class="phone-frame" id="phone-frame">
         <div class="phone-bezel">
           <div class="phone-status">
             <span>9:41</span>
@@ -740,7 +804,12 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
 const DATA = ${payloadJson};
 const stage = document.querySelector('.stage');
 const appWindow = document.getElementById('app-window');
+const browserWindow = document.getElementById('browser-window');
+const browserUrlCenter = document.getElementById('browser-url-center');
+const browserTitlebarPill = document.getElementById('browser-titlebar-pill');
 const mobileLayer = document.getElementById('mobile-layer');
+const mobileCopy = document.getElementById('mobile-copy');
+const phoneFrame = document.getElementById('phone-frame');
 const mobileBadge = document.getElementById('mobile-badge');
 const mobileUrlChip = document.getElementById('mobile-url-chip');
 const phoneUrlPill = document.getElementById('phone-url-pill');
@@ -789,13 +858,11 @@ const formatHostUrl = (urlStr) => {
   return urlStr.replace(/[/]+$/, '').replace(/^https?:[/][/]/, '');
 };
 
-const updateTitlebarCenter = (scene) => {
-  if (scene && scene.surface === 'webui-desktop') {
-    const label = formatHostUrl(scene.displayUrl) || '127.0.0.1';
-    titlebarCenter.innerHTML = '<span class="browser-url-bar"><span class="browser-lock">🔒</span><span>' + label + '</span><span style="color:#7a869a;">·</span><span>MomongaCode Web UI</span></span>';
-  } else {
-    titlebarCenter.textContent = DATA.title;
-  }
+const updateBrowserChrome = (scene) => {
+  if (!scene) return;
+  const label = formatHostUrl(scene.displayUrl) || '127.0.0.1';
+  browserUrlCenter.innerHTML = '<span class="browser-url-bar"><span class="browser-lock">🔒</span><span>' + label + '</span><span style="color:#8b949e;">·</span><span>MomongaCode Web UI</span></span>';
+  browserTitlebarPill.textContent = titlebarLabel(scene.badge);
 };
 
 const updateMobileChrome = (scene) => {
@@ -817,6 +884,12 @@ const CELL_HEIGHT = 938 / DATA.rows;
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (t) => 1 - Math.pow(1 - clamp01(t), 3);
+const easeOutBackSoft = (t) => {
+  const u = clamp01(t) - 1;
+  const c1 = 1.25;
+  const c3 = c1 + 1;
+  return 1 + c3 * u * u * u + c1 * u * u;
+};
 
 const charCells = (ch) => {
   const cp = ch.codePointAt(0) || 0;
@@ -1190,8 +1263,22 @@ const resetLayers = () => {
   appWindow.style.opacity = '1';
   appWindow.style.transform = 'none';
   appWindow.style.filter = 'none';
+  browserWindow.style.opacity = '0';
+  browserWindow.style.transform = 'none';
+  browserWindow.style.filter = 'none';
   mobileLayer.style.opacity = '0';
   mobileLayer.style.transform = 'none';
+  mobileCopy.style.opacity = '1';
+  mobileCopy.style.transform = 'none';
+  phoneFrame.style.opacity = '1';
+  phoneFrame.style.transform = 'none';
+};
+
+const transitionFramesFor = (outScene, inScene) => {
+  if (outScene && inScene && outScene.surface === 'terminal' && inScene.surface === 'webui-desktop') return 28;
+  if (outScene && inScene && inScene.surface === 'webui-mobile' && outScene.surface !== 'webui-mobile') return 24;
+  if (outScene && !inScene && outScene.surface === 'webui-mobile') return 18;
+  return DATA.xfadeFrames;
 };
 
 const drawSlot = async (slot, scene, frame, timeSec, opacity) => {
@@ -1277,7 +1364,7 @@ window.__renderFrame = async (frameIndex) => {
     outroLayer.style.opacity = String(alpha);
     titlebarPill.style.opacity = String(1 - alpha);
     titlebarPill.textContent = titlebarLabel(DATA.evalCard.badge);
-    updateTitlebarCenter(null);
+    titlebarCenter.textContent = DATA.title;
     renderMascotCanvas(false);
     applyOutroReveal(alpha * 0.14);
     copyBtn.style.transform = 'scale(1)';
@@ -1287,44 +1374,90 @@ window.__renderFrame = async (frameIndex) => {
   }
 
   for (let i = 0; i < DATA.scenes.length; i += 1) {
-    const boundary = sceneStarts[i] + DATA.scenes[i].frames;
-    if (frameIndex >= boundary - half && frameIndex <= boundary + half) {
-      const alpha = easeOutCubic((frameIndex - (boundary - half)) / DATA.xfadeFrames);
-      const outScene = DATA.scenes[i];
+    const outScene = DATA.scenes[i];
+    const inScene = i + 1 < DATA.scenes.length ? DATA.scenes[i + 1] : null;
+    const span = transitionFramesFor(outScene, inScene);
+    const spanHalf = span / 2;
+    const boundary = sceneStarts[i] + outScene.frames;
+    if (frameIndex >= boundary - spanHalf && frameIndex <= boundary + spanHalf) {
+      const progress = clamp01((frameIndex - (boundary - spanHalf)) / span);
+      const alpha = easeOutCubic(progress);
       const outFrame = outScene.frames - 1;
 
-      if (i + 1 < DATA.scenes.length) {
-        const inScene = DATA.scenes[i + 1];
+      if (inScene !== null) {
         outroLayer.style.opacity = '0';
         setEvalOpacity(0);
 
-        if (inScene.surface === 'webui-mobile' && outScene.surface !== 'webui-mobile') {
+        if (outScene.surface === 'terminal' && inScene.surface === 'webui-desktop') {
+          resetLayers();
           await drawSlot('A', outScene, outFrame, timeSec, 1);
-          hideSlot('B');
-          const bgScale = 1 - 0.055 * alpha;
-          appWindow.style.opacity = String(1 - 0.84 * alpha);
-          appWindow.style.transform = 'scale(' + bgScale.toFixed(4) + ')';
-          appWindow.style.filter = 'blur(' + (5 * alpha).toFixed(2) + 'px)';
+          await drawSlot('B', inScene, 0, timeSec, 1);
+          const backAlpha = easeOutCubic(progress);
+          appWindow.style.opacity = String(1 - 0.82 * backAlpha);
+          appWindow.style.transform = 'translateY(' + (-22 * backAlpha).toFixed(2) + 'px) scale(' + (1 - 0.10 * backAlpha).toFixed(4) + ')';
+          appWindow.style.filter = 'blur(' + (4.5 * backAlpha).toFixed(2) + 'px)';
+          const popScale = 0.66 + 0.34 * easeOutBackSoft(progress);
+          const popY = 96 * (1 - backAlpha);
+          const popOpacity = clamp01(progress / 0.38);
+          browserWindow.style.opacity = String(popOpacity);
+          browserWindow.style.transform = 'translateY(' + popY.toFixed(2) + 'px) scale(' + popScale.toFixed(4) + ')';
+          titlebarCenter.textContent = DATA.title;
+          titlebarPill.style.opacity = '1';
+          titlebarPill.textContent = titlebarLabel(outScene.badge);
+          updateBrowserChrome(inScene);
+          clearView();
+          return;
+        }
+
+        if (inScene.surface === 'webui-mobile' && outScene.surface !== 'webui-mobile') {
+          resetLayers();
+          if (outScene.surface === 'webui-desktop') {
+            appWindow.style.opacity = '0';
+            hideSlot('A');
+            await drawSlot('B', outScene, outFrame, timeSec, 1);
+            browserWindow.style.opacity = String(1 - 0.84 * alpha);
+            browserWindow.style.transform = 'translateX(' + (-76 * alpha).toFixed(2) + 'px) scale(' + (1 - 0.10 * alpha).toFixed(4) + ')';
+            browserWindow.style.filter = 'blur(' + (5 * alpha).toFixed(2) + 'px)';
+            updateBrowserChrome(outScene);
+          } else {
+            await drawSlot('A', outScene, outFrame, timeSec, 1);
+            hideSlot('B');
+            appWindow.style.opacity = String(1 - 0.84 * alpha);
+            appWindow.style.transform = 'scale(' + (1 - 0.10 * alpha).toFixed(4) + ')';
+            appWindow.style.filter = 'blur(' + (5 * alpha).toFixed(2) + 'px)';
+            titlebarCenter.textContent = DATA.title;
+            titlebarPill.textContent = titlebarLabel(outScene.badge);
+          }
           const snap = snapshotOf(inScene, 0);
           if (snap && snap.url) await setImgSrc(mobileImg, snap.url);
           updateMobileChrome(inScene);
-          mobileLayer.style.opacity = String(alpha);
-          mobileLayer.style.transform = 'translateY(' + (26 * (1 - alpha)).toFixed(2) + 'px)';
-          updateTitlebarCenter(outScene);
-          titlebarPill.style.opacity = '1';
-          titlebarPill.textContent = titlebarLabel(outScene.badge);
+          mobileLayer.style.opacity = '1';
+          mobileCopy.style.opacity = String(alpha);
+          mobileCopy.style.transform = 'translateX(' + (-28 * (1 - alpha)).toFixed(2) + 'px)';
+          const phoneScale = 0.84 + 0.16 * easeOutBackSoft(progress);
+          const phoneY = 72 * (1 - alpha);
+          phoneFrame.style.opacity = String(clamp01(progress / 0.42));
+          phoneFrame.style.transform = 'translateY(' + phoneY.toFixed(2) + 'px) scale(' + phoneScale.toFixed(4) + ')';
           if (alpha < 0.5) applyView(outScene, outFrame);
           else applyView(inScene, 0);
           return;
         }
 
         resetLayers();
-        await drawSlot('A', outScene, outFrame, timeSec, 1);
-        await drawSlot('B', inScene, 0, timeSec, alpha);
-        const activeScene = alpha < 0.5 ? outScene : inScene;
-        updateTitlebarCenter(activeScene);
-        titlebarPill.style.opacity = '1';
-        titlebarPill.textContent = titlebarLabel(activeScene.badge);
+        if (outScene.surface === 'webui-desktop' && inScene.surface === 'webui-desktop') {
+          appWindow.style.opacity = '0';
+          browserWindow.style.opacity = '1';
+          await drawSlot('A', outScene, outFrame, timeSec, 1);
+          await drawSlot('B', inScene, 0, timeSec, alpha);
+          updateBrowserChrome(alpha < 0.5 ? outScene : inScene);
+        } else {
+          await drawSlot('A', outScene, outFrame, timeSec, 1);
+          await drawSlot('B', inScene, 0, timeSec, alpha);
+          const activeScene = alpha < 0.5 ? outScene : inScene;
+          titlebarCenter.textContent = DATA.title;
+          titlebarPill.style.opacity = '1';
+          titlebarPill.textContent = titlebarLabel(activeScene.badge);
+        }
         if (alpha < 0.5) applyView(outScene, outFrame);
         else applyView(inScene, 0);
         return;
@@ -1332,38 +1465,49 @@ window.__renderFrame = async (frameIndex) => {
 
       if (DATA.evalCard) {
         resetLayers();
-        await drawSlot('A', outScene, outFrame, timeSec, 1);
+        if (outScene.surface === 'webui-desktop') {
+          browserWindow.style.opacity = String(1 - alpha);
+          await drawSlot('A', outScene, outFrame, timeSec, 1);
+          updateBrowserChrome(outScene);
+        } else {
+          await drawSlot('A', outScene, outFrame, timeSec, 1);
+        }
         hideSlot('B');
         if (alpha < 0.5) applyView(outScene, outFrame);
         else clearView();
         outroLayer.style.opacity = '0';
         setEvalOpacity(alpha);
         applyEvalReveal(alpha * 0.14);
-        updateTitlebarCenter(outScene);
+        titlebarCenter.textContent = DATA.title;
         titlebarPill.style.opacity = '1';
         titlebarPill.textContent = titlebarLabel(alpha < 0.5 ? outScene.badge : DATA.evalCard.badge);
         return;
       }
 
       if (outScene.surface === 'webui-mobile') {
+        resetLayers();
         const bgScene = findLastDesktopScene(i - 1);
-        if (bgScene) await drawSlot('A', bgScene, bgScene.frames - 1, timeSec, 1 - alpha);
-        else hideSlot('A');
-        hideSlot('B');
+        if (bgScene && bgScene.surface === 'webui-desktop') {
+          await drawSlot('B', bgScene, bgScene.frames - 1, timeSec, 1);
+          updateBrowserChrome(bgScene);
+          browserWindow.style.opacity = String(0.16 * (1 - alpha));
+          browserWindow.style.transform = 'translateX(-76px) scale(0.90)';
+          browserWindow.style.filter = 'blur(5px)';
+        }
+        hideSlot('A');
         const snap = snapshotOf(outScene, outFrame);
         if (snap && snap.url) await setImgSrc(mobileImg, snap.url);
         updateMobileChrome(outScene);
         mobileLayer.style.opacity = String(1 - alpha);
         mobileLayer.style.transform = 'translateY(' + (-16 * alpha).toFixed(2) + 'px)';
-        const winScale = 0.945 + 0.055 * alpha;
-        appWindow.style.opacity = String(0.16 + 0.84 * alpha);
+        const winScale = 0.94 + 0.06 * alpha;
+        appWindow.style.opacity = String(alpha);
         appWindow.style.transform = 'scale(' + winScale.toFixed(4) + ')';
-        appWindow.style.filter = 'blur(' + (5 * (1 - alpha)).toFixed(2) + 'px)';
         if (alpha < 0.5) applyView(outScene, outFrame);
         else clearView();
-        outroLayer.style.opacity = String(alpha);
-        updateTitlebarCenter(alpha < 0.5 ? bgScene : null);
-        titlebarPill.style.opacity = String(alpha < 0.5 ? 1 - alpha : 0);
+        outroLayer.style.opacity = '1';
+        titlebarCenter.textContent = DATA.title;
+        titlebarPill.style.opacity = '0';
         renderMascotCanvas(false);
         applyOutroReveal(alpha * 0.14);
         copyBtn.style.transform = 'scale(1)';
@@ -1373,12 +1517,19 @@ window.__renderFrame = async (frameIndex) => {
       }
 
       resetLayers();
-      await drawSlot('A', outScene, outFrame, timeSec, 1);
-      hideSlot('B');
+      if (outScene.surface === 'webui-desktop') {
+        await drawSlot('B', outScene, outFrame, timeSec, 1);
+        browserWindow.style.opacity = String(1 - alpha);
+        updateBrowserChrome(outScene);
+        hideSlot('A');
+      } else {
+        await drawSlot('A', outScene, outFrame, timeSec, 1);
+        hideSlot('B');
+      }
       if (alpha < 0.5) applyView(outScene, outFrame);
       else clearView();
       outroLayer.style.opacity = String(alpha);
-      updateTitlebarCenter(alpha < 0.5 ? outScene : null);
+      titlebarCenter.textContent = DATA.title;
       titlebarPill.style.opacity = String(1 - alpha);
       renderMascotCanvas(false);
       applyOutroReveal(alpha * 0.14);
@@ -1398,7 +1549,7 @@ window.__renderFrame = async (frameIndex) => {
     outroLayer.style.opacity = '0';
     setEvalOpacity(1);
     applyEvalReveal(0.14 + evalSec);
-    updateTitlebarCenter(null);
+    titlebarCenter.textContent = DATA.title;
     titlebarPill.style.opacity = '1';
     titlebarPill.textContent = titlebarLabel(DATA.evalCard.badge);
     return;
@@ -1418,22 +1569,44 @@ window.__renderFrame = async (frameIndex) => {
     setEvalOpacity(0);
 
     if (scene.surface === 'webui-mobile') {
+      resetLayers();
       const bgScene = findLastDesktopScene(sceneIdx - 1);
-      if (bgScene) await drawSlot('A', bgScene, bgScene.frames - 1, timeSec, 1);
-      else hideSlot('A');
-      hideSlot('B');
-      appWindow.style.opacity = '0.16';
-      appWindow.style.transform = 'scale(0.945)';
-      appWindow.style.filter = 'blur(5px)';
+      if (bgScene && bgScene.surface === 'webui-desktop') {
+        appWindow.style.opacity = '0';
+        hideSlot('A');
+        await drawSlot('B', bgScene, bgScene.frames - 1, timeSec, 1);
+        browserWindow.style.opacity = '0.16';
+        browserWindow.style.transform = 'translateX(-76px) scale(0.90)';
+        browserWindow.style.filter = 'blur(5px)';
+        updateBrowserChrome(bgScene);
+      } else if (bgScene) {
+        await drawSlot('A', bgScene, bgScene.frames - 1, timeSec, 1);
+        hideSlot('B');
+        appWindow.style.opacity = '0.16';
+        appWindow.style.transform = 'scale(0.92)';
+        appWindow.style.filter = 'blur(5px)';
+        titlebarCenter.textContent = DATA.title;
+      } else {
+        appWindow.style.opacity = '0';
+        hideSlot('A');
+        hideSlot('B');
+      }
       const snap = snapshotOf(scene, localFrame);
       if (snap && snap.url) await setImgSrc(mobileImg, snap.url);
       updateMobileChrome(scene);
       mobileLayer.style.opacity = '1';
-      mobileLayer.style.transform = 'none';
       applyView(scene, localFrame);
-      updateTitlebarCenter(bgScene);
-      titlebarPill.style.opacity = '1';
-      titlebarPill.textContent = titlebarLabel(scene.badge);
+      return;
+    }
+
+    if (scene.surface === 'webui-desktop') {
+      resetLayers();
+      appWindow.style.opacity = '0';
+      hideSlot('A');
+      await drawSlot('B', scene, localFrame, timeSec, 1);
+      browserWindow.style.opacity = '1';
+      updateBrowserChrome(scene);
+      applyView(scene, localFrame);
       return;
     }
 
@@ -1441,7 +1614,7 @@ window.__renderFrame = async (frameIndex) => {
     await drawSlot('A', scene, localFrame, timeSec, 1);
     hideSlot('B');
     applyView(scene, localFrame);
-    updateTitlebarCenter(scene);
+    titlebarCenter.textContent = DATA.title;
     titlebarPill.style.opacity = '1';
     titlebarPill.textContent = titlebarLabel(scene.badge);
     return;
@@ -1454,7 +1627,7 @@ window.__renderFrame = async (frameIndex) => {
   hideSlot('B');
   setEvalOpacity(0);
   outroLayer.style.opacity = '1';
-  updateTitlebarCenter(null);
+  titlebarCenter.textContent = DATA.title;
   titlebarPill.style.opacity = '0';
   renderMascotCanvas(Math.floor(outroSec / 0.35) % 2 === 1);
   applyOutroReveal(0.14 + outroSec);
@@ -1504,6 +1677,7 @@ export const renderDemoArtifacts = async (
       '--disable-gpu',
       '--no-sandbox',
       '--disable-dev-shm-usage',
+      '--force-color-profile=srgb',
       '--remote-debugging-port=0',
       `--window-size=${VIDEO_WIDTH},${VIDEO_HEIGHT}`,
       '--hide-scrollbars',
@@ -1570,10 +1744,20 @@ export const renderDemoArtifacts = async (
         String(VIDEO_FPS),
         '-i',
         '-',
+        '-vf',
+        'scale=in_range=full:out_range=tv:out_color_matrix=bt709',
         '-c:v',
         'libx264',
         '-pix_fmt',
         'yuv420p',
+        '-color_range',
+        'tv',
+        '-colorspace',
+        'bt709',
+        '-color_primaries',
+        'bt709',
+        '-color_trc',
+        'iec61966-2-1',
         '-crf',
         '17',
         '-preset',
