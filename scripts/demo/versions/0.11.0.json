@@ -31,29 +31,47 @@
         { "do": "hold", "ms": 200 },
         { "do": "type", "text": "Inspect src/auth/token.mjs with CodeGraph and add a 30s clock-skew leeway to verifyToken." },
         { "do": "wait", "for": "Added a 30s clock-skew leeway" },
-        { "do": "wait", "for": "Add a unit test", "maxMs": 1200 },
+        { "do": "wait", "for": "Set up comprehensive tests", "maxMs": 1200 },
         { "do": "focus", "on": "Added a 30s clock-skew leeway", "ms": 900, "zoom": 1.18 },
         { "do": "type", "text": "/webui --lan" },
         { "do": "wait", "for": "Press Ctrl+C to stop." },
-        { "do": "hold", "ms": 1800 }
+        { "do": "hold", "ms": 2000 }
       ]
     },
     {
       "id": "webui-desktop",
       "surface": "webui-desktop",
       "badge": "2 · Web UI — Live Session Handoff",
-      "caption": "Pick up the exact same live session in your browser — with streaming diffs and instant LAN QR sharing",
+      "caption": "Continue seamlessly in your browser — interactive choices, pulsing thinking, collapsible tools & inline suggestions",
       "steps": [
         { "do": "waitWeb", "text": "Added a 30s clock-skew leeway" },
-        { "do": "hold", "ms": 1000 },
-        { "do": "typeWeb", "selector": "#composer-input", "text": "Add a unit test in tests/token.test.mjs for the 30s clock-skew leeway.", "submit": true },
-        { "do": "waitWeb", "text": "Added a unit test for the 30s clock-skew leeway" },
-        { "do": "waitWeb", "selector": "#composer-ghost:not(.hidden)", "maxMs": 1200 },
+        { "do": "hold", "ms": 1400 },
+        { "do": "typeWeb", "selector": "#composer-input", "text": "Set up comprehensive tests for verifyToken in tests/token.test.mjs.", "submit": true },
+        { "do": "waitWeb", "selector": "#user-question-card" },
+        { "do": "focusWeb", "selector": "#user-question-card", "ms": 900, "zoom": 1.14 },
+        { "do": "clickWeb", "selector": "#user-question-card [data-uq-idx=\"1\"]" },
+        { "do": "waitWeb", "text": "Include extra test checks?" },
+        { "do": "hold", "ms": 650 },
+        { "do": "clickWeb", "selector": "#user-question-card [data-uq-idx=\"1\"]" },
+        { "do": "hold", "ms": 500 },
+        { "do": "clickWeb", "selector": "#uq-next" },
+        { "do": "waitWeb", "text": "Added leeway and invalid-issuer tests" },
+        { "do": "waitWeb", "selector": "#composer-ghost:not(.hidden)", "maxMs": 1500 },
         { "do": "scrollWeb", "to": "bottom" },
-        { "do": "hold", "ms": 800 },
+        { "do": "hold", "ms": 600 },
+        { "do": "scrollWeb", "selector": "#transcript-scroll", "to": "top" },
+        { "do": "waitWeb", "selector": "#scroll-bottom-btn:not(.hidden)", "maxMs": 1500 },
+        { "do": "hold", "ms": 600 },
+        { "do": "clickWeb", "selector": "#scroll-bottom-btn" },
+        { "do": "hold", "ms": 550 },
+        { "do": "clickWeb", "selector": ".entry-assistant:has(.code-block) .copy-answer-btn" },
+        { "do": "hold", "ms": 550 },
+        { "do": "focusWeb", "selector": ".composer-box", "ms": 900, "zoom": 1.18 },
+        { "do": "clickWeb", "selector": "#accept-suggestion-btn" },
+        { "do": "hold", "ms": 650 },
         { "do": "clickWeb", "selector": "#lan-btn" },
         { "do": "waitWeb", "selector": ".modal-card" },
-        { "do": "focusWeb", "selector": ".modal-card", "ms": 1500, "zoom": 1.12 }
+        { "do": "focusWeb", "selector": ".modal-card", "ms": 1400, "zoom": 1.12 }
       ]
     },
     {
@@ -62,7 +80,7 @@
       "badge": "3 · Mobile — Continue Over LAN",
       "caption": "Scan the QR code from your phone or tablet to inspect, approve tools, and finish tests remotely",
       "steps": [
-        { "do": "waitWeb", "text": "Added a unit test for the 30s clock-skew leeway" },
+        { "do": "waitWeb", "text": "Added leeway and invalid-issuer tests" },
         { "do": "hold", "ms": 850 },
         { "do": "clickWeb", "selector": "#menu-toggle-btn" },
         { "do": "hold", "ms": 750 },
@@ -73,7 +91,7 @@
         { "do": "scrollWeb", "to": "bottom" },
         { "do": "hold", "ms": 1000 },
         { "do": "clickWeb", "selector": "[data-approval-option].btn-primary" },
-        { "do": "waitWeb", "text": "All 2 tests passed" },
+        { "do": "waitWeb", "text": "All 3 tests passed" },
         { "do": "scrollWeb", "to": "bottom" },
         { "do": "hold", "ms": 1300 }
       ]
@@ -92,20 +110,50 @@
       }
     },
     { "text": "Added a 30s clock-skew leeway to verifyToken in src/auth/token.mjs." },
-    { "text": "Add a unit test in tests/token.test.mjs for the 30s clock-skew leeway." },
-    { "tool": "Read", "args": { "file_path": "tests/token.test.mjs" }, "delayMs": 500 },
+    { "text": "Set up comprehensive tests for verifyToken in tests/token.test.mjs." },
+    {
+      "tool": "AskUserQuestion",
+      "args": {
+        "questions": [
+          {
+            "header": "Scope",
+            "question": "Which edge cases should the test suite cover?",
+            "multiSelect": false,
+            "options": [
+              { "label": "Clock skew & expiry", "description": "Verify +30s leeway boundary and expired tokens" },
+              { "label": "Full claims suite", "description": "Cover leeway, expiry, and wrong issuer checks" }
+            ]
+          },
+          {
+            "header": "Extras",
+            "question": "Include extra test checks?",
+            "multiSelect": true,
+            "options": [
+              { "label": "Fixture helper", "description": "Reusable signed token builder" },
+              { "label": "Negative issuer case", "description": "Reject claims from an unknown issuer" }
+            ]
+          }
+        ]
+      },
+      "delayMs": 1400
+    },
+    { "tool": "Read", "args": { "file_path": "tests/token.test.mjs" }, "delayMs": 550 },
     {
       "tool": "Edit",
       "args": {
         "file_path": "tests/token.test.mjs",
         "old_string": "test('verifyToken accepts unexpired token', () => {\n  const tok = issueToken('alice', 1000);\n  assert.equal(verifyToken(tok, 1000), true);\n});",
-        "new_string": "test('verifyToken accepts unexpired token', () => {\n  const tok = issueToken('alice', 1000);\n  assert.equal(verifyToken(tok, 1000), true);\n});\n\ntest('verifyToken allows 30s clock-skew leeway', () => {\n  const tok = { sub: 'alice', iss: 'momonga-auth', expiresAt: 1000 };\n  assert.equal(verifyToken(tok, 1020), true);\n});"
+        "new_string": "test('verifyToken accepts unexpired token', () => {\n  const tok = issueToken('alice', 1000);\n  assert.equal(verifyToken(tok, 1000), true);\n});\n\ntest('verifyToken allows 30s clock-skew leeway', () => {\n  const tok = { sub: 'alice', iss: 'momonga-auth', expiresAt: 1000 };\n  assert.equal(verifyToken(tok, 1020), true);\n});\n\ntest('verifyToken rejects unknown issuer claims', () => {\n  const tok = { sub: 'alice', iss: 'other-auth', expiresAt: 2000 };\n  assert.equal(verifyToken(tok, 1000), false);\n});"
       }
     },
-    { "text": "Added a unit test for the 30s clock-skew leeway in tests/token.test.mjs." },
+    {
+      "text": "Added leeway and invalid-issuer tests in tests/token.test.mjs.\n\n```sh\nnode --test tests/token.test.mjs\n```",
+      "reasoning": "Verifying the 30s leeway boundary and invalid issuer rejection tests.",
+      "delayMs": 400
+    },
     { "text": "Run node --test tests/token.test.mjs with Bash and confirm all tests pass." },
     { "tool": "Bash", "args": { "command": "node --test tests/token.test.mjs" } },
-    { "text": "All 2 tests passed (0 failed) — 30s clock-skew leeway verified." },
+    { "text": "All 3 tests passed (0 failed) — 30s leeway and issuer checks verified." },
     { "text": "Inspect git diff to review all changes" }
   ]
 }

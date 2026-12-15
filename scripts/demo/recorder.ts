@@ -929,7 +929,10 @@ const runBrowserScene = async (params: {
             cdp,
             `(() => {
               const el = document.querySelector(${JSON.stringify(sel)});
-              if (el) el.scrollTop = ${step.to === 'bottom' ? 'el.scrollHeight' : '0'};
+              if (el) {
+                el.scrollTop = ${step.to === 'bottom' ? 'el.scrollHeight' : '0'};
+                el.dispatchEvent(new Event('scroll'));
+              }
             })()`,
           );
           await sleep(150);

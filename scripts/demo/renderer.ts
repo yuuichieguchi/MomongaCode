@@ -234,14 +234,59 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
   }
   .browser-titlebar {
     position: relative;
-    height: 50px;
+    height: 54px;
     flex-shrink: 0;
     border-bottom: 1px solid #30363d;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 23px;
+    padding: 0 20px;
     background: #161b22;
+    gap: 14px;
+  }
+  .browser-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    z-index: 1;
+  }
+  .browser-nav-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #8b949e;
+  }
+  .browser-nav-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 14px;
+    line-height: 1;
+  }
+  .browser-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 8px;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    color: #e6edf3;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  .browser-tab-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #7fb2c9;
   }
   .browser-titlebar-pill {
     font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
@@ -258,10 +303,96 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     position: relative;
     flex: 1;
     width: 1768px;
-    height: 938px;
+    height: 934px;
     padding: 0;
     overflow: hidden;
     background: #0d1117;
+  }
+  .handoff-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 16;
+  }
+  .handoff-card {
+    width: 780px;
+    padding: 40px 44px;
+    border-radius: 22px;
+    background: rgba(22, 27, 34, 0.96);
+    border: 1px solid #30363d;
+    box-shadow: 0 32px 90px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(127, 178, 201, 0.14);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .handoff-badge {
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 14px;
+    font-weight: 600;
+    color: #7fb2c9;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 999px;
+    padding: 6px 15px;
+    margin-bottom: 24px;
+  }
+  .handoff-flow {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 22px;
+  }
+  .handoff-node {
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 17px;
+    font-weight: 600;
+    padding: 10px 18px;
+    border-radius: 11px;
+    border: 1px solid #30363d;
+  }
+  .handoff-node-tui {
+    background: #1f1e2d;
+    color: #9ba6bc;
+    border-color: #353450;
+  }
+  .handoff-node-web {
+    background: rgba(127, 178, 201, 0.14);
+    color: #e6edf3;
+    border-color: #7fb2c9;
+    box-shadow: 0 0 24px rgba(127, 178, 201, 0.24);
+  }
+  .handoff-arrow {
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 20px;
+    font-weight: 700;
+    color: #7fb2c9;
+  }
+  .handoff-title {
+    font-size: 48px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: #f0f6fc;
+    margin-bottom: 12px;
+  }
+  .handoff-sub {
+    font-size: 21px;
+    line-height: 1.45;
+    color: #8b949e;
+    margin-bottom: 24px;
+  }
+  .handoff-url {
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 17px;
+    font-weight: 500;
+    color: #7ec97e;
+    background: #0d1117;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 10px 16px;
   }
   .titlebar {
     position: relative;
@@ -488,7 +619,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     position: absolute;
     inset: 0;
     width: 1768px;
-    height: 938px;
+    height: 934px;
     object-fit: cover;
     display: block;
     opacity: 0;
@@ -749,10 +880,21 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     </div>
     <div class="browser-window" id="browser-window">
       <div class="browser-titlebar">
-        <div class="traffic-group">
-          <span class="traffic red"></span>
-          <span class="traffic yellow"></span>
-          <span class="traffic green"></span>
+        <div class="browser-left">
+          <div class="traffic-group">
+            <span class="traffic red"></span>
+            <span class="traffic yellow"></span>
+            <span class="traffic green"></span>
+          </div>
+          <div class="browser-nav-btns" aria-hidden="true">
+            <span class="browser-nav-btn">‹</span>
+            <span class="browser-nav-btn">›</span>
+            <span class="browser-nav-btn">↻</span>
+          </div>
+          <div class="browser-tab">
+            <span class="browser-tab-dot"></span>
+            <span>MomongaCode</span>
+          </div>
         </div>
         <div class="titlebar-center" id="browser-url-center"></div>
         <div class="browser-titlebar-pill" id="browser-titlebar-pill"></div>
@@ -760,6 +902,19 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
       <div class="browser-content">
         <img class="web-frame" id="web-img-a" alt="" />
         <img class="web-frame" id="web-img-b" alt="" />
+      </div>
+    </div>
+    <div class="handoff-layer" id="handoff-layer">
+      <div class="handoff-card" id="handoff-card">
+        <div class="handoff-badge" id="handoff-badge">2 · Web UI — Live Session Handoff</div>
+        <div class="handoff-flow">
+          <span class="handoff-node handoff-node-tui">&gt;_ Terminal TUI</span>
+          <span class="handoff-arrow" id="handoff-arrow">━━▶</span>
+          <span class="handoff-node handoff-node-web">Web UI</span>
+        </div>
+        <div class="handoff-title">Opening in Browser</div>
+        <div class="handoff-sub">Same live session · interactive choices, pulsing waiting &amp; inline suggestions</div>
+        <div class="handoff-url" id="handoff-url">http://127.0.0.1:3742</div>
       </div>
     </div>
     <div class="mobile-layer" id="mobile-layer">
@@ -807,6 +962,11 @@ const appWindow = document.getElementById('app-window');
 const browserWindow = document.getElementById('browser-window');
 const browserUrlCenter = document.getElementById('browser-url-center');
 const browserTitlebarPill = document.getElementById('browser-titlebar-pill');
+const handoffLayer = document.getElementById('handoff-layer');
+const handoffCard = document.getElementById('handoff-card');
+const handoffBadge = document.getElementById('handoff-badge');
+const handoffArrow = document.getElementById('handoff-arrow');
+const handoffUrl = document.getElementById('handoff-url');
 const mobileLayer = document.getElementById('mobile-layer');
 const mobileCopy = document.getElementById('mobile-copy');
 const phoneFrame = document.getElementById('phone-frame');
@@ -860,8 +1020,8 @@ const formatHostUrl = (urlStr) => {
 
 const updateBrowserChrome = (scene) => {
   if (!scene) return;
-  const label = formatHostUrl(scene.displayUrl) || '127.0.0.1';
-  browserUrlCenter.innerHTML = '<span class="browser-url-bar"><span class="browser-lock">🔒</span><span>' + label + '</span><span style="color:#8b949e;">·</span><span>MomongaCode Web UI</span></span>';
+  const label = formatHostUrl(scene.displayUrl) || '127.0.0.1:3742';
+  browserUrlCenter.innerHTML = '<span class="browser-url-bar"><span class="browser-lock">🔒</span><span>http://' + label + '</span></span>';
   browserTitlebarPill.textContent = titlebarLabel(scene.badge);
 };
 
@@ -1266,6 +1426,10 @@ const resetLayers = () => {
   browserWindow.style.opacity = '0';
   browserWindow.style.transform = 'none';
   browserWindow.style.filter = 'none';
+  handoffLayer.style.opacity = '0';
+  handoffCard.style.opacity = '1';
+  handoffCard.style.transform = 'none';
+  handoffArrow.style.transform = 'none';
   mobileLayer.style.opacity = '0';
   mobileLayer.style.transform = 'none';
   mobileCopy.style.opacity = '1';
@@ -1275,7 +1439,7 @@ const resetLayers = () => {
 };
 
 const transitionFramesFor = (outScene, inScene) => {
-  if (outScene && inScene && outScene.surface === 'terminal' && inScene.surface === 'webui-desktop') return 28;
+  if (outScene && inScene && outScene.surface === 'terminal' && inScene.surface === 'webui-desktop') return 68;
   if (outScene && inScene && inScene.surface === 'webui-mobile' && outScene.surface !== 'webui-mobile') return 24;
   if (outScene && !inScene && outScene.surface === 'webui-mobile') return 18;
   return DATA.xfadeFrames;
@@ -1392,19 +1556,44 @@ window.__renderFrame = async (frameIndex) => {
           resetLayers();
           await drawSlot('A', outScene, outFrame, timeSec, 1);
           await drawSlot('B', inScene, 0, timeSec, 1);
-          const backAlpha = easeOutCubic(progress);
-          appWindow.style.opacity = String(1 - 0.82 * backAlpha);
-          appWindow.style.transform = 'translateY(' + (-22 * backAlpha).toFixed(2) + 'px) scale(' + (1 - 0.10 * backAlpha).toFixed(4) + ')';
-          appWindow.style.filter = 'blur(' + (4.5 * backAlpha).toFixed(2) + 'px)';
-          const popScale = 0.66 + 0.34 * easeOutBackSoft(progress);
-          const popY = 96 * (1 - backAlpha);
-          const popOpacity = clamp01(progress / 0.38);
-          browserWindow.style.opacity = String(popOpacity);
-          browserWindow.style.transform = 'translateY(' + popY.toFixed(2) + 'px) scale(' + popScale.toFixed(4) + ')';
           titlebarCenter.textContent = DATA.title;
           titlebarPill.style.opacity = '1';
           titlebarPill.textContent = titlebarLabel(outScene.badge);
           updateBrowserChrome(inScene);
+          const hostLabel = formatHostUrl(inScene.displayUrl) || '127.0.0.1:3742';
+          handoffBadge.textContent = inScene.badge || '2 · Web UI — Live Session Handoff';
+          handoffUrl.textContent = 'http://' + hostLabel;
+          if (progress <= 0.34) {
+            const local = progress / 0.34;
+            const t = easeOutCubic(local);
+            appWindow.style.opacity = String(1 - 0.78 * t);
+            appWindow.style.transform = 'translateX(' + (-110 * t).toFixed(2) + 'px) scale(' + (1 - 0.16 * t).toFixed(4) + ')';
+            appWindow.style.filter = 'blur(' + (4.5 * t).toFixed(2) + 'px)';
+            handoffLayer.style.opacity = String(t);
+            const cScale = 0.90 + 0.10 * easeOutBackSoft(local);
+            handoffCard.style.transform = 'translateY(' + (28 * (1 - t)).toFixed(2) + 'px) scale(' + cScale.toFixed(4) + ')';
+            browserWindow.style.opacity = '0';
+          } else if (progress <= 0.62) {
+            const mid = (progress - 0.34) / 0.28;
+            appWindow.style.opacity = '0.22';
+            appWindow.style.transform = 'translateX(-110px) scale(0.84)';
+            appWindow.style.filter = 'blur(4.5px)';
+            handoffLayer.style.opacity = '1';
+            handoffCard.style.transform = 'none';
+            handoffArrow.style.transform = 'translateX(' + (6 * Math.sin(mid * Math.PI)).toFixed(2) + 'px)';
+            browserWindow.style.opacity = '0';
+          } else {
+            const u = (progress - 0.62) / 0.38;
+            const eu = easeOutCubic(u);
+            appWindow.style.opacity = String(0.22 * (1 - eu));
+            appWindow.style.transform = 'translateX(-110px) scale(0.84)';
+            appWindow.style.filter = 'blur(4.5px)';
+            handoffLayer.style.opacity = String(clamp01(1 - u / 0.55));
+            handoffCard.style.transform = 'translateY(' + (-22 * eu).toFixed(2) + 'px) scale(' + (1 + 0.03 * eu).toFixed(4) + ')';
+            const popScale = 0.76 + 0.24 * easeOutBackSoft(u);
+            browserWindow.style.opacity = String(clamp01(u / 0.42));
+            browserWindow.style.transform = 'translateX(' + (72 * (1 - eu)).toFixed(2) + 'px) translateY(' + (68 * (1 - eu)).toFixed(2) + 'px) scale(' + popScale.toFixed(4) + ')';
+          }
           clearView();
           return;
         }
