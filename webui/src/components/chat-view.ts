@@ -1,5 +1,5 @@
 import { api } from '../api.ts';
-import { TAIL_WAG_FRAMES, TAIL_WAG_INTERVAL_MS, formatThoughtHeader, renderMomongaFigureHtml } from '../format.ts';
+import { TAIL_WAG_FRAMES, TAIL_WAG_INTERVAL_MS, formatStatusMetrics, formatThoughtHeader, renderMomongaFigureHtml } from '../format.ts';
 import { escapeHtml, renderDiffHtml, renderMarkdownSafe } from '../markdown.ts';
 import type { PendingElicitation, SlashCommandInfo, TranscriptEntry, WebUiSnapshot } from '../types.ts';
 
@@ -614,7 +614,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
 
     const phaseText = snapshot.phase ? `${snapshot.phase.text}` : snapshot.busy ? 'Working…' : 'Ready';
     const subagentText = snapshot.subagents.length > 0 ? ` · ${snapshot.subagents.length} subagent${snapshot.subagents.length === 1 ? '' : 's'}` : '';
-    const tokensText = `${snapshot.sessionTokens.toLocaleString()} tok · ctx ${snapshot.contextTokens.toLocaleString()}`;
+    const tokensText = formatStatusMetrics(snapshot.sessionTokens, snapshot.contextTokens, snapshot.contextWindow);
     statusStrip.innerHTML = `
       <span>${escapeHtml(phaseText + subagentText)}</span>
       <span class="mono">${escapeHtml(tokensText)}</span>

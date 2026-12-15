@@ -1,22 +1,6 @@
 import { api } from '../api.ts';
 import { escapeHtml } from '../markdown.ts';
-import type { WebUiSnapshot } from '../types.ts';
-
-type ModelRow = {
-  readonly id: string;
-  readonly label: string;
-  readonly source: string;
-  readonly contextText: string;
-  readonly unavailable: boolean;
-};
-
-const formatContextWindow = (value: unknown): string => {
-  const n = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(n) || n <= 0) return '';
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (n >= 1000) return `${Math.round(n / 1000)}K`;
-  return String(n);
-};
+import type { WebUiModelDropdown, WebUiSnapshot } from '../types.ts';
 
 export const mountModelDropdown = (
   anchor: HTMLElement,
@@ -24,9 +8,13 @@ export const mountModelDropdown = (
   getSnapshot: () => WebUiSnapshot,
   onSwitched: (next: WebUiSnapshot) => void,
   onToast: (text: string) => void,
+  onNavigateModels: () => void,
 ): { isOpen(): boolean; toggle(): void; close(): void } => {
   let open = false;
   let seq = 0;
+  let data: WebUiModelDropdown | undefined;
+  let activeProviderIdx = 0;
+  let filterQuery = '';
 
   const close = (): void => {
     if (!open) return;
@@ -48,102 +36,162 @@ export const mountModelDropdown = (
     if (ev.key === 'Escape') close();
   };
 
-  const renderContent = (rows: readonly ModelRow[], filterable: boolean, currentModel: string | undefined, errorText?: string): void => {
-    const listHtml = errorText
-      ? `<div class="dropdown-empty">${escapeHtml(errorText)}</div>`
-      : rows.length === 0
-        ? `<div class="dropdown-empty">No configured models yet. Add one below.</div>`
-        : rows
-            .map((row) => {
-              const active = row.id === currentModel;
-              return `
-                <button type="button" class="dropdown-item${active ? ' active' : ''}${row.unavailable ? ' muted' : ''}" data-select-model="${escapeHtml(row.id)}">
+  const renderModelsPane = (listEl: HTMLElement): void => {
+    if (data === undefined) return;
+    const provider = data.providers[activeProviderIdx] ?? data.providers[0];
+    if (provider === undefined) {
+      listEl.innerHTML = '<div class="dropdown-empty">No models available.</div>';
+      return;
+    }
+    const q = filterQuery.trim().toLowerCase();
+    const visibleItems = q === '' ? provider.models : provider.models.filter((item) => item.label.toLowerCase().includes(q));
+    listEl.innerHTML =
+      visibleItems.length === 0
+        ? '<div class="dropdown-empty">No matching items.</div>'
+        : visibleItems
+            .map(
+              (item) => `
+                <button type="button" class="dropdown-item${item.active ? ' active' : ''}${item.disabled ? ' muted' : ''}" data-action-id="${escapeHtml(item.actionId ?? '')}" ${item.disabled || !item.actionId ? 'disabled' : ''}>
                   <span class="dropdown-item-main">
-                    <span class="dropdown-check">${active ? '✓' : ''}</span>
-                    <span class="dropdown-item-label">${escapeHtml(row.label)}</span>
-                  </span>
-                  <span class="dropdown-item-meta">
-                    ${row.unavailable ? '<span class="dropdown-badge">offline</span>' : ''}
-                    ${row.contextText ? `<span class="mono">${escapeHtml(row.contextText)}</span>` : ''}
-                    <span>${escapeHtml(row.source)}</span>
+                    <span class="dropdown-check">${item.active ? '✓' : ''}</span>
+                    <span class="dropdown-item-label">${escapeHtml(item.label)}</span>
                   </span>
                 </button>
-              `;
-            })
+              `,
+            )
             .join('');
+  };
 
-    root.innerHTML = `
-      <div class="dropdown-panel model-dropdown" role="menu" aria-label="Models">
-        ${filterable ? `<div class="dropdown-search-wrap"><input id="model-dropdown-filter" class="dropdown-search" type="search" placeholder="Filter models..." autocomplete="off" /></div>` : ''}
-        <div class="dropdown-scroll" id="model-dropdown-list">${listHtml}</div>
-        <div class="dropdown-divider"></div>
-        <div class="dropdown-section-label">Add &amp; Manage</div>
-        <button type="button" class="dropdown-item" data-add-kind="search"><span class="dropdown-item-label">+ Search local servers (Ollama / LM Studio)</span></button>
-        <button type="button" class="dropdown-item" data-add-kind="address"><span class="dropdown-item-label">+ Add server URL</span></button>
-        <button type="button" class="dropdown-item" data-add-kind="service"><span class="dropdown-item-label">+ Add API key service</span></button>
-        <button type="button" class="dropdown-item" data-add-kind="sign-in"><span class="dropdown-item-label">+ Sign in to subscription</span></button>
-        <button type="button" class="dropdown-item" data-add-kind="hub"><span class="dropdown-item-label">Model settings &amp; servers…</span></button>
-      </div>
-    `;
+  const renderDropdown = (errorText?: string): void => {
+    if (errorText !== undefined) {
+      root.innerHTML = `
+        <div class="dropdown-panel model-dropdown" role="menu" aria-label="Models">
+          <div class="dropdown-empty">${escapeHtml(errorText)}</div>
+          <div class="dropdown-divider"></div>
+          <div class="model-dropdown-footer">
+            <button type="button" class="btn btn-sm" id="model-dd-hub">Model settings…</button>
+            <button type="button" class="btn btn-sm" id="model-dd-overview">Models view</button>
+          </div>
+        </div>
+      `;
+    } else if (data === undefined) {
+      root.innerHTML = `<div class="dropdown-panel model-dropdown"><div class="dropdown-empty">Loading models &amp; providers…</div></div>`;
+      return;
+    } else {
+      const providersHtml = data.providers
+        .map(
+          (provider, idx) => `
+            <button type="button" class="provider-row${idx === activeProviderIdx ? ' selected' : ''}${provider.active ? ' active' : ''}" data-provider-idx="${idx}" ${provider.disabled ? 'disabled' : ''}>
+              <span class="provider-row-label">${provider.mark ? `<span class="provider-mark">${escapeHtml(provider.mark)}</span>` : ''}${escapeHtml(provider.label)}</span>
+              <span class="provider-arrow">›</span>
+            </button>
+          `,
+        )
+        .join('');
+
+      root.innerHTML = `
+        <div class="dropdown-panel model-dropdown" role="menu" aria-label="Models">
+          <div class="dropdown-search-wrap">
+            <input id="model-dropdown-filter" class="dropdown-search" type="search" value="${escapeHtml(filterQuery)}" placeholder="Filter models…" autocomplete="off" />
+          </div>
+          <div class="model-dropdown-panes">
+            <div class="provider-pane" id="model-provider-pane">${providersHtml}</div>
+            <div class="model-pane" id="model-items-pane"></div>
+          </div>
+          <div class="dropdown-divider"></div>
+          <div class="model-dropdown-footer">
+            <button type="button" class="btn btn-sm" id="model-dd-hub">Model settings &amp; servers…</button>
+            <button type="button" class="btn btn-sm" id="model-dd-overview">All models</button>
+          </div>
+        </div>
+      `;
+    }
 
     const filterEl = root.querySelector('#model-dropdown-filter') as HTMLInputElement | null;
-    const listEl = root.querySelector('#model-dropdown-list') as HTMLElement;
+    const providerPane = root.querySelector('#model-provider-pane') as HTMLElement | null;
+    const itemsPane = root.querySelector('#model-items-pane') as HTMLElement | null;
+
+    if (itemsPane !== null) renderModelsPane(itemsPane);
+
     filterEl?.addEventListener('input', () => {
-      const q = filterEl.value.trim().toLowerCase();
-      for (const btn of listEl.querySelectorAll<HTMLButtonElement>('[data-select-model]')) {
-        const text = (btn.textContent ?? '').toLowerCase();
-        btn.classList.toggle('hidden', q !== '' && !text.includes(q));
-      }
+      filterQuery = filterEl.value;
+      if (itemsPane !== null) renderModelsPane(itemsPane);
     });
     filterEl?.focus();
 
-    for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-select-model]')) {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset['selectModel'] ?? '';
-        close();
-        if (id === '' || id === getSnapshot().model) return;
-        void api
-          .setModel(id)
-          .then(onSwitched)
-          .catch((err) => onToast(err instanceof Error ? err.message : String(err)));
-      });
-    }
+    const selectProvider = (idx: number): void => {
+      if (data === undefined || idx === activeProviderIdx) return;
+      if (data.providers[idx]?.disabled === true) return;
+      activeProviderIdx = idx;
+      if (providerPane !== null) {
+        for (const btn of providerPane.querySelectorAll<HTMLButtonElement>('.provider-row')) {
+          btn.classList.toggle('selected', Number(btn.dataset['providerIdx']) === activeProviderIdx);
+        }
+      }
+      if (itemsPane !== null) renderModelsPane(itemsPane);
+    };
 
-    for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-add-kind]')) {
-      btn.addEventListener('click', () => {
-        const kind = btn.dataset['addKind'] as 'search' | 'address' | 'service' | 'sign-in' | 'hub';
-        close();
-        void api.addModel(kind).catch((err) => onToast(err instanceof Error ? err.message : String(err)));
-      });
-    }
+    providerPane?.addEventListener('mouseover', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.provider-row');
+      if (btn === null || btn.disabled) return;
+      selectProvider(Number(btn.dataset['providerIdx'] ?? '0'));
+    });
+
+    providerPane?.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.provider-row');
+      if (btn === null || btn.disabled) return;
+      selectProvider(Number(btn.dataset['providerIdx'] ?? '0'));
+    });
+
+    itemsPane?.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-action-id]');
+      if (btn === null || btn.disabled) return;
+      const actionId = btn.dataset['actionId'] ?? '';
+      if (actionId === '') return;
+      close();
+      void api
+        .runModelDropdownAction(actionId)
+        .then((res) => {
+          if (res.state !== undefined) {
+            onSwitched(res.state);
+          }
+        })
+        .catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+    });
+
+    root.querySelector('#model-dd-hub')?.addEventListener('click', () => {
+      close();
+      void api.addModel('hub').catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+    });
+
+    root.querySelector('#model-dd-overview')?.addEventListener('click', () => {
+      close();
+      onNavigateModels();
+    });
   };
 
   const loadAndRender = async (mySeq: number): Promise<void> => {
-    root.innerHTML = `<div class="dropdown-panel model-dropdown"><div class="dropdown-empty">Loading models…</div></div>`;
+    data = undefined;
+    filterQuery = '';
+    renderDropdown();
     try {
-      const data = await api.models();
+      const loaded = await api.modelDropdown();
       if (!open || mySeq !== seq) return;
-      const entries = (data['models'] ?? []) as Record<string, unknown>[];
-      const health = (data['health'] ?? {}) as Record<string, unknown>;
-      const healthModels = (health['models'] ?? {}) as Record<string, Record<string, unknown>>;
-      const rows: ModelRow[] = entries.map((m) => {
-        const id = String(m['id'] ?? '');
-        const label = String(m['displayName'] ?? m['label'] ?? id);
-        const source = String(m['provider'] ?? m['kind'] ?? '');
-        const caps = (m['capabilities'] ?? {}) as Record<string, unknown>;
-        const ctx = formatContextWindow(m['contextWindow'] ?? caps['contextWindow']);
-        const h = healthModels[id];
-        const unavailable = h !== undefined && h['ok'] === false;
-        return { id, label, source, contextText: ctx, unavailable };
-      });
-      renderContent(rows, rows.length >= 6, getSnapshot().model);
+      data = loaded;
+      const fallbackIdx = Math.max(0, loaded.providers.findIndex((p) => p.active && !p.disabled));
+      activeProviderIdx =
+        loaded.initialProviderIndex >= 0 && loaded.initialProviderIndex < loaded.providers.length
+          ? loaded.initialProviderIndex
+          : fallbackIdx;
+      renderDropdown();
     } catch (error) {
       if (!open || mySeq !== seq) return;
-      renderContent([], false, getSnapshot().model, error instanceof Error ? error.message : String(error));
+      renderDropdown(error instanceof Error ? error.message : String(error));
     }
   };
 
   const toggle = (): void => {
+    void getSnapshot();
     if (open) {
       close();
       return;

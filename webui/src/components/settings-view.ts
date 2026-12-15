@@ -11,6 +11,7 @@ export const renderSettingsView = async (
   currentTheme: ThemeId,
   onSetTheme: (theme: ThemeId) => void,
   onToast: (text: string) => void,
+  onOpenModels?: () => void,
 ): Promise<void> => {
   container.innerHTML = `<div class="panel-scroll"><div class="panel-container"><div class="card">Loading settings...</div></div></div>`;
   try {
@@ -37,7 +38,10 @@ export const renderSettingsView = async (
     container.innerHTML = `
       <div class="panel-scroll">
         <div class="panel-container">
-          <h2 style="margin:0;">Settings &amp; Controls</h2>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <h2 style="margin:0;">Settings &amp; Controls</h2>
+            ${onOpenModels ? '<button type="button" class="btn btn-sm" id="settings-open-models-btn">Models &amp; Subscriptions</button>' : ''}
+          </div>
           <div class="card">
             <h3>Quick Controls</h3>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;">
@@ -98,6 +102,7 @@ export const renderSettingsView = async (
       </div>
     `;
 
+    container.querySelector('#settings-open-models-btn')?.addEventListener('click', () => onOpenModels?.());
     container.querySelector('#set-theme')?.addEventListener('change', (ev) => {
       onSetTheme((ev.target as HTMLSelectElement).value as ThemeId);
     });

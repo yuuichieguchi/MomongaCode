@@ -517,6 +517,26 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       sendJson(res, 200, { models, catalog, health });
       return;
     }
+    if (method === 'GET' && pathname === '/api/models/dropdown') {
+      sendJson(res, 200, await hub.modelDropdown());
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/models/dropdown/action') {
+      const body = await readJsonBody(req);
+      const actionId = stringField(body, 'actionId');
+      if (actionId === undefined) {
+        sendJson(res, 400, { error: 'actionId is required.' });
+        return;
+      }
+      if (hub.isInteractiveModelDropdownAction(actionId)) {
+        void hub.runModelDropdownAction(actionId);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      await hub.runModelDropdownAction(actionId);
+      sendJson(res, 200, { ok: true, state: hub.snapshot() });
+      return;
+    }
     if (method === 'POST' && pathname === '/api/model') {
       const body = await readJsonBody(req);
       const model = stringField(body, 'model');

@@ -76,7 +76,10 @@ const createMockHarness = (options: { initialBootTrust?: 'trusted' | 'untrusted'
     peerMessages: async () => [],
     session: async () => currentSession,
     runs: async () => [],
-    models: async () => [{ id: 'ollama/qwen3.5:4b', kind: 'ollama', provider: 'ollama', label: 'qwen3.5:4b' }],
+    models: async () => [
+      { id: 'ollama/qwen3.5:4b', kind: 'ollama', provider: 'ollama', label: 'qwen3.5:4b', chain: [], capabilities: { contextWindow: 16384, maxOutputTokens: 2048, reasoning: { kind: 'none' } } },
+      { id: 'ollama/qwen3.8:27b', kind: 'ollama', provider: 'ollama', label: 'qwen3.8:27b', chain: [], capabilities: { contextWindow: 32768, maxOutputTokens: 4096, reasoning: { kind: 'none' } } },
+    ],
     modelList: async () => ({ localServers: [], accounts: [], models: [] }),
     health: async () => ({ ok: true, servers: [] }),
     setMode: async (mode: SessionView['permissionMode']) => {
@@ -442,6 +445,27 @@ describe('Web UI HTTP & SSE server', () => {
       expect(badAdd.status).toBe(400);
       const okAdd = await httpCall(port, 'POST', '/api/models/add', { headers: authHeaders, body: JSON.stringify({ kind: 'hub' }) });
       expect(okAdd.status).toBe(200);
+
+      // Two-pane model dropdown lists '+ Add a model' and configured providers/models
+      const ddRes = await httpCall(port, 'GET', '/api/models/dropdown', { headers: authHeaders });
+      expect(ddRes.status).toBe(200);
+      const dd = JSON.parse(ddRes.body) as { providers: { id: string; label: string; models: { id: string; actionId?: string }[] }[]; initialProviderIndex: number };
+      const addProvider = dd.providers.find((p) => p.label === 'Add a model');
+      expect(addProvider).toBeDefined();
+      expect(addProvider!.models.some((m) => m.id === 'add:search' && m.actionId !== undefined)).toBe(true);
+      const ollamaProvider = dd.providers.find((p) => p.id.startsWith('configured:ollama'));
+      expect(ollamaProvider).toBeDefined();
+      const targetModel = ollamaProvider!.models.find((m) => m.id === 'ollama/qwen3.8:27b');
+      expect(targetModel?.actionId).toBeDefined();
+
+      const switchRes = await httpCall(port, 'POST', '/api/models/dropdown/action', {
+        headers: authHeaders,
+        body: JSON.stringify({ actionId: targetModel!.actionId }),
+      });
+      expect(switchRes.status).toBe(200);
+      const switchedBody = JSON.parse(switchRes.body) as { ok: boolean; state?: { model?: string; contextWindow?: number } };
+      expect(switchedBody.state?.model).toBe('ollama/qwen3.8:27b');
+      expect(switchedBody.state?.contextWindow).toBe(32768);
     } finally {
       await server.close();
       hub.dispose();

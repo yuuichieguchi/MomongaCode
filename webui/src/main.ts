@@ -191,11 +191,13 @@ const bootstrap = async (): Promise<void> => {
           <button type="button" class="btn btn-primary new-convo-btn" id="new-session-btn">+ New conversation</button>
         </div>
         <div class="sidebar-sessions-header">
-          <span>Sessions</span>
+          <span id="sidebar-sessions-title">Sessions</span>
         </div>
         <input id="session-search" class="session-search" type="search" placeholder="Search sessions…" />
         <div class="sessions-list" id="sessions-list"></div>
+        <div class="sidebar-agents" id="sidebar-agents"></div>
         <nav class="sidebar-footer" id="sidebar-nav" aria-label="Workspace tools"></nav>
+        <div class="sidebar-version mono" id="sidebar-version"></div>
       </aside>
       <main class="main-area" id="main-area"></main>
     </div>
@@ -219,8 +221,11 @@ const bootstrap = async (): Promise<void> => {
   const sidebarEl = appEl.querySelector('#sidebar') as HTMLElement;
   const backdropEl = appEl.querySelector('#sidebar-backdrop') as HTMLElement;
   const navEl = appEl.querySelector('#sidebar-nav') as HTMLElement;
+  const sessionsTitleEl = appEl.querySelector('#sidebar-sessions-title') as HTMLElement;
   const sessionSearchEl = appEl.querySelector('#session-search') as HTMLInputElement;
   const sessionsListEl = appEl.querySelector('#sessions-list') as HTMLElement;
+  const agentsListEl = appEl.querySelector('#sidebar-agents') as HTMLElement;
+  const sidebarVersionEl = appEl.querySelector('#sidebar-version') as HTMLElement;
   const mainAreaEl = appEl.querySelector('#main-area') as HTMLElement;
   const overlayRootEl = appEl.querySelector('#overlay-root') as HTMLElement;
   const lanRootEl = appEl.querySelector('#lan-modal-root') as HTMLElement;
@@ -317,6 +322,7 @@ const bootstrap = async (): Promise<void> => {
           toast(`Theme: ${next}`);
         },
         toast,
+        () => switchPanel('models'),
       );
     } else if (panel === 'memory') {
       void renderMemoryRulesView(mainAreaEl, toast);
@@ -334,8 +340,22 @@ const bootstrap = async (): Promise<void> => {
     }
   };
 
+  const renderSidebarMeta = (): void => {
+    sessionsTitleEl.textContent = `Sessions in ${folderNameOf(snapshot.cwd)}`;
+    sidebarVersionEl.textContent = `v${snapshot.version}`;
+    const agentRows = [
+      `<div class="agent-row active">◆ main</div>`,
+      ...snapshot.subagents.map(
+        (sub) =>
+          `<div class="agent-row${sub.awaitingApproval ? ' waiting' : ''}">${escapeHtml(sub.agent)}${sub.awaitingApproval ? ' <span class="badge badge-awaiting">wait</span>' : ''}</div>`,
+      ),
+    ];
+    agentsListEl.innerHTML = `<div class="sidebar-agents-title">Agents</div>${agentRows.join('')}`;
+  };
+
   const renderTopbarFromSnapshot = (): void => {
-    cwdPill.textContent = folderNameOf(snapshot.cwd);
+    const folder = folderNameOf(snapshot.cwd);
+    cwdPill.textContent = snapshot.gitBranch ? `${folder} · ⑂ ${snapshot.gitBranch}` : folder;
     cwdPill.title = snapshot.cwd;
     connDot.classList.toggle('busy', snapshot.busy);
     shellEl.classList.toggle('busy', snapshot.busy);
@@ -354,6 +374,7 @@ const bootstrap = async (): Promise<void> => {
     modeSelect.innerHTML = snapshot.availableModes
       .map((m) => `<option value="${escapeHtml(m)}" ${m === snapshot.mode ? 'selected' : ''}>${escapeHtml(m)}</option>`)
       .join('');
+    renderSidebarMeta();
   };
 
   const applySnapshot = (next: WebUiSnapshot): void => {
@@ -377,6 +398,7 @@ const bootstrap = async (): Promise<void> => {
       toast(`Model: ${next.shownModel ?? next.model ?? ''}`);
     },
     toast,
+    () => switchPanel('models'),
   );
 
   const openRenameDialog = (): void => {

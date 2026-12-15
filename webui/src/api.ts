@@ -1,4 +1,4 @@
-import type { ServerInfo, SessionSummary, WebUiEvent, WebUiSnapshot, WebUiTerminalState } from './types.ts';
+import type { ServerInfo, SessionSummary, WebUiEvent, WebUiModelDropdown, WebUiSnapshot, WebUiTerminalState } from './types.ts';
 
 export class UnauthorizedError extends Error {}
 
@@ -42,6 +42,9 @@ export const api = {
   undoSession: (scope: string) => request<unknown>('/api/sessions/undo', { method: 'POST', body: JSON.stringify({ scope }) }),
   forkSession: () => request<unknown>('/api/sessions/fork', { method: 'POST', body: '{}' }),
   models: () => request<Record<string, unknown>>('/api/models'),
+  modelDropdown: () => request<WebUiModelDropdown>('/api/models/dropdown'),
+  runModelDropdownAction: (actionId: string) =>
+    request<{ ok: boolean; state?: WebUiSnapshot }>('/api/models/dropdown/action', { method: 'POST', body: JSON.stringify({ actionId }) }),
   addModel: (kind: 'sign-in' | 'search' | 'address' | 'service' | 'program' | 'built-in' | 'hub', serverId?: string) =>
     request<{ ok: boolean }>('/api/models/add', { method: 'POST', body: JSON.stringify({ kind, ...(serverId ? { serverId } : {}) }) }),
   setModel: (model: string, effort?: string) => request<WebUiSnapshot>('/api/model', { method: 'POST', body: JSON.stringify({ model, ...(effort ? { effort } : {}) }) }),

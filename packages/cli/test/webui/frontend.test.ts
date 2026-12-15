@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatThoughtHeader, renderMomongaFigureHtml } from '../../../../webui/src/format.ts';
+import { formatStatusMetrics, formatThoughtHeader, renderMomongaFigureHtml } from '../../../../webui/src/format.ts';
 import { escapeHtml, isSafeUrl, renderDiffHtml, renderMarkdownSafe } from '../../../../webui/src/markdown.ts';
 import { WEBUI_CSS, WEBUI_FAVICON_SVG, WEBUI_HTML, WEBUI_JS } from '../../src/webui/webui-assets.generated.ts';
 
@@ -58,6 +58,10 @@ describe('Web UI Markdown & XSS safety', () => {
     expect(resting).toContain('╰─╮');
     expect(swung).toContain('╭─╯');
     expect(resting).not.toBe(swung);
+
+    expect(formatStatusMetrics(0, 0, 16384)).toBe('tokens: 0 · context: 0%');
+    expect(formatStatusMetrics(1200, 2400, 16000)).toBe('tokens: 1.2k · context: 15%');
+    expect(formatStatusMetrics(500, 300, undefined)).toBe('tokens: 500 · context: 300 tok');
   });
 });
 
@@ -71,6 +75,8 @@ describe('Embedded Web UI assets', () => {
     expect(WEBUI_FAVICON_SVG).toContain('<svg');
     expect(WEBUI_JS).toContain('Thought for');
     expect(WEBUI_JS).toContain('model-dropdown');
+    expect(WEBUI_JS).toContain('model-dropdown-panes');
+    expect(WEBUI_JS).toContain('sidebar-version');
     expect(WEBUI_CSS).toContain('momonga-tail-wag');
     expect(WEBUI_JS).not.toContain('id="attach-img-btn"');
   });

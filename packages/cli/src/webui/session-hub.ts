@@ -1,7 +1,8 @@
-import { writeTuiSetting } from '@momonga/config';
-import { isReasoningEffort as isReasoningEffortProtocol } from '@momonga/protocol';
+import { addPlanModel, editModelsSettings, writeTuiSetting } from '@momonga/config';
+import type { ResolvedConnection } from '@momonga/config';
+import { isReasoningEffort as isReasoningEffortProtocol, LOCAL_SERVER_CANDIDATES } from '@momonga/protocol';
 import type { MomongaPaths } from '@momonga/foundation';
-import { resolveLayoutLocks } from '@momonga/foundation';
+import { HOST_READ_BOUND_MS, operationLimit, resolveLayoutLocks } from '@momonga/foundation';
 import {
   DEFAULT_PERMISSION_MODE,
   canDoJob,
@@ -10,12 +11,17 @@ import {
   reopenSessionCommand,
 } from '@momonga/protocol';
 import type {
+  AgentAccountView,
+  AgentProfileView,
+  DetectedLocalServer,
   ElicitationAnswerRecord,
   ImageAttachment,
   InboxDelivery,
+  MomongaModelEntry,
   OutputStyle,
   PeerMessageDecision,
   PermissionMode,
+  PlanAccountsResponse,
   ReasoningEffort,
   SessionForkRequest,
   SessionUndoRequest,
@@ -24,6 +30,9 @@ import { TERMINAL_SCROLLBACK_LINES, createEmulator } from '@momonga/terminal';
 import type { Emulator, TerminalAttachment } from '@momonga/terminal';
 import { listingViewsOf } from '../client/gateway-client.ts';
 import type { RunView, SessionView, TrustView } from '../client/views.ts';
+import { addProposalOf, foundProposalOf, isLocalServer, kindOf, listedEntryOf, modelsEditOf, serverChoosesWindow, serviceModelsOf } from '../commands/models.ts';
+import type { ModelsEdit } from '../commands/models.ts';
+import { wholeNumberWithin } from '../models-check.ts';
 import { selectableModes } from '../modes.ts';
 import type { CliPorts } from '../ports.ts';
 import { isTerminalStatus } from '../run/follow.ts';
@@ -32,13 +41,29 @@ import { describeFailure } from '../failure.ts';
 import type { FollowHandlers, StartRunOptions, TuiBackend } from '../tui/backend.ts';
 import { DEFAULT_SLASH_COMMANDS, sessionSlashCommands } from '../tui/commands/index.ts';
 import { acceptedEffortsOf, declaredReasoning } from '../tui/effort.ts';
+import { readBranch } from '../tui/git-head.ts';
 import { fixedKeyBindings } from '../tui/keys/store.ts';
 import { DEFAULT_KEY_TABLE } from '../tui/keys/table.ts';
 import { createFoundServers } from '../tui/models/context.ts';
 import { runModelsHub } from '../tui/models/hub.ts';
+import { writeStart } from '../tui/models/order.ts';
+import { SAVING_PHASE, windowProblem, windowPrompt } from '../tui/models/texts.ts';
 import { createPlanFlows } from '../tui/plan-flows.ts';
 import type { AddModelWay, PlanFlows } from '../tui/plan-flows.ts';
 import type { LoadingHint, Loaded, OverlayPorts, PickChoice, PickRequest, PickUpdate, TextRequest, WaitingHandlers, WaitingView } from '../tui/picker.tsx';
+import {
+  applyAcpAccountRow,
+  applyPlanCatalog,
+  applyProviderError,
+  applyServiceModels,
+  buildModelDropUpProviders,
+  entriesOwnedByProvider,
+  hasModelProviders,
+  initialModelDropUpProviderIndex,
+  insertAcpDropUpProvider,
+  unkeyedListableLocalAddresses,
+} from '../tui/screen/model-drop-up.ts';
+import type { ModelDropUpAction, ModelDropUpProvider } from '../tui/screen/model-drop-up.ts';
 import type { SelectLine } from '../tui/select.tsx';
 import { createTranscriptStore } from '../tui/screen/store.ts';
 import type { TranscriptStore } from '../tui/screen/store.ts';
@@ -61,6 +86,8 @@ import {
 import type { Entry } from '../tui/transcript.ts';
 import type {
   WebUiEvent,
+  WebUiModelDropdown,
+  WebUiModelDropdownProvider,
   WebUiOverlayState,
   WebUiPanel,
   WebUiSlashCommandInfo,
@@ -122,6 +149,14 @@ const DEFAULT_TERMINAL_COLS = 100;
 const DEFAULT_TERMINAL_ROWS = 28;
 const SNAPSHOT_THROTTLE_WAIT = 40;
 
+const connectionDraftOf = (connection: ResolvedConnection): Record<string, unknown> => ({
+  adapter: connection.adapter,
+  ...(connection.baseUrl === undefined ? {} : { baseUrl: connection.baseUrl }),
+  provider: connection.provider,
+  ...(connection.apiKeyEnv === undefined ? {} : { apiKeyEnv: connection.apiKeyEnv }),
+  ...(connection.apiKeySecret === undefined ? {} : { apiKeySecret: connection.apiKeySecret }),
+});
+
 const selectLineText = (line: SelectLine): string => (typeof line === 'string' ? line : line.text);
 
 const effortOf = (value: string | undefined): ReasoningEffort | undefined =>
@@ -168,6 +203,9 @@ export type WebUiSessionHub = {
   setOutputStyle(style: OutputStyle | null): Promise<void>;
   addModelWay(way: AddModelWay): Promise<void>;
   openModelSettings(): Promise<void>;
+  modelDropdown(): Promise<WebUiModelDropdown>;
+  isInteractiveModelDropdownAction(actionId: string): boolean;
+  runModelDropdownAction(actionId: string): Promise<void>;
   newSession(): Promise<void>;
   resumeSession(id: string): Promise<void>;
   renameSession(name: string | null): Promise<void>;
@@ -203,6 +241,9 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
   let currentOverlay: PendingOverlay | undefined;
   let availableEfforts: readonly ReasoningEffort[] = [];
   let modelDisplayMap: ReadonlyMap<string, string> = new Map();
+  let modelContextWindows: ReadonlyMap<string, number> = new Map();
+  let gitBranch: string | undefined;
+  const modelDropdownActions = new Map<string, ModelDropUpAction>();
   let runAbort: AbortController | undefined;
   let sessionInboxAbort: AbortController | undefined;
   let snapshotTimer: unknown = undefined;
@@ -250,10 +291,23 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     emit({ type: 'snapshot', state: buildSnapshot() });
   };
 
+  const refreshBranch = async (): Promise<void> => {
+    if (backend.gitHeadFiles === undefined) return;
+    gitBranch = await readBranch(backend.cwd, backend.gitHeadFiles).catch(() => undefined);
+  };
+
   const refreshModelsMetadata = async (): Promise<void> => {
     try {
       const models = await backend.models();
       modelDisplayMap = displayMapOf(listingViewsOf(models));
+      const windows = new Map<string, number>();
+      for (const entry of models) {
+        const caps: unknown = entry.capabilities;
+        if (typeof caps === 'object' && caps !== null && 'contextWindow' in caps && typeof caps.contextWindow === 'number') {
+          windows.set(entry.id, caps.contextWindow);
+        }
+      }
+      modelContextWindows = windows;
       if (sessionView !== undefined) {
         const declared = declaredReasoning(models, sessionView.model);
         availableEfforts = declared.known ? acceptedEffortsOf(declared) : [];
@@ -674,7 +728,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
   };
 
   const syncFromBackend = async (): Promise<void> => {
-    await refreshTrust();
+    await Promise.all([refreshTrust(), refreshBranch()]);
     if (trustView?.decision !== 'trusted' && trustView?.decision !== 'untrusted') {
       flushSnapshotNow();
       return;
@@ -1049,9 +1103,11 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     }
     const st = store.state();
     const trustDecision = trustView?.decision === 'trusted' ? 'trusted' : trustView?.decision === 'untrusted' ? 'untrusted' : 'pending';
+    const contextWindow = sessionView === undefined ? undefined : modelContextWindows.get(sessionView.model);
     return {
       version: ports.version,
       cwd: backend.cwd,
+      ...(gitBranch === undefined ? {} : { gitBranch }),
       sessionId: sessionView?.id,
       sessionName: sessionView?.name ?? undefined,
       runId: activeRunId ?? st.runId,
@@ -1060,6 +1116,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       phase: st.phase,
       model: sessionView?.model,
       shownModel: sessionView === undefined ? undefined : shownModel(sessionView.model),
+      ...(contextWindow === undefined ? {} : { contextWindow }),
       effort: effortOf(sessionView?.effort),
       availableEfforts,
       mode: currentMode(),
@@ -1089,7 +1146,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
         await syncFromBackend();
         return;
       }
-      await refreshTrust();
+      await Promise.all([refreshTrust(), refreshBranch()]);
       if (trustView?.decision === 'trusted' || trustView?.decision === 'untrusted') {
         await ensureActiveSession();
       } else {
@@ -1234,6 +1291,182 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
           refreshConnection,
           wait: waitOverlay,
         });
+      } catch (error) {
+        if (error instanceof Error && error.message !== 'Cancelled') appendError(describeFailure(error));
+      }
+      flushSnapshotNow();
+    },
+    modelDropdown: async (): Promise<WebUiModelDropdown> => {
+      const limit = operationLimit(new AbortController().signal, HOST_READ_BOUND_MS, 'Web UI model dropdown', ports.timers);
+      try {
+        const entries: readonly MomongaModelEntry[] = await backend.models().catch(() => []);
+        const listed: PlanAccountsResponse = backend.plan !== undefined
+          ? await backend.plan.accounts({ kind: 'none' }).catch(() => ({ profiles: [], accounts: [] }))
+          : { profiles: [], accounts: [] };
+        const edit: ModelsEdit | undefined = backend.modelsHost !== undefined
+          ? await modelsEditOf(backend.modelsHost(limit.signal, appendInfo)).catch(() => undefined)
+          : undefined;
+        const detectedServers: DetectedLocalServer[] = [];
+        if (backend.modelsHost !== undefined) {
+          const typed = unkeyedListableLocalAddresses(edit);
+          const detected = await backend
+            .modelsHost(limit.signal, appendInfo)
+            .detect({ candidates: LOCAL_SERVER_CANDIDATES, typed, signal: limit.signal, includeWithoutModels: true })
+            .catch(() => []);
+          for (const item of detected) {
+            if (isLocalServer(item)) detectedServers.push(item);
+          }
+        }
+        let providers: ModelDropUpProvider[] = buildModelDropUpProviders({
+          entries,
+          current: sessionView?.model,
+          shownModel,
+          listed,
+          edit,
+          detectedServers,
+        });
+        const uncheckedAcpProfiles: AgentProfileView[] = listed.profiles.flatMap((profile) =>
+          profile.kind === 'acpAgent' && !providers.some((provider) => provider.id === `acp:${profile.id}`) ? [profile] : [],
+        );
+        if (!hasModelProviders(providers) && uncheckedAcpProfiles.length > 0 && backend.plan !== undefined) {
+          const checked = await Promise.allSettled(
+            uncheckedAcpProfiles.map(async (profile) => ({ profile, row: await backend.plan.agentRow(profile, listed) })),
+          );
+          for (const outcome of checked) {
+            if (outcome.status === 'fulfilled') {
+              providers = insertAcpDropUpProvider(providers, outcome.value.profile, listed, outcome.value.row, entries, sessionView?.model, shownModel);
+            }
+          }
+        }
+        providers = await Promise.all(
+          providers.map(async (provider): Promise<ModelDropUpProvider> => {
+            if (provider.disabled === true || provider.status !== 'loading') return provider;
+            const owned = entriesOwnedByProvider(provider, entries, edit);
+            try {
+              if (provider.source.kind === 'plan-request' && backend.plan !== undefined) {
+                const catalog = await backend.plan.accountModels(provider.source.account.label, { profile: provider.source.profile.id });
+                return applyPlanCatalog(provider, catalog, owned, sessionView?.model, shownModel);
+              }
+              if (provider.source.kind === 'plan-acp' && backend.plan !== undefined) {
+                const row: AgentAccountView = await backend.plan.agentRow(provider.source.profile, provider.source.listed);
+                return applyAcpAccountRow(provider, row, owned, sessionView?.model, shownModel);
+              }
+              if (provider.source.kind === 'service-key' && backend.modelsHost !== undefined && provider.source.connection.baseUrl !== undefined) {
+                const listedService = await serviceModelsOf(
+                  backend.modelsHost(limit.signal, appendInfo),
+                  provider.source.adapter,
+                  provider.source.connection.baseUrl,
+                  provider.source.key,
+                  limit.signal,
+                );
+                return applyServiceModels(provider, listedService, owned, sessionView?.model, shownModel);
+              }
+            } catch (error) {
+              return applyProviderError(provider, describeFailure(error), owned, sessionView?.model, shownModel);
+            }
+            return provider;
+          }),
+        );
+        modelDropdownActions.clear();
+        const serialized: WebUiModelDropdownProvider[] = providers.map((provider) => ({
+          id: provider.id,
+          label: provider.label,
+          ...(provider.mark === undefined ? {} : { mark: provider.mark }),
+          active: provider.active,
+          ...(provider.disabled === undefined ? {} : { disabled: provider.disabled }),
+          status: provider.status,
+          models: provider.models.map((item) => {
+            let actionId: string | undefined;
+            if (item.action !== undefined) {
+              actionId = ports.uuid();
+              modelDropdownActions.set(actionId, item.action);
+            }
+            return {
+              id: item.id,
+              label: item.label,
+              active: item.active,
+              ...(item.disabled === undefined ? {} : { disabled: item.disabled }),
+              ...(actionId === undefined ? {} : { actionId }),
+            };
+          }),
+        }));
+        return {
+          providers: serialized,
+          initialProviderIndex: initialModelDropUpProviderIndex(providers, entries),
+        };
+      } finally {
+        limit.dispose();
+      }
+    },
+    isInteractiveModelDropdownAction: (actionId) => {
+      const action = modelDropdownActions.get(actionId);
+      return action !== undefined && action.kind !== 'configured';
+    },
+    runModelDropdownAction: async (actionId) => {
+      const action = modelDropdownActions.get(actionId);
+      if (action === undefined) throw new Error('Model option expired; reopen the model menu.');
+      if (action.kind === 'configured') {
+        await setModelInternal(action.modelId);
+        return;
+      }
+      try {
+        if (action.kind === 'add-sign-in') {
+          await flows.addModelWay({ kind: 'sign-in' });
+        } else if (action.kind === 'add-search') {
+          await flows.addModelWay({ kind: 'search' });
+        } else if (action.kind === 'add-address') {
+          await flows.addModelWay({ kind: 'address' });
+        } else if (action.kind === 'add-service') {
+          await flows.addModelWay({ kind: 'service' });
+        } else if (action.kind === 'add-program') {
+          await flows.addModelWay({ kind: 'program' });
+        } else if (action.kind === 'add-built-in') {
+          await flows.addModelWay({ kind: 'built-in', serverId: action.serverId });
+        } else if (action.kind === 'plan-catalog') {
+          const created = await waitOverlay(SAVING_PHASE, () => backend.plan.addTarget(action.account, { profile: action.profile, slug: action.slug }));
+          await setModelInternal(created.model);
+        } else if (action.kind === 'acp-model') {
+          const host = backend.modelsHost(new AbortController().signal, appendInfo);
+          const known = Object.hasOwn(host.planProfiles, action.profile) ? host.planProfiles[action.profile] : undefined;
+          if (known === undefined) throw new Error(`unknown subscription provider ${JSON.stringify(action.profile)}`);
+          const created = await waitOverlay(SAVING_PHASE, (signal) =>
+            addPlanModel(host.home, host.settingsFile, { adapter: known.adapter, profile: action.profile, model: action.modelId }, { lock: host.lock(), signal, planProfiles: host.planProfiles }),
+          );
+          await setModelInternal(created);
+        } else {
+          const saveAddedAndSwitch = async (host: ReturnType<typeof backend.modelsHost>, operations: Parameters<typeof editModelsSettings>[2]): Promise<void> => {
+            const written = await waitOverlay(SAVING_PHASE, (signal) =>
+              editModelsSettings(host.home, host.settingsFile, operations, { lock: host.lock(), signal, planProfiles: host.planProfiles }),
+            );
+            if (written.model !== undefined) await setModelInternal(written.model);
+          };
+          if (action.kind === 'detected-local') {
+            const host = backend.modelsHost(new AbortController().signal, appendInfo);
+            const edit = await modelsEditOf(host);
+            const described = await waitOverlay('reading this model', (signal) => backend.modelsHost(signal, appendInfo).describe(action.server, action.model, signal));
+            const serverChooses = serverChoosesWindow(kindOf(action.server));
+            let window = described.contextWindow;
+            if (!serverChooses && window === undefined) {
+              const entered = await overlays.promptText({
+                title: windowPrompt(action.display, described.ceiling),
+                validate: (text) => (wholeNumberWithin(text, described.ceiling) === undefined ? windowProblem(described.ceiling) : undefined),
+              });
+              if (entered === undefined) return;
+              window = wholeNumberWithin(entered, described.ceiling);
+              if (window === undefined) return;
+            }
+            const proposal = foundProposalOf(edit, { args: [], options: window === undefined ? {} : { window: String(window) } }, action.server, {
+              ...described,
+              ...(window === undefined ? {} : { contextWindow: window }),
+            });
+            await saveAddedAndSwitch(host, proposal.operations);
+          } else {
+            const host = backend.modelsHost(new AbortController().signal, appendInfo);
+            const edit = await modelsEditOf(host);
+            const proposal = addProposalOf(edit, connectionDraftOf(action.connection), listedEntryOf(action.model));
+            await saveAddedAndSwitch(host, proposal.operations);
+          }
+        }
       } catch (error) {
         if (error instanceof Error && error.message !== 'Cancelled') appendError(describeFailure(error));
       }

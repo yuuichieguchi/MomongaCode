@@ -107,9 +107,33 @@ export type WebUiTerminalState = {
   readonly notices?: string;
 };
 
+export type WebUiModelDropdownItem = {
+  readonly id: string;
+  readonly label: string;
+  readonly active: boolean;
+  readonly disabled?: boolean;
+  readonly actionId?: string;
+};
+
+export type WebUiModelDropdownProvider = {
+  readonly id: string;
+  readonly label: string;
+  readonly mark?: string;
+  readonly active: boolean;
+  readonly disabled?: boolean;
+  readonly status: 'ready' | 'loading' | 'error';
+  readonly models: readonly WebUiModelDropdownItem[];
+};
+
+export type WebUiModelDropdown = {
+  readonly providers: readonly WebUiModelDropdownProvider[];
+  readonly initialProviderIndex: number;
+};
+
 export type WebUiSnapshot = {
   readonly version: string;
   readonly cwd: string;
+  readonly gitBranch?: string;
   readonly sessionId: string | undefined;
   readonly sessionName: string | undefined;
   readonly runId: string | undefined;
@@ -118,6 +142,7 @@ export type WebUiSnapshot = {
   readonly phase: RunPhase | undefined;
   readonly model: string | undefined;
   readonly shownModel: string | undefined;
+  readonly contextWindow?: number;
   readonly effort: ReasoningEffort | undefined;
   readonly availableEfforts: readonly ReasoningEffort[];
   readonly mode: PermissionMode;
