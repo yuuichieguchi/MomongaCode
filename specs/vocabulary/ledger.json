@@ -33,13 +33,12 @@
         "ceiling": 1,
         "compact": 1,
         "conversation": 1,
-        "directory": 5,
-        "endpoint": 1,
+        "directory": 4,
         "evaluation": 1,
         "gateway": 7,
         "job": 7,
         "limit": 3,
-        "project": 17,
+        "project": 14,
         "task": 1
       },
       "site/docs/judging-models.md": {

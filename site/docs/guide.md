@@ -118,7 +118,7 @@ MomongaCode builds its system prompt from measured server and model capabilities
 - **Five core behavioral principles.** Evidence first (inspect before editing; never claim unverified work), root cause first (diagnose failures and refusals instead of retrying blindly), minimal scope, verify changes, and handle uncertainty without guessing.
 - **Data-driven adaptation without model-name branches.** Parallel read guidance is injected only when `parallelToolCalls` is measured as supported; step-by-step vs. goal-focused execution guidance adapts from configured `effort`; concise phrasing activates automatically for small context windows or when `tools.conciseDescriptions` is enabled; guidelines for inactive or denied tools are omitted completely.
 - **Constraint-aware auditing.** `packages/eval` audits the prompt matrix against explicit constraints—token budgets, four-tier precedence, zero inactive-tool leakage, capability alignment, and stable cache prefixes—so additions cannot bloat or contradict existing rules.
-- **Auto-detected local servers and hybrid escalation.** Scan local Ollama, LM Studio, and Phollama servers automatically (`momonga models detect`), run managed local servers such as Apple's `fm`, and escalate hard architectural questions to a stronger model on demand with `/advisor` or switch models mid-session with `/model`.
+- **Auto-detected local servers and hybrid escalation.** Auto-detect local Ollama, LM Studio, and Phollama servers from `/model` (`+ Add a model`), run managed local servers such as Apple's `fm`, and escalate hard architectural questions to a stronger model on demand with `/advisor` or switch models mid-session with `/model`.
 
 ### Adaptive Agent Memory & Context Orchestration
 
@@ -180,85 +180,6 @@ MomongaCode separates everyday terminal responses from high-stakes technical doc
 
 ## 3. Getting Started
 
-Run `momonga --webui` to open the embedded browser Web UI (or `momonga` for the terminal UI) and connect a model from the model menu, `/login`, or `/model`—or configure one from the command line using one of the three options below. Any command that needs the background daemon starts it automatically; check its state with `momonga daemon status`.
-
-### A model server on this computer
-
-1. Start a local model server (such as Ollama) and scan for available servers and models. This makes no changes:
-
-   ```sh
-   momonga models detect
-   ```
-
-2. Add a listed model using the exact name the server reports (omit `--yes` to preview the change first):
-
-   ```sh
-   momonga models add --address http://127.0.0.1:11434 --model <own name> --yes
-   ```
-
-   Ollama reports each model's context window and tool support automatically, so `--window` is not required. If a server does not report its context window—or nothing responds at the address—the command tells you without writing anything; pass `--window <tokens>` explicitly when needed.
-
-3. Verify the configured models:
-
-   ```sh
-   momonga models
-   ```
-
-### A subscription account
-
-1. Sign in via your browser (or via your local `claude` CLI login for Claude Code). Built-in providers are `chatgpt`, `grok`, and `claude-code`:
-
-   ```sh
-   momonga auth login chatgpt
-   # or
-   momonga auth login grok
-   # or (uses your local `claude auth login` session)
-   momonga auth login claude-code
-   ```
-
-   Running `momonga auth login` without an argument lets you choose interactively in a terminal. A newly linked account has no model configured yet; the login flow prints the next step, and `momonga auth status` shows all saved accounts and their status.
-
-2. List the models available on the account and add one by its own name:
-
-   ```sh
-   momonga models catalog <account>
-   momonga models add --plan <provider> --account <account> --model <own name> --yes
-   ```
-
-In the session, `/login` lists the plans you can use, including `Use Google Antigravity`. That plan runs your sessions through the Antigravity CLI (`agy`) you already signed in to: install it from https://antigravity.google/docs/getting-started?tab=cli, run `agy` once to sign in, then pick `Google (Antigravity subscription)`. With this plan `agy` runs the session and its tools inside its own sandbox (`agy acp --sandbox`), and MomongaCode shows the session and asks you about each action `agy` wants approved. If `agy` is not signed in, the run stops and shows `Not signed in; run agy and sign in, or run agy acp --login` with `cause: sign_in_required`; if `agy` is not installed, it shows `Install the Antigravity CLI (https://antigravity.google/docs/getting-started?tab=cli) and run agy to sign in`.
-
-In a session on that plan, the choices belong to `agy`: `/mode` and Shift+Tab list and cycle the modes `agy` reports (choose `--start` in `/mode` to start new sessions of that model in the mode), `/effort` lists the thinking levels `agy` reports (saved for the model, or `--session` for this session only), and the commands `agy` reports appear in the `/` menu and run as an ordinary message. The footer shows `context: N%` of the window `agy` reports. `/delegate`, `/context improve`, `/auto-mode check` and `/gateway probe` need a model MomongaCode runs itself and say so. When you switch from another model to `agy`, MomongaCode sends the earlier session to `agy` once as a text block; if the record is larger than the window `agy` reported, the model of `models.roles.compaction` shortens it first. `momonga acp` offers the modes of `agy` as a `mode` option and announces its commands to the editor.
-
-Inside an interactive session, use `/login` to sign in and `/model` to switch models. Sign-in is never triggered automatically while typing on the start screen—only when you explicitly run `/login` or `momonga auth login`.
-
-When a subscription account reaches its usage limit, the run stops and the session shows the provider, its message and, when the provider stated one, the time usage resets in your time zone (`Resets at 22:01 (Asia/Tokyo).`). Choose `Manage usage` to open the provider's usage page, or `Continue with another model` to pick a model from the `/model` list. That list leaves out the current model and the models of paused accounts; Claude Code usage can run out for one model family only, so its other models stay listed. Choosing a model sends nothing: type your next prompt and the session goes on with the new model. Whenever you switch models and send the next prompt, the line `── conversation handed over: <old model> → <new model> ──` is written above that prompt, also when you reopen the session. For a Claude Code account, sign-in problems name `claude auth login`, which you run in a terminal.
-
-### An API key
-
-In a session, run `/login` and choose `Add an API key` (or `/model` → `Model settings…` → `Add a model` → `Use a service with an API key`), then choose the API: `OpenAI-compatible API`, `Anthropic API`, `Gemini API`, or `OpenAI Responses API`. MomongaCode asks for the address (for `Anthropic API` and `Gemini API` the prompt names the known address, and Enter takes it), the key (an environment variable or the system secret store) and a service name. For `Gemini API` it then reads the models the service lists with that key and shows them; the model you choose is written with the context window and the largest reply, in tokens, that the service lists. A key you type is saved in the secret store only when a model is added.
-
-From the command line:
-
-1. Store your API key in the OS secret store under a name of your choice. The key is read interactively from the terminal and never written to settings files:
-
-   ```sh
-   momonga secret set <name>
-   ```
-
-2. Register the model and point it at the stored secret:
-
-   ```sh
-   momonga models add --address <url> --api <api> --model <own name> --api-key-secret <name> --yes
-   ```
-
-   Use `--api` (`ollama`, `openai`, `anthropic`, `gemini`, or `responses`) when MomongaCode cannot detect the server's protocol automatically. With `--api gemini` and no `--window`, the context window and the largest reply are read from the model list of the service with the given key. To read the key from an environment variable instead of the secret store, pass `--api-key-env <NAME>` (the variable must be present in the environment when the daemon starts).
-
-When a service you reach with an API key answers HTTP 429 and states a wait longer than MomongaCode waits on its own in total (84 seconds), the run stops instead of failing. The session shows the service's message and, when the wait is known, the time it ends in your time zone (`Resets at 22:01 (Asia/Tokyo).`). Choose `Continue with another model` to pick a model from the `/model` list, which works as described for a subscription account above, or `Dismiss`; there is no `Manage usage` row, because an API-key service names no usage page. A shorter stated wait is waited out and the request is sent again, and a service reached without a key (a local server, for example) keeps its earlier behaviour. With `momonga -p` the run ends `STOPPED` with a non-zero exit status, and stderr carries the message, `cause: provider_rate_limited` and the reset line.
-
-> **Note on metered models:** Pay-per-use models are never probed without your consent. The first probe request stops and tells you the maximum requests, input tokens, and output tokens it may send, along with the command to approve it. That consent is saved for that model and bound.
-
-### The first prompt
-
 Launch the browser Web UI in your repository:
 
 ```sh
@@ -272,9 +193,77 @@ Pass `--lan` to print a QR code and continue from a phone or tablet over local W
 momonga --webui --lan
 ```
 
-To work in the terminal UI instead, run `momonga` directly—you can hand the same live session off to your browser at any time with `/webui` (or `/webui --lan`).
+Prefer the terminal UI? Run `momonga` directly—you can hand the same live session off to your browser at any time with `/webui` (or `/webui --lan`). Any command that needs the background daemon starts it automatically; check its state with `/status` (or `momonga daemon status` from the shell).
 
-Type a request at the prompt and press Enter. A line that starts with `/` is a command to the session instead: typing `/` lists the commands that match what you have typed, `/help` lists every command and key, `/model` switches the model, `/mode` changes the permission mode, `/clear` starts a new session, and `/exit` leaves. [Interactive session](#interactive-session) describes the commands you will use most, [Browser Web UI](#browser-web-ui) covers the browser interface, and [the reference](reference.md#slash-commands) lists them all.
+Once inside a session, connect a model with `/model` or `/login` using one of the three options below.
+
+### A model server on this computer
+
+1. Start a local model server (such as Ollama, LM Studio, or Phollama).
+2. In your session, open the model picker (or click the model menu in the Web UI / TUI):
+
+   ```text
+   /model
+   ```
+
+3. Select a detected local server on the left and pick a model on the right—or open `+ Add a model` to scan for local servers, enter a custom server address, or configure a managed local server such as Apple's `fm`. Ollama reports each model's context window and tool support automatically; if a server does not report its context window, MomongaCode prompts you for it before saving.
+
+For non-interactive shell setup, you can also inspect and add local servers with `momonga models detect`, `momonga models add --address http://127.0.0.1:11434 --model <own name> --yes`, and `momonga models` (see [the reference](reference.md)).
+
+### A subscription account
+
+1. In your session, start sign-in:
+
+   ```text
+   /login
+   ```
+
+   Choose a subscription provider (`chatgpt`, `grok`, `claude-code`, or `Use Google Antigravity`) and complete sign-in in your browser (or via your local `claude` CLI login for Claude Code). Sign-in is never triggered automatically while typing on the start screen—only when you explicitly run `/login` (or `momonga auth login` from the shell).
+
+2. Open `/model` (or the model menu), select the signed-in provider, and pick any available model by its own name:
+
+   ```text
+   /model
+   ```
+
+For non-interactive shell setup, `momonga auth login [provider]`, `momonga auth status`, `momonga models catalog <account>`, and `momonga models add --plan <provider> --account <account> --model <own name> --yes` perform the same steps from the command line.
+
+**Google Antigravity (`agy`):**
+
+- Install `agy` from https://antigravity.google/docs/getting-started?tab=cli, run `agy` once to sign in, and pick `Google (Antigravity subscription)` in `/login`. `agy` runs the session and its tools inside its own sandbox (`agy acp --sandbox`) and asks you about each action it wants approved.
+- If `agy` is not signed in, the run stops with `Not signed in; run agy and sign in, or run agy acp --login` (`cause: sign_in_required`). If `agy` is not installed, it prints `Install the Antigravity CLI (https://antigravity.google/docs/getting-started?tab=cli) and run agy to sign in`.
+- In an `agy` session, `/mode` and Shift+Tab cycle `agy` modes (`--start` saves the start mode), `/effort` sets `agy` thinking levels (`--session` keeps it for this session only), commands `agy` reports appear in the `/` menu, and the footer shows `context: N%` of the window `agy` reports. `/delegate`, `/context improve`, `/auto-mode check`, and `/gateway probe` require a model MomongaCode runs itself and say so.
+- Switching from another model to `agy` sends the earlier session to `agy` once as text (shortened first by `models.roles.compaction` if needed). Over ACP, `momonga acp` offers `agy` modes as a `mode` option and announces its commands to the editor.
+
+**When subscription usage runs out:**
+
+- When an account reaches its usage limit, the run stops and shows the provider, its message, and the reset time in your time zone when known (`Resets at 22:01 (Asia/Tokyo).`).
+- Choose `Manage usage` to open the provider's usage page, or `Continue with another model` to pick from `/model` (the current model, paused accounts, and exhausted Claude Code model families are omitted; nothing is sent until your next prompt).
+- Whenever you switch models and send the next prompt, `── conversation handed over: <old model> → <new model> ──` is written above that prompt (and shown when reopening the session). For Claude Code sign-in problems, run `claude auth login` in a terminal.
+
+### An API key
+
+1. In your session, start the API key flow:
+
+   ```text
+   /login
+   ```
+
+2. Choose `Add an API key` (or open `/model` → `Model settings…` → `Add a model` → `Use a service with an API key`), then pick the API: `OpenAI-compatible API`, `Anthropic API`, `Gemini API`, or `OpenAI Responses API`. MomongaCode asks for the address (for `Anthropic API` and `Gemini API` the prompt names the known address, and Enter takes it), the key (an environment variable or the system secret store), and a service name. For `Gemini API` it then reads the models the service lists with that key and shows them; the model you choose is written with the context window and the largest reply, in tokens, that the service lists. A key you type is saved in the secret store only when a model is added.
+
+For non-interactive shell setup, store the key in the OS secret store with `momonga secret set <name>` and register the model with `momonga models add --address <url> --api <api> --model <own name> --api-key-secret <name> --yes` (pass `--api-key-env <NAME>` to read from an environment variable instead; `--api` accepts `ollama`, `openai`, `anthropic`, `gemini`, or `responses`).
+
+**When an API-key server returns HTTP 429:**
+
+- When an API-key service returns HTTP 429 with a wait longer than MomongaCode's built-in 84-second retry budget, the run stops instead of failing and shows the service's message plus the reset time in your time zone (`Resets at 22:01 (Asia/Tokyo).`).
+- Choose `Continue with another model` to pick from `/model` and send your next prompt, or `Dismiss` (`Manage usage` is omitted because API-key services name no usage page).
+- Shorter stated waits are retried automatically, and keyless services (such as local servers) keep their earlier behaviour. With `momonga -p`, the run ends `STOPPED` with a non-zero exit status, `cause: provider_rate_limited`, and the reset line on stderr.
+
+> **Note on metered models:** Pay-per-use models are never probed without your consent. The first probe request stops and tells you the maximum requests, input tokens, and output tokens it may send, along with the command to approve it. That consent is saved for that model and bound.
+
+### The first prompt
+
+Type a request in the browser Web UI or terminal UI and press Enter. A line that starts with `/` is a command to the session instead: typing `/` lists the commands that match what you have typed, `/help` lists every command and key, `/model` switches the model, `/mode` changes the permission mode, `/webui` hands off to the browser, `/inspect` shows live token and prompt-cache usage, `/clear` starts a new session, and `/exit` leaves. [Interactive session](#interactive-session) describes the commands you will use most, [Browser Web UI](#browser-web-ui) covers the browser interface, and [the reference](reference.md#slash-commands) lists them all.
 
 To run one prompt from a script without an interactive UI:
 
@@ -288,17 +277,25 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 
 ### Interface, models & tools
 
-- **Terminal UI and headless mode.** Work interactively in the terminal and control the session with slash commands (see [Interactive session](#interactive-session)), or script runs with `-p`/`--print` and `--output-format text|json|stream-json`.
-- **Browser Web UI.** Launch a local browser interface directly with `momonga --webui` or hand off a live terminal UI session with `/webui` (`--lan` adds an offline QR code for phones and tablets), keeping prompts, approvals, diffs, and tools synced across screens (see [Browser Web UI](#browser-web-ui)).
-- **Terminal pane.** `/terminal` opens a real terminal in the lower half of the fullscreen terminal UI, running your `$SHELL` in the session's folder; `ctrl+x t` moves the keys between it and the input, and `/terminal close` ends it (see [Terminal pane](#terminal-pane)).
-- **Local and hosted models.** Auto-detect Ollama, LM Studio, and Phollama (`momonga models detect`), run managed local servers (such as Apple's `fm`), or connect OpenAI chat-completions, Open Responses, Anthropic, and Gemini APIs and subscriptions. Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
-- **Small-window and CodeGraph efficiency.** Core editing tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`, `Bash`) remain available even at a `4096`-token window, optional tools defer behind `LoadTools`, `CodeGraph` (`/context graph`) maps L0 symbol skeletons without full-file reads, `/inspect` (`Ctrl+X i`) shows live token and prompt-cache diffs, and `/advisor` escalates hard questions to a stronger model on demand.
-- **Built-in tools.** Includes `Bash` (plus `BashOutput` and `KillBash` for background commands), `PowerShell` on Windows, `Read`, `Write`, `Edit`, `Glob`, `Grep`, `LSP`, `ReadOutput`, `UpdatePlan`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `WebFetch`, `WebSearch`, `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `ListSessions`, `SendMessage`, `Agent` (with a built-in `general-purpose` subagent ready out of the box), `LoadTools`, `activate_skill`, 3-OS desktop Computer Use (`ComputerObserve`, `ComputerAct`, `ComputerVerify`), verification and diagnostics tools (`PolicyVerify`, `SandboxCheck`, `TraceAttest`, `SkillEvolve`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`), and dedicated Git/PR/issue tools (`GitStage`, `GitCommit`, `GitPush`, and more) that clearly declare what they modify before asking for approval. Because these verification and diagnostics capabilities are built-in tools, you can ask for them directly in natural language inside any session. See [the reference](reference.md) for the full list.
-- **Output styles and bounded polish.** Switch everyday reply density with `/style [standard|concise|explanatory] [--session] | reset` (`output.style`), or run `/polish [<file>] [--audience <reader>]` for bounded, codebase-verified revision of long responses and technical docs.
+- **Terminal UI and headless mode.** Work interactively in the terminal with slash commands (see [Interactive session](#interactive-session)), or script runs with `momonga -p` (`--output-format text|json|stream-json`).
+- **Browser Web UI.** Start directly with `momonga --webui` or hand off a live session with `/webui` (`--lan` adds a QR code for phones and tablets); see [Browser Web UI](#browser-web-ui).
+- **Terminal pane.** `/terminal` opens a real `$SHELL` in the lower half of the fullscreen UI (`ctrl+x t` switches focus; `/terminal close` ends it); see [Terminal pane](#terminal-pane).
+- **Local and hosted models.** Connect Ollama, LM Studio, Phollama, Apple's `fm`, or hosted APIs and subscriptions via `/login` and `/model`, configure `models.fallback`, and probe capabilities with `/gateway probe <model>`.
+- **Small-window and CodeGraph efficiency.** Keep `Read`, `Edit`, `Write`, `Glob`, `Grep`, and `Bash` available even in `4096`-token windows while optional tools defer behind `LoadTools`; map L0 skeletons with `/context graph` (`CodeGraph`), inspect cache diffs with `/inspect` (`Ctrl+X i`), and escalate hard questions with `/advisor`.
+- **Built-in tools.** Use tools via natural language in any session (or see [the reference](reference.md) for the full schema list):
+
+| Group | Built-in tools |
+| --- | --- |
+| Editing & search | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `LSP`, `CodeGraph`, `Bash`, `BashOutput`, `KillBash`, `PowerShell` (Windows), `WebFetch`, `WebSearch` |
+| Verification & diagnostics | `PolicyVerify`, `SandboxCheck`, `OracleCheck`, `AdvisorConsult`, `TraceAttest`, `TraceInspect`, `SkillEvolve`, `SkillInspect`, `CostInspect`, `MemoryVerify`, `McpInspect`, `SettingsManage` |
+| Memory, workflow & sessions | `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `UpdatePlan`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `ListSessions`, `SendMessage`, `SessionFork`, `WorktreeManage`, `Agent` (`general-purpose`), `LoadTools`, `activate_skill`, `JobWatch`, `ReadOutput` |
+| Desktop & Git | `ComputerObserve`, `ComputerAct`, `ComputerVerify`, `GitStage`, `GitCommit`, `GitPush` (and related PR/issue tools) |
+
+- **Output styles and bounded polish.** Switch reply density with `/style [standard|concise|explanatory] [--session] | reset`, or revise technical answers and docs with `/polish [<file>] [--audience <reader>]`.
 
 ### Safety, permissions & verification
 
-- **Permission modes.** Controls how MomongaCode handles tool calls that no explicit rule matches. In every mode, deny rules still block calls, secret locations stay protected (see [Permission rules](#permission-rules)), and workspace-deletion commands still ask unless `bypassPermissions` is active. Define rules as `Tool(specifier)` in `permissions.allow`, `permissions.ask`, and `permissions.deny` ([Configuration](#6-configuration)), switch the mode in the session with `/mode`, change the rules with `/permissions`, and resolve pending approvals from the shell with `momonga approve` (`allow_once`, `allow_always`, `reject_once`, or `reject_always`).
+- **Permission modes.** Switch modes with `/mode` and edit `Tool(specifier)` rules with `/permissions`; deny rules and secret paths hold in every mode (see [Permission rules](#permission-rules)).
 
 | Mode | Workspace edits | Commands & network | Best for |
 | --- | --- | --- | --- |
@@ -308,27 +305,29 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 | `auto` | Classifier decides | Classifier decides | Hands-off work with classifier guardrails |
 | `bypassPermissions` | Auto-allowed | Auto-allowed | Isolated sandboxes only (deny rules still hold) |
 
-- **Policy verification.** Run `/policy verify` in the session or `momonga policy verify` from the shell to have the daemon formally check your folder's rules: ensuring no allow rule bypasses a deny rule, no rule exposes secret paths, and every rule is reachable. Pass `--file <path>` (`--format auto|settings-json|opencode-json`) to verify standalone MomongaCode, Claude Code, or OpenCode policy files offline without starting the daemon or touching `~/.momonga`. It reports what is proved and what is not, and lists redundant, shadowed, or unreachable rules as non-blocking notes. The verdict is stored with the folder's rules and reused by subsequent runs until a rule changes.
-- **Evolving CodeGraph oracles.** Automatically mines and git-backtests deterministic `co_change`, `forbid_edge`, and `impact_verified` invariants into `.momonga/oracles.json` with no setup, then rolls back only the current attempt's edits when a Stage 1 rule is violated and lets the model retry up to two times. On `qwen3.5:4b`, the oracle arm reached `4/6` strict passes and `6/6` public test passes against `3/6` and `5/6` for the baseline, a static skill prompt, and graph-only context. Inspect or override rules with `/oracle`, or ask for the read-only `OracleCheck` (see [Evolving oracles](evolving-oracles.md)).
-- **Verifiable completion (shell & 3-OS GUI E2E).** Attach shell-command or declarative `gui-e2e:<spec-path>` completion conditions that MomongaCode runs itself after the model finishes—inside the sandbox on macOS and Linux and outside it on Windows, or against live desktop apps via 3-OS Computer Use (macOS Accessibility, Windows UIA, Linux X11/Wayland + AT-SPI2). A run reaches `COMPLETED` only if every required condition passes on the final workspace state; otherwise failures (including visible accessibility-tree diagnostics for GUI E2E checks) are sent back to the model to fix, and stopping again without changes ends as `STOPPED` (`conditions_unmet`). Inspect results with `/report` or `momonga report` (see [Usage](#5-usage)).
-- **Auto mode.** By default, the session's model judges approvals in `auto` mode. Choose another classifier model—or download one of the built-in local classifiers (`momonga-guard-small` or `momonga-guard-base`) on demand—with `/auto-mode` or `autoMode.classifier` in the user settings; `"inherit"` names the default explicitly. Evaluate how reliably a classifier model judges approvals with `/auto-mode check` or `momonga auto-mode`. Auto mode can only be made the start mode from user settings or CLI flags—never from project settings. See [Judging models](judging-models.md) for built-in local classifier and choice-only classifier setup.
-- **Sandbox.** `Bash` commands run inside Seatbelt on macOS and bubblewrap on Linux, with a per-command egress proxy enforcing granted hosts and TLS SNI. Run `/sandbox check` in the session (or `momonga sandbox check` `--json` from the shell) to verify kernel and proxy boundaries live on the current host without a model or daemon; on macOS and Linux it tests all five boundaries, and on Windows it checks the `PowerShell` MXC sandbox across workspace write, read denial, and network denial while marking egress proxy and Unix socket checks as `[N/A    ]` (`Bash` runs without a sandbox there). On Windows, the `PowerShell` tool runs inside the Windows sandbox MXC (Microsoft's `@microsoft/mxc-sdk` 1.1.0) when the machine can use it; `Bash` (Git Bash) runs without a sandbox and prompts before every command there. See [Windows](#windows-sandbox-and-powershell) below.
+- **Policy verification.** Run `/policy verify` (or ask with `PolicyVerify`) to prove deny precedence, secret reachability, and VIGIL/SkillGuard contracts with Z3; `--file <path>` checks external MomongaCode, Claude Code, or OpenCode files offline (see [Formal verification](verification.md)).
+- **Evolving CodeGraph oracles.** Mines and backtests zero-false-positive `co_change`, `forbid_edge`, and `impact_verified` invariants into `.momonga/oracles.json`, rolling back failing attempt edits automatically for up to two retries; manage with `/oracle` or inspect with `OracleCheck` (see [Evolving oracles](evolving-oracles.md)).
+- **Verifiable completion (shell & 3-OS GUI E2E).** Run declared shell commands or `gui-e2e:<spec-path>` desktop checks automatically after edits stop, blocking completion on failures until fixed; view results with `/report` (see [Verifiable completion](#verifiable-completion)).
+- **Auto mode.** Configure the `auto` mode classifier—or built-in offline CPU guards (`momonga-guard-small`, `momonga-guard-base`)—with `/auto-mode` and test it with `/auto-mode check` (see [Judging models](judging-models.md)).
+- **Sandbox.** Isolates commands inside Seatbelt (macOS), bubblewrap (Linux), or MXC (`PowerShell` on Windows) with a per-command egress proxy; run `/sandbox check` to test boundaries live on this host (see [Windows](#windows-sandbox-and-powershell)).
 
 ### Memory, extensions & editor integration
 
-- **Memory and rules.** Manage project/user memories with `/memory` and standing rules with `/rule` in the session, or with `momonga memory` and `momonga rule` from the shell (see [Why MomongaCode?](#2-why-momongacode)).
-- **Skills and agents.** Load `SKILL.md` skills from `.momonga/skills`, `.agents/skills`, `~/.momonga/skills`, and `~/.agents/skills`. A `general-purpose` subagent is built in. Custom agents are loaded from `.momonga/agents` directories (project and user), and a custom agent named `general-purpose` replaces the built-in one. Set `models.roles.subagent` (via `momonga models role set` with role `subagent`, or `/model` → `Model settings…` → `Models for other roles`) to run model-less subagents—including `general-purpose`—on another configured model (same or different provider), while any `model:` in an agent file (including `model: inherit`) takes precedence. Project skills load only in trusted folders. Each skill is a slash command, `/<skill> <request>`; `/skills` and `/agents` list the files, open one in your editor, or create one from a template, `/skills inspect [name]` (alias `/skill inspect`) shows skill policy contracts and narrowing notes, and `/skills evolve <name> [run-id]` (`momonga skill evolve`) distills a clean, untainted run into a least-privilege skill after proving its VIGIL and SkillGuard contracts with Z3.
-- **MCP.** Connect to MCP servers over stdio or HTTP (with OAuth). Show, add, remove and authorize servers with `/mcp` in the session, or with `momonga mcp list` and `momonga mcp login <server>` from the shell, and answer pending MCP input prompts with `momonga elicit`. A program can install servers as files, and a server can supply its headers through a helper command, tell the model how to use it, and keep its tools out of the deferred catalog (see [Integration files](#integration-files)).
-- **Hooks.** Run shell hooks on 13 events, from `PreToolUse` and `PermissionRequest` to `SessionStart` and `Notification`. A hook that exits with code `2` blocks the action on the events that can block. `/hooks` shows the hooks by event with the file each comes from, and adds, edits or removes one that `settings.json` holds. A program can install hooks as files, run them without holding the run (`async`), and wake the session from one (`asyncRewake`); see [Integration files](#integration-files).
-- **LSP.** Run language servers for trusted folders via the built-in `LSP` tool (`goToDefinition`, `findReferences`, `hover`, `documentSymbol`, `workspaceSymbol`, `goToImplementation`, `prepareCallHierarchy`, `incomingCalls`, `outgoingCalls`, `diagnostics`), using installed servers on `PATH` or custom definitions in user `settings.json` under `lsp`. In trusted folders with `lsp.enabled` and `lsp.diagnosticsOnEdit` enabled (on by default), `Edit` and `Write` also report new errors and warnings after saving a file. Inspect, restart, or stop servers with `/lsp` (`status`, `restart`, `stop`) in the session, or with `momonga lsp [status|restart|stop]` from the shell.
-- **Editor integration.** Run `momonga acp` to expose MomongaCode over stdio using the Agent Client Protocol.
+- **Memory and rules.** Manage verified memories with `/memory` and enforced standing rules with `/rule` in any session (see [Why MomongaCode?](#2-why-momongacode)).
+- **Skills and agents.** Load `SKILL.md` skills (`/<skill> <request>`) and custom agents alongside the built-in `general-purpose` subagent; manage, inspect, and Z3-verify skills with `/skills`, `/skills inspect`, `/skills evolve`, and `/agents`, or set `models.roles.subagent` in `/model` → `Model settings…`.
+- **MCP.** Connect stdio or HTTP/OAuth MCP servers, inspect or reap idle/over-memory processes, and manage declarations with `/mcp` or `~/.momonga/mcp/` (see [Integration files](#integration-files)).
+- **Hooks.** Run awaited, `async`, or `asyncRewake` hooks on 13 lifecycle events (exit code `2` blocks); inspect and edit them with `/hooks` or `~/.momonga/hooks/` (see [Integration files](#integration-files)).
+- **LSP.** Use built-in `LSP` navigation and automatic post-edit diagnostics in trusted folders; manage servers with `/lsp [status|restart|stop]`.
+- **Editor integration.** Expose MomongaCode to editors over stdio via the Agent Client Protocol with `momonga acp`.
 
 ### Observability, delegation & reliability
 
-- **Observability.** Inspect model and tool spans with `/trace` or `momonga trace`, review token spend with `/cost` or `momonga cost`, or export traces to an OTLP endpoint via `telemetry.otlp`.
-- **Background jobs and runs.** Monitor active work with `/status` and `/jobs` in the session, or with `momonga status`, `momonga jobs`, `momonga attach`, and `momonga cancel` from the shell.
-- **Delegated work.** Hand off bounded runs using named mandates via `momonga -p --mandate <name>` or `/delegate <mandate> <request>` in the interactive UI (see [Usage](#5-usage)).
-- **Measured reliability.** Track completion and failure rates with `/reliability` or `momonga reliability`, run reproducible bench suites with `momonga eval bench <folder>`, and audit past approval decisions with `momonga permissions review` (see [Usage](#5-usage)).
+- **Observability.** Inspect spans and PoEM execution ledgers with `/trace` and `/trace verify`, track token and cache spend with `/cost --breakdown`, or export via `telemetry.otlp`.
+- **Background runs.** Monitor active runs, subagents, and background processes with `/status`, `/jobs`, and `/jobs watch <id>`.
+- **Delegated work.** Hand off bounded work under named mandates with `/delegate <mandate> <request>`, or `momonga -p --mandate <name>` in scripts (see [Delegated work](#delegated-work)).
+- **Measured reliability.** Track completion and recovery rates with `/reliability`, run reproducible suites with `momonga eval bench <folder>`, and audit past approvals with `momonga permissions review` (see [Usage](#5-usage)).
+
+Most slash commands also have non-interactive shell equivalents for scripts and CI; see [Command line](#command-line) and [the reference](reference.md).
 
 ## 5. Usage
 
@@ -336,9 +335,17 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 
 `momonga` with no prompt opens the interactive session, where most work happens. Type a request and press Enter; a line that starts with `/` runs a command of the session. Typing `/` lists the commands that match what you have typed, and `/help` lists every command with the keys.
 
-After a turn ends normally, MomongaCode asks the session's model for the line you are likely to type next and shows it as dim text in the empty input. Press Right or Tab to put it into the input, where you can edit it and send it with Enter. Typing something else hides it, and Esc on the empty input hides it until the next one. The request reuses the turn's own request, so it is one more model request per turn; `/cost --breakdown` lists it as `suggestion`. No suggestion is requested in `plan` mode, after a turn that failed or was cancelled, or on a billed server when the turn's last response reported no cache read. Turn it off on the `Prompt suggestions` row of `/config` (`tui.promptSuggestions: false`); `/keybindings` changes the keys.
+**Prompt suggestions:**
 
-Select text in the input with the mouse (drag, double click for a word, triple click for a line) or with Shift and the arrow keys, Home or End; the selection is copied on release when copy on select is on (`/tui copy-on-select on|off`). On macOS `Cmd+A` selects all of the input, `Cmd+C` copies the selection, `Cmd+X` cuts it and `Cmd+V` pastes, and `Ctrl+A` still moves to the line start; the terminal has to pass `Cmd+A`, `Cmd+C` and `Cmd+X` on to MomongaCode (most do not by default), and a paste with `Cmd+V` always works. On other systems `Ctrl+A` selects all, `Ctrl+C` copies a selection while no run is working (it keeps its other meaning otherwise), `Ctrl+X` cuts a selection, and `Ctrl+V` pastes. Image pasting and attachments are enabled by default unless a model is declared or reported as text-only. Typing, Backspace, Delete or a paste replaces the selection, and Esc clears it. A value hidden on the screen, such as an API key, can be selected and replaced but is never copied or cut. `/keybindings` changes the keys.
+- After a turn ends normally, MomongaCode predicts your likely next line and shows it as dim ghost text in the empty input. Press Right or Tab to accept it into the input, type to replace it, or press Esc to hide it.
+- Suggestions reuse the turn's prompt prefix (shown as `suggestion` in `/cost --breakdown`), and are skipped in `plan` mode, after failed or cancelled turns, or on billed servers with zero cache reads.
+- Toggle in `/config` (`Prompt suggestions`, `tui.promptSuggestions: false`) or remap keys in `/keybindings`.
+
+**Selection and clipboard:**
+
+- Select text with the mouse (drag, double-click a word, triple-click a line) or Shift + arrow keys, Home, or End; copy on release is controlled by `/tui copy-on-select on|off`.
+- **macOS:** `Cmd+A` selects all, `Cmd+C` copies, `Cmd+X` cuts, `Cmd+V` pastes, and `Ctrl+A` moves to the line start (provided your terminal forwards `Cmd+A/C/X`; `Cmd+V` always works). **Other OSes:** `Ctrl+A` selects all, `Ctrl+C` copies when idle, `Ctrl+X` cuts, and `Ctrl+V` pastes.
+- Image paste and attachments work by default unless the active model is text-only. Masked values (such as API keys) can be replaced by selection, never copied or cut. `/keybindings` changes the keys.
 
 The commands you will use most:
 
@@ -361,7 +368,7 @@ The commands you will use most:
 | Command | What it does |
 | --- | --- |
 | `/login [provider]` | Connect a model: sign in to a subscription or add an API key. |
-| `/model [model] [effort] [--start]` | Choose the model from a list, or switch to another; `--start` also makes new sessions start with it. Clicking the model name at the bottom right of the input card opens a two-pane drop-up with `+ Add a model` at the top followed by signed-in subscriptions, API-key providers, and running local servers on the left; hovering, clicking, or moving across `+ Add a model` shows ways to add a model (including `Sign in with a subscription`, searching for or typing a local server address, API-key services, and server programs) on the right, and choosing one switches to the added model and saves `models.start`. Hovering, clicking, or moving across a provider shows all available models for that provider on the right (including models not yet saved to settings, which are added automatically when chosen) and saves `models.start`. Models no longer listed by a responding server are omitted from that server's list and marked `not on server` (unavailable). Long model and provider names are middle-truncated (`…`), and hovering or navigating to a truncated row (or hovering a truncated model name below the input box) displays its full name in a tooltip above the menu. |
+| `/model [model] [effort] [--start]` | Open the two-pane model picker (or click the model name at the bottom right of the input card) to switch models or connect a subscription, API-key service, or local server via `+ Add a model`; `--start` also makes new sessions start with it. |
 | `/effort` | Choose the reasoning effort of the model. Clicking the effort label at the bottom right of the input card opens a drop-up menu that applies it to the session and saves the model default. |
 | `/mode [mode] [--start]` | Choose the permission mode (`manual`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`). Clicking the mode label at the bottom left of the input card opens a drop-up menu for the current session; `--start` also makes new sessions start in that mode. |
 | `/plan [request]` | Switch to `plan` mode (read-only exploration and planning), or switch to `plan` mode and send a request right away. |
@@ -485,7 +492,7 @@ The `momonga` subcommands work from the shell without the terminal UI, for scrip
 
 ### Delegated work
 
-- **Mandates.** A mandate is a named grant in your user settings under `mandates` (never read from project settings). It specifies extra permission rules (`allow`, `ask`, `deny`), completion conditions (`until`, `require`), and hard budgets (`steps`, `tokens`, `costUsd`, `timeMs`, `retries`). Start a mandated run with `momonga -p --mandate <name> "<request>"` or `/delegate <mandate> <request>`. When a run is created, the daemon verifies the combined folder and mandate rules and refuses the run if any allow rule circumvents a deny rule. Calls requiring approval pause only that call while independent work continues; `onQuiescent` controls whether the run waits for approval (`wait`) or finishes with a report (`report`).
+- **Mandates.** A mandate is a named grant in your user settings under `mandates` (never read from project settings). It specifies extra permission rules (`allow`, `ask`, `deny`), completion conditions (`until`, `require`), and hard budgets (`steps`, `tokens`, `costUsd`, `timeMs`, `retries`). Start a mandated run in a session with `/delegate <mandate> <request>` (or `momonga -p --mandate <name> "<request>"` from the shell). When a run is created, the daemon verifies the combined folder and mandate rules and refuses the run if any allow rule circumvents a deny rule. Calls requiring approval pause only that call while independent work continues; `onQuiescent` controls whether the run waits for approval (`wait`) or finishes with a report (`report`).
 - **Forges and Git operations.** Remote Git, pull request, and issue tools (`GitPush`, `GitFetch`, and PR/issue tools) only talk to forges explicitly declared under `forges` (each defining `id`, `descriptor`, `hosts`, `apiBaseUrl`, and `credential.env` or `credential.secret`). SSH remotes on a declared forge are routed over that forge's HTTPS URL using its credential, and undeclared remotes are refused with instructions on what to add. Git processes started for these tools never load hooks, credential helpers, or proxy programs from the repository.
 - **Issue automation.** Run `momonga -p --issue <address> --mandate <name>` to resolve a single issue on a declared forge, open a closing pull request, and post a comment on the issue. For continuous polling, configure `issues.watch` in user settings: every 5 minutes, MomongaCode checks each declared forge for open issues matching the entry's `labels` and `authorAssociation` filters and starts one run per new issue in its `folder` under its `mandate`. Entries with neither filter match nothing, and pull requests are never picked up.
 - **Run budgets.** Every run is bounded. Without a custom budget, runs stop at 50 steps or 1,000,000 tokens. Set a spend budget with `--max-cost-usd <usd>` on `momonga -p` or `limits.maxCostUsd` in user settings to halt before any model call that would exceed the limit; mandates enforce their own budgets.
@@ -518,7 +525,7 @@ Authority-changing actions (`/permissions`, `/trust`, `/config`, `/login`, `/hoo
 | `/reliability`, `momonga reliability` | Summarize run outcomes over a period (completed, recovered, repeated work, human interventions, budget hits, time, and cost) grouped by model, mode, agent, origin, or period (`--json`, `--out <file>`). |
 | `/skills inspect`, `momonga skill inspect` | Inspect discovered skills, declarative `policy:` contracts, `security.vigil` / `security.skillGuard` settings, and monotonic narrowing notes of the current folder (`[name]`, `--json`). |
 | `/skills evolve`, `momonga skill evolve` | Distill a completed, untainted run with a clean execution ledger into a least-privilege `SKILL.md` after proving its VIGIL and SkillGuard contracts with Z3 (`<name> [run-id]`, `--dry-run`, `--user`, `--json`). |
-| `/trace attest-pr`, `momonga trace attest-pr` | Sign an Ed25519 Proof-Carrying PR bundle binding git HEAD, diff SHA-256, PoEM execution ledger, post-mutation verified checks, Z3 8-property policy verdict, taint provenance, and Sovereign Split-Execution receipts (`--out <file>`, `--markdown`, `--json`); verify offline in `<100ms` with `momonga trace verify-pr <file> --check-git --require-checks --require-z3 --require-untainted` (or `/trace attest` and `/trace verify-attestation` for ledger-only attestations). |
+| `/trace attest-pr`, `momonga trace attest-pr` | Sign an Ed25519 Proof-Carrying PR bundle binding git HEAD, diff SHA-256, PoEM execution ledger, post-mutation verified checks, Z3 8-property policy verdict, taint provenance, and Sovereign Split-Execution receipts (`--out <file>`, `--markdown`, `--json`); verify offline in `<100ms` with `/trace verify-pr <file> --check-git --require-checks --require-z3 --require-untainted` (or `momonga trace verify-pr` in CI; use `/trace attest` and `/trace verify-attestation` for ledger-only attestations). |
 | `/computer-use verify`, `momonga computer-use verify` | Run a declarative 3-OS GUI E2E verification spec against a live desktop app (`<spec-path>`, `--enable`, `--json`), recording accessibility assertions and screenshot SHA-256 digests. |
 | `/sandbox check`, `momonga sandbox check` | Run live OS sandbox and egress-proxy boundary checks on this host (`--json`). |
 | `momonga eval bench <folder>` | Execute every bench case in `<folder>` against one model in fresh repo copies and score each with its oracle. Compare reports with `momonga eval compare <baseline> <candidate> --gate reliability`. |
@@ -542,21 +549,25 @@ Completion conditions are fixed when a run starts and come from the union of thr
 
 **Inspecting reports and folder checks:**
 - The interactive session, `--print`, and ACP show each check as it runs and name any unmet conditions when the run ends.
-- Use `momonga report [run-id]` (or `/report` interactively) to view every condition's status and exit code, what was not run and why, modified files, residual risk facts, and matching commands the model ran on its own (informational).
+- Run `/report [run-id]` interactively (or `momonga report [run-id]` from the shell) to view every condition's status and exit code, what was not run and why, modified files, residual risk facts, and matching commands the model ran on its own (informational).
 - When you start an interactive session in a trusted folder that defines a test command (a `test` script in `package.json`, or a `test` rule in a `Makefile` or `justfile`), MomongaCode proposes it once as the folder's standing check and saves your choice under `projectChecks` in user settings. View or update it anytime with `/init`, `/config`, `/project-check`, or `momonga project-check show`, `set <command>`, and `clear`.
 
 > **Breaking change for folders using `verification.commands`:** Previously, `verification.commands` only told memory which commands counted as verification. They are now enforced completion conditions: after the model stops, MomongaCode runs them on the final workspace state, ends the run as `STOPPED` (`conditions_unmet`) with a non-zero exit code on `momonga -p` if any command fails, and allows a run to propose memories or repository facts only when it declared at least one condition and all of them passed (a passing command the model ran itself no longer counts).
 
 ### Session rewind, branching, worktrees, advisor, MCP bounds, and background job watching
 
-- **Selective rewind (`/undo`):** Run `/undo [turns]` (`--scope both|files|messages`, `--dry-run`, or `momonga undo`) to rewind recent turns and selectively reverse recorded workspace file hunks while skipping any file edited after the run completed and preserving the append-only PoEM execution ledger. Rewinding is strictly person-only so a model cannot erase its own audit trail.
-- **Session branching (`/fork` and `SessionFork`):** Run `/fork` (`--from-run <run-id>`, `--keep-turns <n>`, `--no-summary`, `--stay`, `--dry-run`, or `momonga fork`) to branch from an earlier turn into a new session carrying a condensed branch summary of dropped exploratory turns. Previewing with `SessionFork` (`dryRun: true`) is auto-allowed; creating a branched session requires human approval.
-- **Parallel isolated worktrees (`/worktree`, `/delegate --worktree`, `WorktreeManage`, and `Agent` `isolation: "worktree"`):** Inspect, create, remove, or prune git worktrees under `.momonga/worktrees/` with `/worktree` (or `momonga worktree`), rolling up dirty state, live sessions, and open forge pull requests. Delegate mandated work into a fresh worktree with `/delegate --worktree <mandate> <prompt>`, or let `Agent` spawn isolated subagents (`isolation: "worktree"`, gated by human approval).
-- **MCP memory and idle bounds (`/mcp status`, `/mcp reap`, and `McpInspect`):** Configure `mcp.maxMemoryMb` and `mcp.idleReapMs` in user settings (or `/config`), inspect live process resident memory and idle timers with `/mcp status` (`momonga mcp status` or `McpInspect`), and reap idle or over-budget MCP connections with `/mcp reap` (`momonga mcp reap`, gated by human approval when invoked via `McpInspect`).
-- **Hierarchical code graph (`/context graph` and `CodeGraph`):** Build a deterministic L0 symbol and import skeleton with per-symbol signature/body SHA-256 hashes, optional active LSP enrichment (`--lsp`), pre-edit reverse-importer blast-radius queries (`importersOf`) and dependency edges (`includeEdges`), and symbol-level delta invalidation against `git HEAD` (`--since-head`) via `/context graph` (`momonga context graph` or `CodeGraph`).
-- **Evolving CodeGraph oracles (`/oracle` and `OracleCheck`):** Automatically warm up `.momonga/oracles.json` from up to 30 recent git commits, backtest candidates (`co_change`, `forbid_edge`, `impact_verified`) to promote only zero-false-positive rules, enforce Stage 1 checks before completion verification (rolling back only the run's edits on violation for up to 2 clean retries), and inspect, evolve, override, or restore rules via `/oracle [evolve|check|override|restore]` (or read-only `OracleCheck`). See [Evolving oracles](evolving-oracles.md) for the verified `qwen3.5:4b` eval results.
-- **Advisor consultation & Sovereign Split-Execution (`/advisor` and `AdvisorConsult`):** Consult `models.roles.analysis` without handing over tool execution via `/advisor [--from-stall] [--sovereign] [--dry-run] [--file <path>] [question]` (`momonga advisor` or the read-only `AdvisorConsult` tool). With `--from-stall` (`fromStall: true`), MomongaCode automatically packages compressed failure outputs, stall notices, touched files, and L0 outlines from the active run (requiring `models.roles.analysis` unless `--dry-run` is set). With `--sovereign` (`sovereign: true`), comments and literals are redacted, private symbols are alpha-renamed, Z3 proves QF_SLIA non-interference before outbound transmission, and advice is rehydrated locally (`--dry-run` or `dryRun: true` proves Z3 non-interference and previews the declassified payload offline without calling a model).
-- **Event-driven background job watching (`/jobs watch` and `JobWatch`):** Wait on a running background job until an output line matches a regex or the job exits via `/jobs watch <job-id>` (`momonga jobs watch` or the built-in `JobWatch` tool) without advancing the `BashOutput` read offset.
+| Capability | Slash command & AI tool | Summary |
+| --- | --- | --- |
+| **Selective rewind** | `/undo [turns]`, person-only | Rewinds recent turns and reverses recorded workspace file hunks (`--scope both\|files\|messages`, `--dry-run`) while skipping files edited externally and preserving the append-only PoEM ledger. |
+| **Session branching** | `/fork`, `SessionFork` | Branches an earlier turn into a new session (`--from-run`, `--keep-turns`, `--no-summary`, `--stay`, `--dry-run`) with a condensed branch summary; `dryRun: true` previews automatically while creating a branch requires approval. |
+| **Isolated worktrees** | `/worktree`, `/delegate --worktree`, `WorktreeManage`, `Agent` | Manages git worktrees under `.momonga/worktrees/` showing dirty state, live sessions, and forge PRs, or runs mandated/subagent work inside an isolated worktree (creation requires approval). |
+| **MCP bounds** | `/mcp status`, `/mcp reap`, `McpInspect` | Sets `mcp.maxMemoryMb` and `mcp.idleReapMs` in user settings (or `/config`), inspects live process RSS and idle timers, and reaps over-budget or idle servers (reaping via AI tool requires approval). |
+| **Code graph** | `/context graph`, `CodeGraph` | Builds a deterministic L0 symbol and import skeleton with SHA-256 hashes, optional active LSP enrichment (`--lsp`), reverse-importer queries (`importersOf`), and deltas since `git HEAD` (`--since-head`). |
+| **Evolving oracles** | `/oracle [evolve\|check\|override\|restore]`, `OracleCheck` | Mines and backtests zero-false-positive rules from up to 30 commits into `.momonga/oracles.json`, enforcing Stage 1 checks with clean attempt rollbacks for up to 2 retries (see [Evolving oracles](evolving-oracles.md)). |
+| **Advisor & Sovereign Split** | `/advisor [--from-stall] [--sovereign]`, `AdvisorConsult` | Consults `models.roles.analysis` without handing over tool execution; `--sovereign` redacts comments and literals, renames private symbols, proves Z3 QF_SLIA non-interference offline, and rehydrates locally (`--dry-run` previews without calling a model). |
+| **Process watching** | `/jobs watch <id>`, `JobWatch` | Waits on a running background process until its output matches a regex or it exits, without advancing `BashOutput`'s read offset. |
+
+See [the reference](reference.md) for the non-interactive shell equivalents.
 
 ### Natural-language prompt recipes
 
@@ -941,10 +952,10 @@ Example configuration:
 **Routing, capabilities, and management:**
 - `models.start` picks the default model for new sessions (otherwise the first configured model is used).
 - `models.fallback` lists models to try in order when the active model cannot answer. Switching between metered and local billing during fallback is allowed only if permitted by `models.billingChanges`; otherwise MomongaCode shows a warning.
-- Set `capabilities` to accurate values for your model, or let `momonga gateway probe <model>` measure and save them.
+- Set `capabilities` to accurate values for your model, or run `/gateway probe <model>` (or `momonga gateway probe <model>` from the shell) to measure and save them.
 - A `managed` connection specifies `server`—either the built-in `fm` or a program defined under `models.servers`.
 - Additional keys under `models` include `roles` (override models for `compaction`, `reflection`, `analysis`, or `subagent`), `dialects`, `headersTimeoutMs`, and `idleTimeoutMs`. Individual connections also accept `billing`, `maxConcurrency`, and `admissionTimeoutMs`.
-- You can manage all of these without hand-editing JSON using `momonga models add`, `remove`, `start`, `fallback`, `billing`, `role`, and `set`, or `/model` → `Model settings…` in an interactive session.
+- You can manage all of these without hand-editing JSON using `/model` → `Model settings…` (or `/config` → `Models`) in an interactive session, or from the shell with `momonga models add`, `remove`, `start`, `fallback`, `billing`, `role`, and `set`.
 
 **Double-send risk and idempotency.** A model request can be sent twice—for example, after a crash of the gateway or runtime, or when a server fails or drops the connection before its answer starts—meaning a provider may run and bill it twice. Every resend is recorded as `retry_of`: the usage record includes `retry_of_seq` and the trace span carries `momonga.retry_of` pointing to the first send. If your server supports idempotency keys, set `idempotencyKeyHeader` on its connection (e.g., `"idempotencyKeyHeader": "Idempotency-Key"`) so MomongaCode sends the same key on the initial request and all resends, ensuring the server answers and bills it once. Without that setting, no header is sent. See [the threat model](threat-model.md) for full details.
 
@@ -958,7 +969,7 @@ Example configuration:
 
 **Important caveat on `Bash(...)` rules:**
 - Like Claude Code, `Bash(...)` allow rules match command text literally without inspecting what flags do. An allow rule therefore also permits options that execute arbitrary subprograms—for example, `npm test --script-shell=<program>` under `Bash(npm test:*)`, `find . -exec <program> {} \;` under `Bash(find:*)`, or `git -c core.pager=<program> log` under `Bash(git:*)`.
-- Only allow programs whose full flag set you trust. Pairing a broad allow with a narrower deny works as expected (e.g., allowing `Bash(git:*)` while denying `Bash(git push:*)`). Run `momonga policy verify` to spot redundant, shadowed, or unreachable rules (reported as non-blocking notes).
+- Only allow programs whose full flag set you trust. Pairing a broad allow with a narrower deny works as expected (e.g., allowing `Bash(git:*)` while denying `Bash(git push:*)`). Run `/policy verify` (or `momonga policy verify` from the shell) to spot redundant, shadowed, or unreachable rules (reported as non-blocking notes).
 - Similarly, a `Bash(...)` deny rule (such as `Bash(rm:*)`) checks only the top-level command text and cannot stop an allowed command from launching another program via a flag.
 
 **Sandbox and network controls:**

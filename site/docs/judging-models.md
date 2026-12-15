@@ -7,15 +7,19 @@ Choice-only judging models use the `system-one` adapter—such as TypeSafe Jev o
 - **`autoMode.classifier`.** Judges tool calls that no explicit permission rule matches when the permission mode is `auto`. If the judging model refuses or fails to answer, MomongaCode falls back to asking you for approval.
 - **`memory.autoReviewModel`.** Reviews proposed memories one at a time when `memory.autoReview` is `true` in a trusted folder. It keeps a memory only when it judges it safe with high confidence; any other answer, refusal, or failure leaves the memory waiting for you and never rejects it.
 
-A `system-one` connection requires `baseUrl` and `capabilities.contextWindow` for each model entry. It does not accept `maxOutputTokens` or `capabilities.toolCalling`, and MomongaCode skips discovery `GET` checks (`momonga models check`) and capability probing (`momonga gateway probe`) on `system-one` servers.
+A `system-one` connection requires `baseUrl` and `capabilities.contextWindow` for each model entry. It does not accept `maxOutputTokens` or `capabilities.toolCalling`, and MomongaCode skips discovery `GET` checks and capability probing (`/gateway probe`) on `system-one` servers.
 
 ## Setting up TypeSafe Jev on OpenRouter
 
 ### 1. Store your API key
 
-API keys are always referenced, never stored directly in `settings.json`. To store your OpenRouter key in the OS secret store under a name of your choice:
+API keys are always referenced, never stored directly in `settings.json`. Store your OpenRouter key in the OS secret store under a name of your choice:
 
 ```sh
+# Inside momonga:
+/secret set openrouter-api-key
+
+# Or from the shell:
 momonga secret set openrouter-api-key
 ```
 
@@ -74,9 +78,15 @@ Add a `system-one` entry to `models.connections` alongside your main coding mode
 - **Using an environment variable instead of the secret store.** Replace `"apiKeySecret": "openrouter-api-key"` with `"apiKeyEnv": "OPENROUTER_API_KEY"`.
 - **Optional `pricing` entry.** If the server response does not include a cost field, adding an entry under `pricing` matching the connection's `provider` and model `id` lets `/cost` and spend budgets calculate usage cost.
 
-## Managing judging models from the CLI and terminal UI
+## Managing judging models
 
-From the shell:
+In an interactive session:
+
+- Judging models do not appear in the session `/model` picker. Open `/model` and choose `Model settings…` (or open `Models` inside `/config`) to inspect or edit judging roles.
+- Run `/auto-mode` to inspect or change the `auto` mode classifier.
+- Run `/memory auto on` to enable memory auto review, `/memory auto model` to choose `memory.autoReviewModel`, and `/memory auto` to inspect the current state.
+
+For non-interactive shell setup:
 
 ```sh
 momonga models role list
@@ -85,12 +95,6 @@ momonga models role clear <role> --yes
 ```
 
 Pass `classifier` as `<role>` and `openrouter-system-one/typesafe/jev-1.14` as `<model>`.
-
-In an interactive session:
-
-- Judging models do not appear in the session `/model` picker. Open `/model` and choose `Model settings…` (or open `Models` inside `/config`) to inspect or edit judging roles.
-- Run `/auto-mode` to inspect or change the `auto` mode classifier.
-- Run `/memory auto on` to enable memory auto review, `/memory auto model` to choose `memory.autoReviewModel`, and `/memory auto` to inspect the current state.
 
 ## Built-in local classifiers (`local-guard`)
 
@@ -104,28 +108,31 @@ MomongaCode also ships four built-in local guard models—two for `auto` mode ap
 
 ## Verifying the setup
 
-Check that the model is registered with its declared context window:
+Inside `momonga`:
+
+```sh
+# Inspect registered models and open Model settings…
+/model
+
+# Check the auto-mode classifier and inspect its status
+/auto-mode check openrouter-system-one/typesafe/jev-1.14
+/auto-mode
+
+# Switch to auto mode and send a prompt in your session
+/mode auto
+
+# Inspect pending or auto-reviewed memories (trusted folders)
+/memory review
+/memory show <id>
+```
+
+From the shell (for scripts and CI):
 
 ```sh
 momonga models
-```
-
-Run the built-in `auto` mode check against your classifier and view stored results:
-
-```sh
 momonga auto-mode check openrouter-system-one/typesafe/jev-1.14
 momonga auto-mode status
-```
-
-Run a quick headless prompt in `auto` mode:
-
-```sh
 momonga -p "list the files in this folder" --permission-mode auto
-```
-
-In a trusted folder with `memory.autoReview` enabled, inspect memories waiting for or reviewed by the judging model with:
-
-```sh
 momonga memory review
 momonga memory show <id>
 ```
