@@ -77,7 +77,16 @@ describe('Embedded Web UI assets', () => {
     expect(WEBUI_JS).toContain('model-dropdown');
     expect(WEBUI_JS).toContain('model-dropdown-panes');
     expect(WEBUI_JS).toContain('sidebar-version');
+    expect(WEBUI_JS).toContain('sidebar-middle');
+    expect(WEBUI_JS).toContain('sidebar-agents-list');
+    expect(WEBUI_JS).toContain('sidebar-tools-toggle');
+    expect(WEBUI_JS).toContain('sidebar-tools-list');
     expect(WEBUI_CSS).toContain('momonga-tail-wag');
+    expect(WEBUI_CSS).toContain('.sidebar-middle');
+    expect(WEBUI_CSS).toContain('.sidebar-agents');
+    expect(WEBUI_CSS).toContain('max-height:50%');
+    expect(WEBUI_CSS).toContain('.sidebar-agents-list');
+    expect(WEBUI_CSS).toContain('.sidebar-tools-list');
     expect(WEBUI_JS).not.toContain('id="attach-img-btn"');
   });
 });

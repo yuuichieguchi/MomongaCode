@@ -42,7 +42,7 @@ const BRAND_SVG = `
 const QR_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="4.5" height="4.5" rx="0.8"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="0.8"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="0.8"/><path d="M10 10h1.5v1.5H10zM12.5 10H14v2.5h-1.5zM10 12.5h2V14h-2zM13.2 13.2h.8v.8h-.8z" fill="currentColor" stroke="none"/></svg>`;
 const MORE_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>`;
 
-const FOOTER_NAV: readonly { readonly id: WebUiPanel; readonly label: string; readonly icon: string }[] = [
+const TOOLS_NAV: readonly { readonly id: WebUiPanel; readonly label: string; readonly icon: string }[] = [
   {
     id: 'inspect',
     label: 'Inspect',
@@ -73,12 +73,13 @@ const FOOTER_NAV: readonly { readonly id: WebUiPanel; readonly label: string; re
     label: 'Terminal',
     icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M4.5 6l2.5 2-2.5 2M8.2 10.5h3.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   },
-  {
-    id: 'settings',
-    label: 'Settings',
-    icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1" stroke-linecap="round"/></svg>`,
-  },
 ];
+
+const SETTINGS_NAV_ITEM: { readonly id: WebUiPanel; readonly label: string; readonly icon: string } = {
+  id: 'settings',
+  label: 'Settings',
+  icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1" stroke-linecap="round"/></svg>`,
+};
 
 const readStoredTheme = (): ThemeId => {
   try {
@@ -152,6 +153,7 @@ const bootstrap = async (): Promise<void> => {
   let terminalCtrl: TerminalController | undefined;
   let unsubscribeSse: (() => void) | undefined;
   let moreMenuOpen = false;
+  let toolsExpanded = false;
 
   appEl.innerHTML = `
     <div class="app-shell" id="app-shell">
@@ -194,8 +196,10 @@ const bootstrap = async (): Promise<void> => {
           <span id="sidebar-sessions-title">Sessions</span>
         </div>
         <input id="session-search" class="session-search" type="search" placeholder="Search sessions…" />
-        <div class="sessions-list" id="sessions-list"></div>
-        <div class="sidebar-agents" id="sidebar-agents"></div>
+        <div class="sidebar-middle">
+          <div class="sessions-list" id="sessions-list"></div>
+          <div class="sidebar-agents" id="sidebar-agents"></div>
+        </div>
         <nav class="sidebar-footer" id="sidebar-nav" aria-label="Workspace tools"></nav>
         <div class="sidebar-version mono" id="sidebar-version"></div>
       </aside>
@@ -252,10 +256,22 @@ const bootstrap = async (): Promise<void> => {
   backdropEl.addEventListener('click', closeSidebarMobile);
 
   const renderNav = (): void => {
-    navEl.innerHTML = FOOTER_NAV.map(
+    const activeTool = TOOLS_NAV.find((item) => item.id === activePanel);
+    const toolButtons = TOOLS_NAV.map(
       (item) =>
         `<button type="button" class="nav-btn${item.id === activePanel ? ' active' : ''}" data-panel="${item.id}">${item.icon}<span>${escapeHtml(item.label)}</span></button>`,
     ).join('');
+    navEl.innerHTML = `
+      <button type="button" class="nav-btn sidebar-tools-toggle${!toolsExpanded && activeTool !== undefined ? ' active' : ''}" id="sidebar-tools-toggle" aria-expanded="${toolsExpanded ? 'true' : 'false'}">
+        <span class="sidebar-tools-chevron">${toolsExpanded ? '▾' : '▸'}</span>
+        <span>Tools</span>
+        ${!toolsExpanded && activeTool !== undefined ? `<span class="sidebar-tools-active-hint">${escapeHtml(activeTool.label)}</span>` : ''}
+      </button>
+      <div class="sidebar-tools-list${toolsExpanded ? '' : ' hidden'}" id="sidebar-tools-list">
+        ${toolButtons}
+      </div>
+      <button type="button" class="nav-btn${SETTINGS_NAV_ITEM.id === activePanel ? ' active' : ''}" data-panel="${SETTINGS_NAV_ITEM.id}">${SETTINGS_NAV_ITEM.icon}<span>${escapeHtml(SETTINGS_NAV_ITEM.label)}</span></button>
+    `;
   };
 
   const renderSessions = (): void => {
@@ -344,13 +360,18 @@ const bootstrap = async (): Promise<void> => {
     sessionsTitleEl.textContent = `Sessions in ${folderNameOf(snapshot.cwd)}`;
     sidebarVersionEl.textContent = `v${snapshot.version}`;
     const agentRows = [
-      `<div class="agent-row active">◆ main</div>`,
+      `<div class="agent-row active"><span class="agent-row-name">◆ main</span></div>`,
       ...snapshot.subagents.map(
         (sub) =>
-          `<div class="agent-row${sub.awaitingApproval ? ' waiting' : ''}">${escapeHtml(sub.agent)}${sub.awaitingApproval ? ' <span class="badge badge-awaiting">wait</span>' : ''}</div>`,
+          `<div class="agent-row${sub.awaitingApproval ? ' waiting' : ''}" title="${escapeHtml(sub.title ?? sub.agent)}"><span class="agent-row-name">◇ ${escapeHtml(sub.agent)}</span>${sub.awaitingApproval ? '<span class="badge badge-awaiting">wait</span>' : ''}</div>`,
       ),
     ];
-    agentsListEl.innerHTML = `<div class="sidebar-agents-title">Agents</div>${agentRows.join('')}`;
+    const countBadge =
+      snapshot.subagents.length > 0 ? `<span class="sidebar-agents-count">${snapshot.subagents.length + 1}</span>` : '';
+    agentsListEl.innerHTML = `
+      <div class="sidebar-agents-title"><span>Agents</span>${countBadge}</div>
+      <div class="sidebar-agents-list">${agentRows.join('')}</div>
+    `;
   };
 
   const renderTopbarFromSnapshot = (): void => {
@@ -558,7 +579,13 @@ const bootstrap = async (): Promise<void> => {
   });
 
   navEl.addEventListener('click', (ev) => {
-    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.nav-btn');
+    const toggleBtn = (ev.target as HTMLElement).closest<HTMLButtonElement>('#sidebar-tools-toggle');
+    if (toggleBtn !== null) {
+      toolsExpanded = !toolsExpanded;
+      renderNav();
+      return;
+    }
+    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.nav-btn[data-panel]');
     if (btn === null) return;
     switchPanel(btn.dataset['panel'] as WebUiPanel);
   });
