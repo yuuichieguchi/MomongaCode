@@ -63,7 +63,7 @@ export type ProjectMandateState = {
 };
 
 export type DiffLine = { readonly kind: 'context' | 'add' | 'remove'; readonly text: string };
-export type DiffHunk = { readonly oldStart: number; readonly newStart: number; readonly lines: readonly DiffLine[] };
+export type DiffHunk = { readonly oldStart: number; readonly newStart: number; readonly lines: readonly (string | DiffLine)[] };
 export type AppliedDiff = { readonly path?: string; readonly hunks?: readonly DiffHunk[] };
 
 export type TranscriptEntry =

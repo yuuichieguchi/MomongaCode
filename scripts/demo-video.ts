@@ -77,10 +77,14 @@ export const runDemoVideo = async (argv: readonly string[], deps: DemoVideoDeps)
   deps.out(`[demo:video] recording ${label} (${plan.scenes.length} scenes, lang=${plan.lang})...\n`);
   const recording = await deps.record(deps.repoRoot, plan);
   deps.out(`[demo:video] rendering 1920x1080 MP4 and ${plan.gif.width}x${plan.gif.height} GIF...\n`);
-  const rendered = await deps.render(plan, recording, deps.repoRoot, deps.env);
-  deps.out(`[demo:video] wrote ${rendered.mp4Path}\n[demo:video] wrote ${rendered.gifPath}\n`);
-  if (plan.updateReadmeGif) {
-    deps.out(`[demo:video] updated ${path.join(deps.repoRoot, 'docs', 'assets', 'momongacode-demo.gif')}\n`);
+  try {
+    const rendered = await deps.render(plan, recording, deps.repoRoot, deps.env);
+    deps.out(`[demo:video] wrote ${rendered.mp4Path}\n[demo:video] wrote ${rendered.gifPath}\n`);
+    if (plan.updateReadmeGif) {
+      deps.out(`[demo:video] updated ${path.join(deps.repoRoot, 'docs', 'assets', 'momongacode-demo.gif')}\n`);
+    }
+  } finally {
+    recording.cleanup?.();
   }
   return EXIT_DEMO_OK;
 };

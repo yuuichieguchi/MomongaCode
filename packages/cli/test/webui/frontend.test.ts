@@ -150,6 +150,23 @@ describe('Embedded Web UI assets', () => {
     expect(WEBUI_CSS).toContain('max-height:50%');
     expect(WEBUI_CSS).toContain('.sidebar-agents-list');
     expect(WEBUI_CSS).toContain('.sidebar-tools-list');
+    expect(WEBUI_CSS).toContain('minmax(0,1fr)');
     expect(WEBUI_JS).not.toContain('id="attach-img-btn"');
+  });
+
+  it('renders both protocol string lines and structured diff lines without undefined', () => {
+    const html = renderDiffHtml({
+      path: 'src/auth/token.mjs',
+      hunks: [
+        { oldStart: 8, newStart: 8, lines: [' context', '-  return claims.expiresAt > nowSec;', '+  return claims.expiresAt + 30 > nowSec;'] },
+        { oldStart: 12, newStart: 12, lines: [{ kind: 'add', text: 'extra()' }] },
+      ],
+    });
+    expect(html).not.toContain('undefined');
+    expect(html).toContain('<div class="diff-line hunk">@@ -8 +8 @@</div>');
+    expect(html).toContain('<div class="diff-line "> context</div>');
+    expect(html).toContain('<div class="diff-line del">-  return claims.expiresAt &gt; nowSec;</div>');
+    expect(html).toContain('<div class="diff-line add">+  return claims.expiresAt + 30 &gt; nowSec;</div>');
+    expect(html).toContain('<div class="diff-line add">+extra()</div>');
   });
 });

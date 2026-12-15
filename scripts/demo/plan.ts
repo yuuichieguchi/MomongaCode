@@ -396,6 +396,10 @@ const readVersionOverride = (repoRoot: string, version: string): VersionOverride
       if (delayMs !== undefined && (typeof delayMs !== 'number' || !Number.isFinite(delayMs) || delayMs < 0 || delayMs > 10_000)) {
         throw new DemoVideoInputError(`${candidate}: replies[${index}].delayMs must be a number from 0 to 10000`);
       }
+      const reasoning = entry['reasoning'];
+      if (reasoning !== undefined && typeof reasoning !== 'string') {
+        throw new DemoVideoInputError(`${candidate}: replies[${index}].reasoning must be a string`);
+      }
     });
   }
   const project =

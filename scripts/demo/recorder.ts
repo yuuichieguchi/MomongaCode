@@ -1,18 +1,21 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { MINIMAL_CHILD_PATH, SECRET_STORE_SEARCHED_PROGRAMS, URL_OPENER_PROGRAMS, releaseTargetOf, shortTempBase } from '@momonga/foundation';
 import xterm from '@xterm/headless';
-import { createFakePrograms, fakeBrowserOf, removeFakePrograms } from '../../packages/testkit/src/fake-programs.ts';
+import { createFakePrograms, fakeBrowserOf, fakeOpenerRecordOf, readOpenerRecord, removeFakePrograms } from '../../packages/testkit/src/fake-programs.ts';
 import { startFakeChatCompletions } from '../../packages/testkit/src/fake-chat-completions.ts';
-import type { FakeScriptedReply } from '../../packages/testkit/src/fake-chat-completions.ts';
+import type { FakeScriptedReply, FakeStreamChunk } from '../../packages/testkit/src/fake-chat-completions.ts';
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../ripgrep-release.ts';
+import { launchHeadlessChromeCdp, resolveChromeBinary } from './chrome.ts';
+import type { CdpClient } from './chrome.ts';
 import type { DemoProjectSpec } from './plan.ts';
-import type { CellPoint, CellRect, CellSpan, DemoRecording, RecordedScene, RecordedSegment, TerminalSnapshot } from './recording.ts';
+import type { BrowserMeta, BrowserSnapshot, CellPoint, CellRect, CellSpan, DemoRecording, RecordedScene, RecordedSegment, TerminalSnapshot } from './recording.ts';
 import { DEFAULT_CLICK_ZOOM, DEFAULT_FOCUS_ZOOM, DEFAULT_TYPE_ZOOM, keyChordOf, namesAnAccount } from './steps.ts';
-import type { DemoReply, DemoSceneSpec, DemoStep } from './steps.ts';
+import type { DemoReply, DemoSceneSpec, DemoStep, DemoSurface } from './steps.ts';
 
 export type { CellSpan, DemoRecording, RecordedScene, TerminalSnapshot } from './recording.ts';
 
@@ -357,11 +360,18 @@ const stopProduct = async (cliBundle: string, env: Readonly<Record<string, strin
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-const demoStreamedReply = (text: string, delayMs?: number): FakeScriptedReply => {
+const demoStreamedReply = (text: string, delayMs?: number, reasoning?: string): FakeScriptedReply => {
+  const chunks: FakeStreamChunk[] = [];
+  if (reasoning !== undefined && reasoning !== '') {
+    const rWords = reasoning.match(/\S+\s*/g) ?? [reasoning];
+    for (const word of rWords) chunks.push({ delta: { role: 'assistant', reasoning_content: word } });
+  }
   const words = text.match(/\S+\s*/g) ?? [text];
+  for (const word of words) chunks.push({ delta: { role: 'assistant', content: word } });
+  chunks.push({ delta: {}, finishReason: 'stop' });
   return {
     kind: 'stream',
-    chunks: [...words.map((word) => ({ delta: { role: 'assistant', content: word } })), { delta: {}, finishReason: 'stop' }],
+    chunks,
     ...(delayMs === undefined ? {} : { delayMs }),
   };
 };
@@ -369,7 +379,7 @@ const demoStreamedReply = (text: string, delayMs?: number): FakeScriptedReply =>
 const scriptOfReplies = (replies: readonly DemoReply[]): FakeScriptedReply[] => {
   let toolCalls = 0;
   return replies.map((reply) => {
-    if ('text' in reply) return demoStreamedReply(reply.text, reply.delayMs);
+    if ('text' in reply) return demoStreamedReply(reply.text, reply.delayMs, reply.reasoning);
     toolCalls += 1;
     return {
       kind: 'stream',
@@ -504,6 +514,462 @@ const firstClickOrigin = (to: CellPoint): CellPoint => {
   return below.col === to.col && below.row === to.row ? { col: Math.max(0, to.col - 18), row: Math.max(0, to.row - 6) } : below;
 };
 
+type BrowserSurface = 'webui-desktop' | 'webui-mobile';
+
+const WEBUI_VIEWPORTS: Readonly<Record<BrowserSurface, { readonly width: number; readonly height: number; readonly deviceScaleFactor: number; readonly mobile: boolean }>> = {
+  'webui-desktop': { width: 1414, height: 750, deviceScaleFactor: 1.25, mobile: false },
+  'webui-mobile': { width: 390, height: 740, deviceScaleFactor: 2, mobile: true },
+};
+
+const BROWSER_SAMPLE_MS = 65;
+
+const pointToGridCell = (x: number, y: number, vw: number, vh: number): CellPoint => ({
+  col: Math.max(0, Math.min(TERMINAL_COLS - 0.5, (x / vw) * TERMINAL_COLS - 0.5)),
+  row: Math.max(0, Math.min(TERMINAL_ROWS - 0.5, (y / vh) * TERMINAL_ROWS - 0.5)),
+});
+
+const rectToGridFocus = (rect: { left: number; top: number; width: number; height: number }, vw: number, vh: number): CellRect => {
+  const col = Math.max(0, Math.min(TERMINAL_COLS - 1, (rect.left / vw) * TERMINAL_COLS));
+  const row = Math.max(0, Math.min(TERMINAL_ROWS - 1, (rect.top / vh) * TERMINAL_ROWS));
+  const endCol = Math.max(col + 0.5, Math.min(TERMINAL_COLS, ((rect.left + rect.width) / vw) * TERMINAL_COLS));
+  const endRow = Math.max(row + 0.5, Math.min(TERMINAL_ROWS, ((rect.top + rect.height) / vh) * TERMINAL_ROWS));
+  return { col, row, cols: endCol - col, rows: endRow - row };
+};
+
+type LocatedWebRect = {
+  readonly found: true;
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly cx: number;
+  readonly cy: number;
+  readonly labelText: string;
+};
+
+const evalCdpValue = async <T>(cdp: CdpClient, expression: string): Promise<T> => {
+  const res = await cdp.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  const exc = res['exceptionDetails'] as { text?: string } | undefined;
+  if (exc !== undefined) throw new Error(`browser eval failed: ${exc.text ?? 'unknown error'}`);
+  return (res['result'] as { value?: T } | undefined)?.value as T;
+};
+
+const locateWebElement = async (
+  cdp: CdpClient,
+  selector: string | undefined,
+  text: string | undefined,
+): Promise<LocatedWebRect | undefined> => {
+  const expr = `(() => {
+    const sel = ${JSON.stringify(selector ?? null)};
+    const wantedText = ${JSON.stringify(text ?? null)};
+    const candidates = Array.from(document.querySelectorAll(sel || 'button, a, [role="button"], input, textarea, [data-approval-option], .modal-card, .msg, .action-card'));
+    const visible = candidates.filter((el) => {
+      const s = getComputedStyle(el);
+      if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
+    });
+    const matching = wantedText
+      ? visible.filter((el) => ((el.innerText || el.textContent || '').includes(wantedText)))
+      : visible;
+    const pick = wantedText && matching.length > 1
+      ? matching.reduce((best, cur) => {
+          const br = best.getBoundingClientRect();
+          const cr = cur.getBoundingClientRect();
+          return cr.width * cr.height < br.width * br.height ? cur : best;
+        })
+      : matching[0];
+    if (!pick) return { found: false };
+    const r = pick.getBoundingClientRect();
+    let cx = r.left + r.width / 2;
+    let cy = r.top + r.height / 2;
+    const hit = document.elementFromPoint(cx, cy);
+    if (hit !== pick && !pick.contains(hit)) {
+      const probes = [
+        [r.left + r.width - Math.min(36, r.width * 0.15), cy],
+        [r.left + Math.min(36, r.width * 0.15), cy],
+        [cx, r.top + r.height - Math.min(24, r.height * 0.15)],
+        [cx, r.top + Math.min(24, r.height * 0.15)],
+      ];
+      for (const [px, py] of probes) {
+        const pHit = document.elementFromPoint(px, py);
+        if (pHit === pick || pick.contains(pHit)) {
+          cx = px;
+          cy = py;
+          break;
+        }
+      }
+    }
+    return {
+      found: true,
+      left: r.left,
+      top: r.top,
+      width: r.width,
+      height: r.height,
+      cx,
+      cy,
+      labelText: (pick.innerText || pick.getAttribute('aria-label') || pick.getAttribute('title') || '').trim(),
+    };
+  })()`;
+  const result = await evalCdpValue<LocatedWebRect | { found: false }>(cdp, expr);
+  return result.found ? result : undefined;
+};
+
+const extractWebUiSessionUrls = async (
+  bin: string,
+  terminal: xterm.Terminal,
+): Promise<{ tokenizedUrl: string; displayUrl: string; lanUrl?: string }> => {
+  const calls = readOpenerRecord(fakeOpenerRecordOf(bin));
+  let tokenizedUrl: string | undefined;
+  for (let i = calls.length - 1; i >= 0; i -= 1) {
+    const candidate = calls[i]?.args[0];
+    if (candidate !== undefined && /^https?:\/\/127\.0\.0\.1:\d+\/#token=[0-9a-f]+$/i.test(candidate)) {
+      tokenizedUrl = candidate;
+      break;
+    }
+  }
+  const buffer = terminal.buffer.active;
+  const joined: string[] = [];
+  for (let y = 0; y < buffer.length; y += 1) {
+    const line = buffer.getLine(y);
+    if (line === undefined) continue;
+    const str = line.translateToString(true);
+    if (line.isWrapped && joined.length > 0) joined[joined.length - 1] += str;
+    else joined.push(str);
+  }
+  const fullText = joined.join('\n');
+  if (tokenizedUrl === undefined) {
+    const hit = /https?:\/\/127\.0\.0\.1:\d+\/#token=[0-9a-f]+/i.exec(fullText);
+    if (hit !== null) tokenizedUrl = hit[0];
+  }
+  if (tokenizedUrl === undefined) {
+    throw new Error('Web UI URL with token was not recorded by the browser stand-in or terminal output');
+  }
+  const parsed = new URL(tokenizedUrl);
+  const token = parsed.hash.replace(/^#token=/, '');
+  let displayUrl = `${parsed.origin}/`;
+  let lanUrl: string | undefined;
+
+  const probeOrigin = async (origin: string): Promise<{ url?: string; lanUrls?: string[] } | undefined> => {
+    try {
+      const res = await fetch(`${origin}/api/server-info`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!res.ok) return undefined;
+      return (await res.json()) as { url?: string; lanUrls?: string[] };
+    } catch {
+      return undefined;
+    }
+  };
+
+  let info = await probeOrigin(parsed.origin);
+  if (info === undefined) {
+    const candidateIps: string[] = [];
+    for (const entries of Object.values(os.networkInterfaces())) {
+      for (const entry of entries ?? []) {
+        if (entry.family === 'IPv4' && !entry.internal && entry.address !== '') {
+          candidateIps.push(entry.address);
+        }
+      }
+    }
+    const lanHit = /LAN:\s+(https?:\/\/(?!127\.0\.0\.1)(?:\d+\.){3}\d+:\d+)/i.exec(fullText);
+    const candidateOrigins = [
+      ...(lanHit?.[1] !== undefined ? [lanHit[1]] : []),
+      ...candidateIps.map((ip) => `http://${ip}:${parsed.port}`),
+    ];
+    for (const lanOrigin of [...new Set(candidateOrigins)]) {
+      const lanInfo = await probeOrigin(lanOrigin);
+      if (lanInfo !== undefined) {
+        info = lanInfo;
+        tokenizedUrl = `${lanOrigin}/#token=${token}`;
+        lanUrl = `${lanOrigin}/`;
+        break;
+      }
+    }
+  }
+  if (info !== undefined) {
+    if (typeof info.url === 'string' && info.url !== '') displayUrl = info.url;
+    if (Array.isArray(info.lanUrls) && typeof info.lanUrls[0] === 'string' && info.lanUrls[0] !== '') {
+      lanUrl = info.lanUrls[0];
+    }
+  }
+  return { tokenizedUrl, displayUrl, ...(lanUrl === undefined ? {} : { lanUrl }) };
+};
+
+const runBrowserScene = async (params: {
+  readonly cdp: CdpClient;
+  readonly spec: DemoSceneSpec;
+  readonly surface: BrowserSurface;
+  readonly sceneIndex: number;
+  readonly tokenizedUrl: string;
+  readonly displayUrl: string;
+  readonly lanUrl?: string;
+  readonly assetsDir: string;
+  readonly initialLastClickCell?: CellPoint;
+}): Promise<{ readonly scene: RecordedScene; readonly lastClickCell?: CellPoint }> => {
+  const { cdp, spec, surface, sceneIndex, tokenizedUrl, displayUrl, lanUrl, assetsDir } = params;
+  const vp = WEBUI_VIEWPORTS[surface];
+
+  await cdp.call('Page.navigate', { url: 'about:blank' });
+  await cdp.call('Emulation.setDeviceMetricsOverride', {
+    width: vp.width,
+    height: vp.height,
+    deviceScaleFactor: vp.deviceScaleFactor,
+    mobile: vp.mobile,
+  });
+  await cdp.call('Emulation.setTouchEmulationEnabled', vp.mobile ? { enabled: true, maxTouchPoints: 1 } : { enabled: false });
+  await cdp.call('Page.navigate', { url: tokenizedUrl });
+
+  const readyDeadline = Date.now() + STARTUP_BOUND_MS;
+  let hydrated = false;
+  while (Date.now() < readyDeadline) {
+    hydrated = await evalCdpValue<boolean>(
+      cdp,
+      'Boolean(document.querySelector("#composer-input") && document.body && document.body.innerText.trim().length > 0)',
+    );
+    if (hydrated) break;
+    await sleep(60);
+  }
+  if (!hydrated) {
+    const diag = await evalCdpValue<string>(
+      cdp,
+      `(async () => {
+        const tok = location.hash.startsWith('#token=') ? location.hash.slice(7) : '';
+        const sRes = await fetch('/api/auth/session', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ token: tok }) }).catch((e) => ({ status: String(e) }));
+        const sBody = typeof sRes.text === 'function' ? await sRes.text().catch(() => '') : '';
+        const cRes = await fetch('/api/auth/check').catch((e) => ({ status: String(e) }));
+        return JSON.stringify({ href: location.href, sStatus: sRes.status, sBody, cStatus: cRes.status, text: document.body ? document.body.innerText.slice(0, 400) : '' });
+      })()`,
+    );
+    throw new Error(`Web UI failed to hydrate for scene "${spec.id}" (${surface}); url=${displayUrl}; diag=${diag}`);
+  }
+  await evalCdpValue<number>(cdp, 'document.fonts.ready.then(() => document.fonts.size)');
+  await sleep(250);
+
+  const originMs = Date.now();
+  const sceneMs = (): number => Date.now() - originMs;
+  const browserSnapshots: BrowserSnapshot[] = [];
+  let lastHash = '';
+  let captureQueue = Promise.resolve();
+
+  const captureBrowserNow = (tMs?: number): Promise<void> => {
+    const task = async (): Promise<void> => {
+      const stamp = tMs ?? sceneMs();
+      const shot = await cdp.call('Page.captureScreenshot', { format: 'png' });
+      const b64 = shot['data'];
+      if (typeof b64 !== 'string' || b64 === '') return;
+      const buf = Buffer.from(b64, 'base64');
+      const digest = createHash('sha1').update(buf).digest('hex');
+      if (digest === lastHash) return;
+      lastHash = digest;
+      const filePath = path.join(assetsDir, `web-${sceneIndex}-${String(browserSnapshots.length).padStart(4, '0')}.png`);
+      fs.writeFileSync(filePath, buf);
+      browserSnapshots.push({ tMs: stamp, imagePath: filePath });
+    };
+    captureQueue = captureQueue.then(task);
+    return captureQueue;
+  };
+
+  await captureBrowserNow(0);
+  let sampling = true;
+  const samplerLoop = (async (): Promise<void> => {
+    while (sampling) {
+      await sleep(BROWSER_SAMPLE_MS);
+      if (!sampling) break;
+      await captureBrowserNow();
+    }
+  })();
+
+  let lastClickCell = params.initialLastClickCell;
+  const segments: RecordedSegment[] = [];
+  let previousEndMs = 0;
+
+  try {
+    for (const [stepIndex, step] of spec.steps.entries()) {
+      const startMs = previousEndMs;
+      let segment: RecordedSegment;
+      try {
+        if (step.do === 'hold') {
+          await sleep(step.ms);
+          await captureBrowserNow();
+          segment = { kind: 'hold', startMs, endMs: sceneMs() };
+        } else if (step.do === 'waitWeb') {
+          const deadline = Date.now() + WAIT_STEP_BOUND_MS;
+          let matched = false;
+          while (Date.now() < deadline) {
+            matched = await evalCdpValue<boolean>(
+              cdp,
+              `(() => {
+                const bodyText = document.body ? document.body.innerText : '';
+                const wantText = ${JSON.stringify(step.text ?? null)};
+                const wantSel = ${JSON.stringify(step.selector ?? null)};
+                const goneText = ${JSON.stringify(step.goneText ?? null)};
+                if (goneText !== null) return !bodyText.includes(goneText);
+                if (wantText !== null && !bodyText.includes(wantText)) return false;
+                if (wantSel !== null) {
+                  const el = document.querySelector(wantSel);
+                  if (!el) return false;
+                  const s = getComputedStyle(el);
+                  const r = el.getBoundingClientRect();
+                  if (s.display === 'none' || s.visibility === 'hidden' || r.width <= 1 || r.height <= 1) return false;
+                }
+                return true;
+              })()`,
+            );
+            if (matched) break;
+            await sleep(WAIT_STEP_POLL_MS);
+          }
+          if (!matched) {
+            const pagePreview = await evalCdpValue<string>(
+              cdp,
+              'document.body ? document.body.innerText.slice(0, 1500) : ""',
+            );
+            throw new Error(`timed out waiting for ${JSON.stringify(step)}\n${pagePreview}`);
+          }
+          await captureBrowserNow();
+          segment = { kind: 'wait', startMs, endMs: sceneMs(), maxMs: step.maxMs ?? WAIT_DEFAULT_MAX_MS };
+        } else if (step.do === 'clickWeb') {
+          const target = await locateWebElement(cdp, step.selector, step.text);
+          if (target === undefined) {
+            throw new Error(`element not found for clickWeb selector=${JSON.stringify(step.selector)} text=${JSON.stringify(step.text)}`);
+          }
+          if (namesAnAccount(target.labelText)) {
+            throw new Error(`element ${JSON.stringify(target.labelText)} names an account or sign-in; not clicking`);
+          }
+          const to = pointToGridCell(target.cx, target.cy, vp.width, vp.height);
+          const from = lastClickCell ?? firstClickOrigin(to);
+          await sleep(CLICK_TRAVEL_MS);
+          await evalCdpValue<void>(
+            cdp,
+            `(() => {
+              const el = document.elementFromPoint(${target.cx}, ${target.cy});
+              const pick = (el && (${JSON.stringify(step.selector ?? null)} ? el.closest(${JSON.stringify(step.selector ?? null)}) : el)) || document.querySelector(${JSON.stringify(step.selector ?? 'button')});
+              window.__demoClickTarget = pick || el || null;
+              window.__demoClickFired = false;
+              if (window.__demoClickTarget) {
+                window.__demoClickTarget.addEventListener('click', () => { window.__demoClickFired = true; }, { once: true, capture: true });
+              }
+            })()`,
+          );
+          const pressMs = sceneMs();
+          if (vp.mobile) {
+            await cdp.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: target.cx, y: target.cy }] });
+            await sleep(CLICK_PRESS_MS);
+            await cdp.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          } else {
+            await cdp.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target.cx, y: target.cy });
+            await cdp.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: target.cx, y: target.cy, button: 'left', buttons: 1, clickCount: 1 });
+            await sleep(CLICK_PRESS_MS);
+            await cdp.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: target.cx, y: target.cy, button: 'left', buttons: 0, clickCount: 1 });
+          }
+          await sleep(40);
+          await evalCdpValue<void>(
+            cdp,
+            `(() => {
+              if (!window.__demoClickFired && window.__demoClickTarget && typeof window.__demoClickTarget.click === 'function') {
+                window.__demoClickTarget.click();
+              }
+              delete window.__demoClickTarget;
+              delete window.__demoClickFired;
+            })()`,
+          );
+          await sleep(CLICK_AFTER_MS);
+          await captureBrowserNow();
+          lastClickCell = to;
+          segment = { kind: 'click', startMs, pressMs, endMs: sceneMs(), from, to, zoom: step.zoom ?? 1 };
+        } else if (step.do === 'typeWeb') {
+          const targetSel = step.selector ?? '#composer-input';
+          const target = await locateWebElement(cdp, targetSel, undefined);
+          if (target === undefined) {
+            throw new Error(`input element ${JSON.stringify(targetSel)} not found`);
+          }
+          const focus = rectToGridFocus(target, vp.width, vp.height);
+          await cdp.call('Input.dispatchMouseEvent', { type: 'mousePressed', x: target.cx, y: target.cy, button: 'left', clickCount: 1 });
+          await cdp.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: target.cx, y: target.cy, button: 'left', clickCount: 1 });
+          await evalCdpValue<void>(cdp, `document.querySelector(${JSON.stringify(targetSel)})?.focus()`);
+          await sleep(80);
+          for (const [index, ch] of [...step.text].entries()) {
+            await cdp.call('Input.insertText', { text: ch });
+            await sleep(typingDelayMs(index));
+          }
+          await sleep(TYPE_SETTLE_MS);
+          await captureBrowserNow();
+          const endMs = sceneMs();
+          if (step.submit !== false) {
+            await cdp.call('Input.dispatchKeyEvent', {
+              type: 'keyDown',
+              key: 'Enter',
+              code: 'Enter',
+              windowsVirtualKeyCode: 13,
+              text: '\r',
+            });
+            await cdp.call('Input.dispatchKeyEvent', {
+              type: 'keyUp',
+              key: 'Enter',
+              code: 'Enter',
+              windowsVirtualKeyCode: 13,
+            });
+            await sleep(120);
+            await captureBrowserNow();
+          }
+          segment = { kind: 'type', startMs, endMs, focus, zoom: step.zoom ?? 1 };
+        } else if (step.do === 'focusWeb') {
+          const target = await locateWebElement(cdp, step.selector, step.text);
+          if (target === undefined) {
+            throw new Error(`element not found for focusWeb selector=${JSON.stringify(step.selector)} text=${JSON.stringify(step.text)}`);
+          }
+          const focus = rectToGridFocus(target, vp.width, vp.height);
+          await sleep(step.ms);
+          await captureBrowserNow();
+          segment = { kind: 'focus', startMs, endMs: sceneMs(), focus, zoom: step.zoom ?? 1.12 };
+        } else if (step.do === 'scrollWeb') {
+          const sel = step.selector ?? '.transcript-scroll';
+          await evalCdpValue<void>(
+            cdp,
+            `(() => {
+              const el = document.querySelector(${JSON.stringify(sel)});
+              if (el) el.scrollTop = ${step.to === 'bottom' ? 'el.scrollHeight' : '0'};
+            })()`,
+          );
+          await sleep(150);
+          await captureBrowserNow();
+          segment = { kind: 'hold', startMs, endMs: sceneMs() };
+        } else {
+          throw new Error(`unsupported browser step ${(step as { do?: string }).do}`);
+        }
+      } catch (error) {
+        throw new Error(`scene "${spec.id}" step ${stepIndex + 1} ${JSON.stringify(step)}: ${messageOf(error)}`, { cause: error });
+      }
+      segments.push(segment);
+      previousEndMs = segment.endMs;
+    }
+  } finally {
+    sampling = false;
+    await samplerLoop;
+    await captureBrowserNow();
+  }
+
+  const browserMeta: BrowserMeta = {
+    surface,
+    viewport: { width: vp.width, height: vp.height },
+    displayUrl,
+    ...(lanUrl === undefined ? {} : { lanUrl }),
+  };
+
+  return {
+    scene: {
+      spec,
+      endedAtMs: previousEndMs,
+      segments,
+      snapshots: [],
+      browser: browserMeta,
+      browserSnapshots,
+    },
+    ...(lastClickCell === undefined ? {} : { lastClickCell }),
+  };
+};
+
 export const recordDemoSession = async (
   repoRoot: string,
   plan: { readonly scenes: readonly DemoSceneSpec[]; readonly replies: readonly DemoReply[]; readonly project?: DemoProjectSpec },
@@ -519,11 +985,15 @@ export const recordDemoSession = async (
   const projectDir = path.join(root, 'demo-app');
   const momongaDir = path.join(homeDir, '.momonga');
   const upstreamSocket = path.join(root, 'u.sock');
+  const hasBrowserScenes = plan.scenes.some((scene) => scene.surface !== undefined && scene.surface !== 'terminal');
+  let assetsDir: string | undefined = hasBrowserScenes ? fs.realpathSync(fs.mkdtempSync(path.join(tempBase, 'mmd-web-'))) : undefined;
 
   let fakePrograms: ReturnType<typeof createFakePrograms> | undefined;
   let fakeUpstream: Awaited<ReturnType<typeof startFakeChatCompletions>> | undefined;
   let createdTerminal: xterm.Terminal | undefined;
   let ptyChild: ReturnType<typeof spawn> | undefined;
+  let recChromeChild: ReturnType<typeof spawn> | undefined;
+  let recChromeCdp: CdpClient | undefined;
   let productStarted: { readonly env: Readonly<Record<string, string>> } | undefined;
   let outcome: { readonly ok: true; readonly recording: DemoRecording } | { readonly ok: false; readonly error: unknown };
   let sampleTimer: ReturnType<typeof setInterval> | undefined;
@@ -822,12 +1292,56 @@ export const recordDemoSession = async (
           return runWait(step, startMs, sceneId);
         case 'focus':
           return runFocus(step, startMs);
+        default:
+          throw new Error(`terminal step runner received unsupported browser step "${step.do}"`);
       }
     };
 
     const recordedScenes: RecordedScene[] = [];
+    let webUrls: { tokenizedUrl: string; displayUrl: string; lanUrl?: string } | undefined;
 
-    for (const spec of plan.scenes) {
+    for (const [sceneIndex, spec] of plan.scenes.entries()) {
+      const surface: DemoSurface = spec.surface ?? 'terminal';
+      if (surface !== 'terminal') {
+        await renderChain;
+        if (assetsDir === undefined) {
+          throw new Error('browser assetsDir was not initialized');
+        }
+        if (webUrls === undefined) {
+          webUrls = await extractWebUiSessionUrls(bin, terminal);
+        }
+        if (recChromeCdp === undefined) {
+          const chrome = resolveChromeBinary();
+          if (chrome === undefined) {
+            throw new Error('Google Chrome / Chromium not found for Web UI recording');
+          }
+          const recProfile = path.join(root, 'chrome-rec');
+          fs.mkdirSync(recProfile, { recursive: true, mode: 0o700 });
+          const launched = await launchHeadlessChromeCdp({
+            chrome,
+            profileDir: recProfile,
+            windowWidth: 1414,
+            windowHeight: 750,
+          });
+          recChromeChild = launched.child;
+          recChromeCdp = launched.cdp;
+        }
+        const browserResult = await runBrowserScene({
+          cdp: recChromeCdp,
+          spec,
+          surface,
+          sceneIndex,
+          tokenizedUrl: webUrls.tokenizedUrl,
+          displayUrl: webUrls.displayUrl,
+          ...(webUrls.lanUrl === undefined ? {} : { lanUrl: webUrls.lanUrl }),
+          assetsDir,
+          ...(lastClickCell === undefined ? {} : { initialLastClickCell: lastClickCell }),
+        });
+        lastClickCell = browserResult.lastClickCell;
+        recordedScenes.push(browserResult.scene);
+        continue;
+      }
+
       await renderChain;
       sceneOriginMs = Date.now();
       activeSnapshots = [];
@@ -873,11 +1387,31 @@ export const recordDemoSession = async (
     send('\u0004');
     await Promise.race([ptyClosed, sleep(5_000)]);
 
-    outcome = { ok: true, recording: { cols: TERMINAL_COLS, rows: TERMINAL_ROWS, scenes: recordedScenes } };
+    const capturedAssetsDir = assetsDir;
+    outcome = {
+      ok: true,
+      recording: {
+        cols: TERMINAL_COLS,
+        rows: TERMINAL_ROWS,
+        scenes: recordedScenes,
+        ...(capturedAssetsDir === undefined
+          ? {}
+          : {
+              assetsDir: capturedAssetsDir,
+              cleanup: () => {
+                fs.rmSync(capturedAssetsDir, { recursive: true, force: true });
+              },
+            }),
+      },
+    };
   } catch (error) {
     outcome = { ok: false, error };
   }
 
+  recChromeCdp?.close();
+  if (recChromeChild !== undefined && recChromeChild.exitCode === null && recChromeChild.signalCode === null) {
+    recChromeChild.kill('SIGKILL');
+  }
   if (sampleTimer !== undefined) {
     clearInterval(sampleTimer);
     sampleTimer = undefined;
@@ -905,6 +1439,13 @@ export const recordDemoSession = async (
     fs.rmSync(root, { recursive: true, force: true });
   } catch (error) {
     problems.push(`removing the temporary home failed: ${messageOf(error)}`);
+  }
+  if (!outcome.ok && assetsDir !== undefined) {
+    try {
+      fs.rmSync(assetsDir, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup error after failure
+    }
   }
 
   if (!outcome.ok) {

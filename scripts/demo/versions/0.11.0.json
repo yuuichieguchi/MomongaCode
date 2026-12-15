@@ -1,0 +1,111 @@
+{
+  "subtitle": "TUI → Web UI → Mobile — one live session, zero cloud.",
+  "websiteUrl": "https://momongacode.com",
+  "highlights": [
+    "Live /webui --lan Handoff",
+    "LAN & QR Mobile Access",
+    "Full TUI Parity"
+  ],
+  "project": {
+    "gitCommit": true,
+    "files": {
+      ".gitignore": ".momonga/\n",
+      "src/auth/config.mjs": "export function loadAuthPolicy() {\n  return { issuer: 'momonga-auth', ttlSeconds: 3600 };\n}\n",
+      "src/auth/token.mjs": "import { loadAuthPolicy } from './config.mjs';\n\nexport function issueToken(sub, nowSec) {\n  const policy = loadAuthPolicy();\n  return { sub, iss: policy.issuer, expiresAt: nowSec + policy.ttlSeconds };\n}\n\nexport function verifyToken(claims, nowSec) {\n  const policy = loadAuthPolicy();\n  if (!claims || claims.iss !== policy.issuer) return false;\n  return claims.expiresAt > nowSec;\n}\n",
+      "tests/token.test.mjs": "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { issueToken, verifyToken } from '../src/auth/token.mjs';\n\ntest('verifyToken accepts unexpired token', () => {\n  const tok = issueToken('alice', 1000);\n  assert.equal(verifyToken(tok, 1000), true);\n});\n"
+    }
+  },
+  "scenes": [
+    {
+      "id": "tui-handoff",
+      "surface": "terminal",
+      "badge": "1 · TUI — Start in Terminal",
+      "caption": "Start coding in the terminal UI, then run /webui --lan to launch a live synced Web UI and QR code",
+      "steps": [
+        { "do": "hold", "ms": 350 },
+        { "do": "click", "on": "◇ manual" },
+        { "do": "wait", "for": "✓ manual" },
+        { "do": "hold", "ms": 200 },
+        { "do": "click", "on": "acceptEdits" },
+        { "do": "wait", "gone": "✓ manual" },
+        { "do": "hold", "ms": 200 },
+        { "do": "type", "text": "Inspect src/auth/token.mjs with CodeGraph and add a 30s clock-skew leeway to verifyToken." },
+        { "do": "wait", "for": "Added a 30s clock-skew leeway" },
+        { "do": "wait", "for": "Add a unit test", "maxMs": 1200 },
+        { "do": "focus", "on": "Added a 30s clock-skew leeway", "ms": 900, "zoom": 1.18 },
+        { "do": "type", "text": "/webui --lan" },
+        { "do": "wait", "for": "Press Ctrl+C to stop." },
+        { "do": "hold", "ms": 1800 }
+      ]
+    },
+    {
+      "id": "webui-desktop",
+      "surface": "webui-desktop",
+      "badge": "2 · Web UI — Live Session Handoff",
+      "caption": "Pick up the exact same live session in your browser — with streaming diffs and instant LAN QR sharing",
+      "steps": [
+        { "do": "waitWeb", "text": "Added a 30s clock-skew leeway" },
+        { "do": "hold", "ms": 1000 },
+        { "do": "typeWeb", "selector": "#composer-input", "text": "Add a unit test in tests/token.test.mjs for the 30s clock-skew leeway.", "submit": true },
+        { "do": "waitWeb", "text": "Added a unit test for the 30s clock-skew leeway" },
+        { "do": "waitWeb", "text": "Suggested:", "maxMs": 1200 },
+        { "do": "scrollWeb", "to": "bottom" },
+        { "do": "hold", "ms": 800 },
+        { "do": "clickWeb", "selector": "#lan-btn" },
+        { "do": "waitWeb", "selector": ".modal-card" },
+        { "do": "focusWeb", "selector": ".modal-card", "ms": 1500, "zoom": 1.12 }
+      ]
+    },
+    {
+      "id": "webui-mobile",
+      "surface": "webui-mobile",
+      "badge": "3 · Mobile — Continue Over LAN",
+      "caption": "Scan the QR code from your phone or tablet to inspect, approve tools, and finish tests remotely",
+      "steps": [
+        { "do": "waitWeb", "text": "Added a unit test for the 30s clock-skew leeway" },
+        { "do": "hold", "ms": 850 },
+        { "do": "clickWeb", "selector": "#menu-toggle-btn" },
+        { "do": "hold", "ms": 750 },
+        { "do": "clickWeb", "selector": "#sidebar-backdrop" },
+        { "do": "hold", "ms": 350 },
+        { "do": "typeWeb", "selector": "#composer-input", "text": "Run node --test tests/token.test.mjs with Bash and confirm all tests pass.", "submit": true },
+        { "do": "waitWeb", "text": "Approval Required" },
+        { "do": "scrollWeb", "to": "bottom" },
+        { "do": "hold", "ms": 1000 },
+        { "do": "clickWeb", "selector": "[data-approval-option].btn-primary" },
+        { "do": "waitWeb", "text": "All 2 tests passed" },
+        { "do": "scrollWeb", "to": "bottom" },
+        { "do": "hold", "ms": 1300 }
+      ]
+    }
+  ],
+  "replies": [
+    { "tool": "LoadTools", "args": { "names": ["CodeGraph"] } },
+    { "tool": "CodeGraph", "args": { "includeSkeleton": false } },
+    { "tool": "Read", "args": { "file_path": "src/auth/token.mjs" } },
+    {
+      "tool": "Edit",
+      "args": {
+        "file_path": "src/auth/token.mjs",
+        "old_string": "export function verifyToken(claims, nowSec) {\n  const policy = loadAuthPolicy();\n  if (!claims || claims.iss !== policy.issuer) return false;\n  return claims.expiresAt > nowSec;\n}",
+        "new_string": "export function verifyToken(claims, nowSec) {\n  const policy = loadAuthPolicy();\n  if (!claims || claims.iss !== policy.issuer) return false;\n  return claims.expiresAt + 30 > nowSec;\n}"
+      }
+    },
+    { "text": "Added a 30s clock-skew leeway to verifyToken in src/auth/token.mjs." },
+    { "text": "Add a unit test in tests/token.test.mjs for the 30s clock-skew leeway." },
+    { "tool": "Read", "args": { "file_path": "tests/token.test.mjs" }, "delayMs": 500 },
+    {
+      "tool": "Edit",
+      "args": {
+        "file_path": "tests/token.test.mjs",
+        "old_string": "test('verifyToken accepts unexpired token', () => {\n  const tok = issueToken('alice', 1000);\n  assert.equal(verifyToken(tok, 1000), true);\n});",
+        "new_string": "test('verifyToken accepts unexpired token', () => {\n  const tok = issueToken('alice', 1000);\n  assert.equal(verifyToken(tok, 1000), true);\n});\n\ntest('verifyToken allows 30s clock-skew leeway', () => {\n  const tok = { sub: 'alice', iss: 'momonga-auth', expiresAt: 1000 };\n  assert.equal(verifyToken(tok, 1020), true);\n});"
+      }
+    },
+    { "text": "Added a unit test for the 30s clock-skew leeway in tests/token.test.mjs." },
+    { "text": "Run node --test tests/token.test.mjs with Bash and confirm all tests pass." },
+    { "tool": "Bash", "args": { "command": "node --test tests/token.test.mjs" } },
+    { "text": "All 2 tests passed (0 failed) — 30s clock-skew leeway verified." },
+    { "text": "Inspect git diff to review all changes" }
+  ]
+}

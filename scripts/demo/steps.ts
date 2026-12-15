@@ -1,20 +1,28 @@
+export type DemoSurface = 'terminal' | 'webui-desktop' | 'webui-mobile';
+
 export type DemoStep =
   | { readonly do: 'hold'; readonly ms: number }
   | { readonly do: 'type'; readonly text: string; readonly submit?: boolean; readonly at?: string; readonly zoom?: number }
   | { readonly do: 'key'; readonly key: string;readonly afterMs?: number }
   | { readonly do: 'click'; readonly on: string; readonly occurrence?: number; readonly zoom?: number }
   | { readonly do: 'wait'; readonly for?: string; readonly gone?: string; readonly maxMs?: number }
-  | { readonly do: 'focus'; readonly on: string; readonly ms: number; readonly zoom?: number };
+  | { readonly do: 'focus'; readonly on: string; readonly ms: number; readonly zoom?: number }
+  | { readonly do: 'waitWeb'; readonly text?: string; readonly selector?: string; readonly goneText?: string; readonly maxMs?: number }
+  | { readonly do: 'clickWeb'; readonly selector?: string; readonly text?: string; readonly zoom?: number }
+  | { readonly do: 'typeWeb'; readonly text: string; readonly selector?: string; readonly submit?: boolean; readonly zoom?: number }
+  | { readonly do: 'focusWeb'; readonly selector?: string; readonly text?: string; readonly ms: number; readonly zoom?: number }
+  | { readonly do: 'scrollWeb'; readonly selector?: string; readonly to: 'bottom' | 'top' };
 
 export type DemoSceneSpec = {
   readonly id: string;
   readonly badge: string;
   readonly caption: string;
+  readonly surface?: DemoSurface;
   readonly steps: readonly DemoStep[];
 };
 
 export type DemoReply =
-  | { readonly text: string; readonly delayMs?: number }
+  | { readonly text: string; readonly reasoning?: string; readonly delayMs?: number }
   | { readonly tool: string; readonly args: Readonly<Record<string, unknown>>; readonly delayMs?: number };
 
 export class DemoStepError extends Error {
@@ -105,8 +113,47 @@ const stepIssue = (step: DemoStep): string | undefined => {
     if (!Number.isFinite(step.ms) || step.ms < 0 || step.ms > 10_000) return 'focus needs ms from 0 to 10000';
     return zoomIssue(step.zoom);
   }
+  if (step.do === 'waitWeb') {
+    const hasText = typeof step.text === 'string' && step.text !== '';
+    const hasSelector = typeof step.selector === 'string' && step.selector !== '';
+    const hasGone = typeof step.goneText === 'string' && step.goneText !== '';
+    if (!hasText && !hasSelector && !hasGone) return 'waitWeb needs at least one of text, selector, or goneText';
+    if (hasGone && (hasText || hasSelector)) return 'waitWeb goneText cannot be combined with text or selector';
+    return step.maxMs === undefined || (Number.isFinite(step.maxMs) && step.maxMs >= 0 && step.maxMs <= 10_000) ? undefined : 'maxMs must be from 0 to 10000';
+  }
+  if (step.do === 'clickWeb') {
+    const hasSelector = typeof step.selector === 'string' && step.selector !== '';
+    const hasText = typeof step.text === 'string' && step.text !== '';
+    if (!hasSelector && !hasText) return 'clickWeb needs selector or text';
+    if (hasText && namesAnAccount(step.text!)) return `clicks ${JSON.stringify(step.text)}, which names an account or a sign-in`;
+    return zoomIssue(step.zoom);
+  }
+  if (step.do === 'typeWeb') {
+    if (typeof step.text !== 'string' || step.text === '') return 'typeWeb needs a non-empty text';
+    if (/[\u0000-\u001f\u007f]/.test(step.text)) return 'typeWeb text must not contain control characters';
+    if (namesAnAccount(step.text)) return `types ${JSON.stringify(step.text)}, which names an account or a sign-in`;
+    if (step.selector !== undefined && (typeof step.selector !== 'string' || step.selector === '')) return 'selector must be a non-empty string';
+    if (step.submit !== undefined && typeof step.submit !== 'boolean') return 'submit must be true or false';
+    return zoomIssue(step.zoom);
+  }
+  if (step.do === 'focusWeb') {
+    const hasSelector = typeof step.selector === 'string' && step.selector !== '';
+    const hasText = typeof step.text === 'string' && step.text !== '';
+    if (!hasSelector && !hasText) return 'focusWeb needs selector or text';
+    if (!Number.isFinite(step.ms) || step.ms < 0 || step.ms > 10_000) return 'focusWeb needs ms from 0 to 10000';
+    return zoomIssue(step.zoom);
+  }
+  if (step.do === 'scrollWeb') {
+    if (step.to !== 'bottom' && step.to !== 'top') return 'scrollWeb to must be "bottom" or "top"';
+    if (step.selector !== undefined && (typeof step.selector !== 'string' || step.selector === '')) return 'selector must be a non-empty string';
+    return undefined;
+  }
   return `unknown step ${JSON.stringify((step as { do?: unknown }).do)}`;
 };
+
+const VALID_SURFACES = new Set<DemoSurface>(['terminal', 'webui-desktop', 'webui-mobile']);
+const WEB_STEP_DOS = new Set<DemoStep['do']>(['waitWeb', 'clickWeb', 'typeWeb', 'focusWeb', 'scrollWeb']);
+const TERMINAL_STEP_DOS = new Set<DemoStep['do']>(['type', 'key', 'click', 'wait', 'focus']);
 
 export const assertScenes = (scenes: readonly DemoSceneSpec[], complain: (message: string) => Error): void => {
   if (!Array.isArray(scenes) || scenes.length === 0) throw complain('scenes must be a non-empty array');
@@ -116,6 +163,10 @@ export const assertScenes = (scenes: readonly DemoSceneSpec[], complain: (messag
     if (seen.has(scene.id)) throw complain(`scene "${scene.id}" is listed twice`);
     seen.add(scene.id);
     if (typeof scene.badge !== 'string' || typeof scene.caption !== 'string') throw complain(`scene "${scene.id}" needs a badge and a caption`);
+    const surface: DemoSurface = scene.surface ?? 'terminal';
+    if (!VALID_SURFACES.has(surface)) {
+      throw complain(`scene "${scene.id}" has invalid surface ${JSON.stringify(scene.surface)}`);
+    }
     if (!Array.isArray(scene.steps) || scene.steps.length === 0) throw complain(`scene "${scene.id}" must list at least one step`);
     scene.steps.forEach((step: DemoStep, index: number) => {
       let issue: string | undefined;
@@ -124,6 +175,13 @@ export const assertScenes = (scenes: readonly DemoSceneSpec[], complain: (messag
       } catch (error) {
         if (!(error instanceof DemoStepError)) throw error;
         issue = error.message;
+      }
+      if (issue === undefined) {
+        if (surface === 'terminal' && WEB_STEP_DOS.has(step.do)) {
+          issue = `step "${step.do}" requires a webui-desktop or webui-mobile scene surface`;
+        } else if (surface !== 'terminal' && TERMINAL_STEP_DOS.has(step.do)) {
+          issue = `terminal step "${step.do}" cannot be used in a ${surface} scene`;
+        }
       }
       if (issue !== undefined) throw complain(`scene "${scene.id}" step ${index + 1}: ${issue}`);
     });

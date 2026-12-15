@@ -896,3 +896,88 @@ describe('demo-video reply delayMs', () => {
     expect((await planWithReplies(['a'])).error).toBeInstanceOf(DemoVideoInputError);
   });
 });
+
+describe('demo-video Web UI and mobile surfaces (v0.11.0)', () => {
+  it('loads the shipped 0.11.0 version file with terminal, webui-desktop, and webui-mobile scenes', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const plan = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--version', '0.11.0']));
+    expect(plan.scenes.map((scene) => [scene.id, scene.surface ?? 'terminal'])).toEqual([
+      ['tui-handoff', 'terminal'],
+      ['webui-desktop', 'webui-desktop'],
+      ['webui-mobile', 'webui-mobile'],
+    ]);
+    expect(plan.highlights).toEqual(['Live /webui --lan Handoff', 'LAN & QR Mobile Access', 'Full TUI Parity']);
+  });
+
+  it('rejects mismatched scene surfaces and browser step errors', async () => {
+    await expectSceneStepError([{ do: 'clickWeb', selector: '#lan-btn' }], 1, /requires a webui-desktop or webui-mobile/);
+
+    const errBrowserTerm = await planErrorFor([{ id: 'web', surface: 'webui-desktop', badge: 'W', caption: 'C', steps: [{ do: 'click', on: 'x' }] }]);
+    expect(errBrowserTerm).toBeInstanceOf(DemoVideoInputError);
+    expect((errBrowserTerm as Error).message).toMatch(/cannot be used in a webui-desktop scene/);
+
+    const errBadSurface = await planErrorFor([{ id: 'bad', surface: 'tablet', badge: 'T', caption: 'C', steps: [{ do: 'hold', ms: 100 }] }]);
+    expect(errBadSurface).toBeInstanceOf(DemoVideoInputError);
+    expect((errBadSurface as Error).message).toMatch(/invalid surface/);
+
+    const errAcctWeb = await planErrorFor([{ id: 'web', surface: 'webui-mobile', badge: 'M', caption: 'C', steps: [{ do: 'clickWeb', text: 'Sign in' }] }]);
+    expect(errAcctWeb).toBeInstanceOf(DemoVideoInputError);
+    expect((errAcctWeb as Error).message).toMatch(/account or a sign-in/);
+  });
+
+  it('renders browser chrome, mobile phone frame, and file:// snapshots in compositor HTML', async () => {
+    await withRepo((root) => {
+      writeVersionFile(root, '0.11.0', {
+        scenes: [
+          { id: 'tui', surface: 'terminal', badge: '1 · TUI', caption: 'T', steps: [{ do: 'hold', ms: 100 }] },
+          { id: 'desk', surface: 'webui-desktop', badge: '2 · Web UI', caption: 'D', steps: [{ do: 'hold', ms: 100 }] },
+          { id: 'mob', surface: 'webui-mobile', badge: '3 · Mobile', caption: 'M', steps: [{ do: 'hold', ms: 100 }] },
+        ],
+      });
+      const plan = buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.11.0']));
+      const desktopPng = path.join(root, 'desk.png');
+      const mobilePng = path.join(root, 'mob.png');
+      fs.writeFileSync(desktopPng, 'png');
+      fs.writeFileSync(mobilePng, 'png');
+      const rec: DemoRecording = {
+        cols: 116,
+        rows: 34,
+        scenes: [
+          { spec: plan.scenes[0]!, endedAtMs: 200, segments: [{ kind: 'hold', startMs: 0, endMs: 200 }], snapshots: [snapshotAt(0, 'TUI')] },
+          {
+            spec: plan.scenes[1]!,
+            endedAtMs: 200,
+            segments: [{ kind: 'hold', startMs: 0, endMs: 200 }],
+            snapshots: [],
+            browser: { surface: 'webui-desktop', viewport: { width: 1414, height: 750 }, displayUrl: 'http://127.0.0.1:4321/' },
+            browserSnapshots: [{ tMs: 0, imagePath: desktopPng }],
+          },
+          {
+            spec: plan.scenes[2]!,
+            endedAtMs: 200,
+            segments: [{ kind: 'hold', startMs: 0, endMs: 200 }],
+            snapshots: [],
+            browser: {
+              surface: 'webui-mobile',
+              viewport: { width: 390, height: 740 },
+              displayUrl: 'http://127.0.0.1:4321/',
+              lanUrl: 'http://192.168.1.25:4321/',
+            },
+            browserSnapshots: [{ tMs: 0, imagePath: mobilePng }],
+          },
+        ],
+      };
+      const html = buildCompositorHtml(plan, rec);
+      expect(html).toContain('id="web-img-a"');
+      expect(html).toContain('id="mobile-layer"');
+      expect(html).toContain('id="mobile-img"');
+      expect(html).toContain('id="touch-dot"');
+      expect(html).toContain('http://192.168.1.25:4321/');
+      expect(html).toContain('desk.png');
+      expect(html).toContain('mob.png');
+      const scriptMatch = /<script>([\s\S]*)<\/script>/.exec(html);
+      expect(scriptMatch?.[1]).toBeDefined();
+      expect(() => new Function(scriptMatch![1]!)).not.toThrow();
+    });
+  });
+});

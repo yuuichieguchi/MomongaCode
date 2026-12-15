@@ -77,8 +77,9 @@ const recordedMsAt = (timed: readonly TimedSegment[], totalMs: number, endedAtMs
 };
 
 const snapshotIndexAt = (scene: RecordedScene, recordedMs: number): number => {
+  const list = scene.browserSnapshots !== undefined && scene.browserSnapshots.length > 0 ? scene.browserSnapshots : scene.snapshots;
   let found = 0;
-  scene.snapshots.forEach((snapshot, index) => {
+  list.forEach((snapshot, index) => {
     if (snapshot.tMs <= recordedMs) found = index;
   });
   return found;

@@ -29,15 +29,31 @@ export type RecordedSegment =
   | { readonly kind: 'focus'; readonly startMs: number; readonly endMs: number; readonly focus: CellRect; readonly zoom: number }
   | { readonly kind: 'click'; readonly startMs: number; readonly pressMs: number; readonly endMs: number; readonly from: CellPoint; readonly to: CellPoint; readonly zoom: number };
 
+export type BrowserSnapshot = {
+  readonly tMs: number;
+  readonly imagePath: string;
+};
+
+export type BrowserMeta = {
+  readonly surface: 'webui-desktop' | 'webui-mobile';
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly displayUrl: string;
+  readonly lanUrl?: string;
+};
+
 export type RecordedScene = {
   readonly spec: DemoSceneSpec;
   readonly endedAtMs: number;
   readonly segments: readonly RecordedSegment[];
   readonly snapshots: readonly TerminalSnapshot[];
+  readonly browser?: BrowserMeta;
+  readonly browserSnapshots?: readonly BrowserSnapshot[];
 };
 
 export type DemoRecording = {
   readonly cols: number;
   readonly rows: number;
   readonly scenes: readonly RecordedScene[];
+  readonly assetsDir?: string;
+  readonly cleanup?: () => void;
 };

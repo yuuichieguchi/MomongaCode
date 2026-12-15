@@ -131,7 +131,7 @@ export const renderDiffHtml = (diff: {
   readonly hunks?: readonly {
     readonly oldStart: number;
     readonly newStart: number;
-    readonly lines: readonly { readonly kind: 'context' | 'add' | 'remove'; readonly text: string }[];
+    readonly lines: readonly (string | { readonly kind: 'context' | 'add' | 'remove'; readonly text: string })[];
   }[];
 }): string => {
   if (diff.hunks === undefined || diff.hunks.length === 0) return '';
@@ -139,9 +139,14 @@ export const renderDiffHtml = (diff: {
   for (const hunk of diff.hunks) {
     rows.push(`<div class="diff-line hunk">@@ -${hunk.oldStart} +${hunk.newStart} @@</div>`);
     for (const line of hunk.lines) {
-      const prefix = line.kind === 'add' ? '+' : line.kind === 'remove' ? '-' : ' ';
-      const cls = line.kind === 'add' ? 'add' : line.kind === 'remove' ? 'del' : '';
-      rows.push(`<div class="diff-line ${cls}">${escapeHtml(prefix + line.text)}</div>`);
+      if (typeof line === 'string') {
+        const cls = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : '';
+        rows.push(`<div class="diff-line ${cls}">${escapeHtml(line)}</div>`);
+      } else {
+        const prefix = line.kind === 'add' ? '+' : line.kind === 'remove' ? '-' : ' ';
+        const cls = line.kind === 'add' ? 'add' : line.kind === 'remove' ? 'del' : '';
+        rows.push(`<div class="diff-line ${cls}">${escapeHtml(prefix + line.text)}</div>`);
+      }
     }
   }
   return `<div class="diff-block">${rows.join('')}</div>`;

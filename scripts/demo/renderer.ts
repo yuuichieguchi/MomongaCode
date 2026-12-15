@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { CHROME_READY_TIMEOUT_MS, connectCdp, resolveChromeBinary, waitForDevToolsPort } from './chrome.ts';
+import type { CdpClient } from './chrome.ts';
 import { GIF_FPS, GIF_HEIGHT, GIF_WIDTH } from './plan.ts';
 import type { DemoPlan } from './plan.ts';
 import { buildSceneTrack } from './camera.ts';
 import type { DemoRecording } from './recording.ts';
 
-export { GIF_FPS, GIF_HEIGHT, GIF_WIDTH };
+export { GIF_FPS, GIF_HEIGHT, GIF_WIDTH, resolveChromeBinary };
 
 const execFileAsync = promisify(execFile);
 
@@ -20,9 +22,8 @@ export const VIDEO_FPS = 30;
 
 const OUTRO_FRAMES = 100;
 const EVAL_CARD_DEFAULT_SEC = 4.6;
-const XFADE_FRAMES = 10;
+const XFADE_FRAMES = 14;
 const CANVAS_SUPERSAMPLE = 2;
-const CHROME_READY_TIMEOUT_MS = 20_000;
 const FFMPEG_TIMEOUT_MS = 180_000;
 
 export class RendererToolError extends Error {
@@ -31,27 +32,6 @@ export class RendererToolError extends Error {
     this.name = 'RendererToolError';
   }
 }
-
-const DEFAULT_CHROME_CANDIDATES = [
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  '/Applications/Chromium.app/Contents/MacOS/Chromium',
-] as const;
-
-export const resolveChromeBinary = (env: Readonly<Record<string, string | undefined>> = process.env): string | undefined => {
-  const override = env['CHROME_PATH'];
-  if (override !== undefined && override !== '' && fs.existsSync(override)) return override;
-  for (const candidate of DEFAULT_CHROME_CANDIDATES) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  for (const name of ['google-chrome', 'chromium', 'chromium-browser']) {
-    for (const dir of (env['PATH'] ?? '').split(path.delimiter)) {
-      if (dir === '') continue;
-      const full = path.join(dir, name);
-      if (fs.existsSync(full)) return full;
-    }
-  }
-  return undefined;
-};
 
 export const resolveFfmpegBinary = (env: Readonly<Record<string, string | undefined>> = process.env): string | undefined => {
   const override = env['FFMPEG_PATH'];
@@ -124,7 +104,23 @@ const evalCardMarkup = (card: DemoPlan['evalCard']): string => {
 export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): string => {
   const scenes = recording.scenes.map((scene) => {
     const track = buildSceneTrack(scene, { cols: recording.cols, rows: recording.rows }, VIDEO_FPS);
-    return { badge: scene.spec.badge, snapshots: scene.snapshots, frames: track.frames, snapshot: track.snapshot, camera: track.camera, pointer: track.pointer };
+    const surface = scene.browser?.surface ?? scene.spec.surface ?? 'terminal';
+    const browserSnapshots = scene.browserSnapshots?.map((snap) => ({
+      tMs: snap.tMs,
+      url: pathToFileURL(snap.imagePath).href,
+    }));
+    return {
+      badge: scene.spec.badge,
+      surface,
+      displayUrl: scene.browser?.displayUrl ?? null,
+      lanUrl: scene.browser?.lanUrl ?? null,
+      snapshots: browserSnapshots !== undefined && browserSnapshots.length > 0 ? [] : scene.snapshots,
+      browserSnapshots: browserSnapshots ?? [],
+      frames: track.frames,
+      snapshot: track.snapshot,
+      camera: track.camera,
+      pointer: track.pointer,
+    };
   });
   const payloadJson = JSON.stringify({
     version: plan.version,
@@ -437,24 +433,254 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     font-size: 22px;
     color: #7cc4fa;
   }
+  .web-frame {
+    position: absolute;
+    inset: 0;
+    width: 1768px;
+    height: 938px;
+    object-fit: cover;
+    display: block;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .browser-url-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 18px;
+    border-radius: 8px;
+    background: #232236;
+    border: 1px solid #353450;
+    color: #cdd6f4;
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .browser-lock {
+    color: #7ee787;
+    display: inline-flex;
+    align-items: center;
+  }
+  .mobile-layer {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 15;
+  }
+  .mobile-copy {
+    position: absolute;
+    left: 118px;
+    top: 214px;
+    width: 780px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .mobile-badge {
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 15px;
+    font-weight: 600;
+    color: #7cc4fa;
+    background: rgba(35, 34, 54, 0.92);
+    border: 1px solid #353450;
+    border-radius: 999px;
+    padding: 7px 16px;
+    margin-bottom: 26px;
+  }
+  .mobile-title {
+    font-size: 58px;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.025em;
+    color: #f0f4f8;
+    margin-bottom: 20px;
+  }
+  .mobile-sub {
+    font-size: 25px;
+    line-height: 1.45;
+    color: #b3becd;
+    margin-bottom: 34px;
+  }
+  .mobile-points {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-bottom: 34px;
+  }
+  .mobile-point {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 22px;
+    font-weight: 500;
+    color: #e6edf3;
+  }
+  .mobile-point-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: #173324;
+    border: 1px solid #2b6b46;
+    color: #7ee787;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .mobile-url-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 20px;
+    border-radius: 12px;
+    background: rgba(24, 23, 36, 0.94);
+    border: 1px solid #383752;
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 18px;
+    color: #7cc4fa;
+  }
+  .phone-frame {
+    position: absolute;
+    left: 1140px;
+    top: 66px;
+    width: 456px;
+    height: 948px;
+    padding: 12px;
+    border-radius: 56px;
+    background: linear-gradient(145deg, #2d2e44 0%, #171825 55%, #232438 100%);
+    box-shadow: 0 38px 90px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.14);
+  }
+  .phone-bezel {
+    width: 100%;
+    height: 100%;
+    border-radius: 44px;
+    background: #0f1219;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .phone-status {
+    height: 44px;
+    flex-shrink: 0;
+    padding: 0 26px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #f0f4f8;
+    font-size: 14px;
+    font-weight: 600;
+    position: relative;
+  }
+  .dynamic-island {
+    position: absolute;
+    left: 50%;
+    top: 10px;
+    transform: translateX(-50%);
+    width: 114px;
+    height: 26px;
+    border-radius: 16px;
+    background: #05060a;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .phone-url-bar {
+    height: 36px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 18px 4px;
+    border-bottom: 1px solid #1d2433;
+  }
+  .phone-url-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 14px;
+    border-radius: 999px;
+    background: #171d29;
+    border: 1px solid #283246;
+    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
+    font-size: 11.5px;
+    color: #b3becd;
+  }
+  .mobile-screen {
+    position: relative;
+    width: 432px;
+    height: 820px;
+    flex-shrink: 0;
+    overflow: hidden;
+    background: #0f1219;
+  }
+  .mobile-img {
+    width: 432px;
+    height: 820px;
+    object-fit: cover;
+    display: block;
+  }
+  .phone-home-bar {
+    height: 24px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0f1219;
+  }
+  .phone-home-pill {
+    width: 136px;
+    height: 5px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.34);
+  }
+  .touch-dot {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 28px;
+    height: 28px;
+    margin-left: -14px;
+    margin-top: -14px;
+    border-radius: 50%;
+    background: rgba(124, 196, 250, 0.42);
+    border: 2.5px solid #ffffff;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 25;
+  }
+  .touch-ripple {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 3px solid #7cc4fa;
+    transform: translate(-50%, -50%);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 24;
+  }
 </style>
 </head>
 <body>
   <div class="stage">
-    <div class="app-window">
+    <div class="app-window" id="app-window">
       <div class="titlebar">
         <div class="traffic-group">
           <span class="traffic red"></span>
           <span class="traffic yellow"></span>
           <span class="traffic green"></span>
         </div>
-        <div class="titlebar-center">${escapeHtml(plan.title)}</div>
+        <div class="titlebar-center" id="titlebar-center">${escapeHtml(plan.title)}</div>
         <div class="titlebar-pill" id="titlebar-pill"></div>
       </div>
 
       <div class="window-content">
         <canvas class="term-canvas" id="canvas-a" width="${1768 * CANVAS_SUPERSAMPLE}" height="${938 * CANVAS_SUPERSAMPLE}"></canvas>
         <canvas class="term-canvas" id="canvas-b" width="${1768 * CANVAS_SUPERSAMPLE}" height="${938 * CANVAS_SUPERSAMPLE}" style="opacity:0"></canvas>
+        <img class="web-frame" id="web-img-a" alt="" />
+        <img class="web-frame" id="web-img-b" alt="" />
 
         ${evalCardHtml}
         <div class="outro-layer" id="outro-layer">
@@ -472,6 +698,40 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
         </div>
       </div>
     </div>
+    <div class="mobile-layer" id="mobile-layer">
+      <div class="mobile-copy">
+        <div class="mobile-badge" id="mobile-badge">3 · Mobile — Continue Over LAN</div>
+        <div class="mobile-title">Continue on Mobile<br />or Tablet</div>
+        <div class="mobile-sub">Scan the LAN QR code from your terminal or Web UI — same live session over Wi-Fi, zero cloud.</div>
+        <div class="mobile-points">
+          <div class="mobile-point"><span class="mobile-point-icon">✓</span><span>Live-synced transcript, diffs &amp; tool cards</span></div>
+          <div class="mobile-point"><span class="mobile-point-icon">✓</span><span>Touch drawer for Sessions, Agents &amp; Tools</span></div>
+          <div class="mobile-point"><span class="mobile-point-icon">✓</span><span>Approve &amp; run commands remotely from anywhere</span></div>
+        </div>
+        <div class="mobile-url-chip" id="mobile-url-chip">http://192.168.1.42</div>
+      </div>
+      <div class="phone-frame">
+        <div class="phone-bezel">
+          <div class="phone-status">
+            <span>9:41</span>
+            <span class="dynamic-island"></span>
+            <span style="display:inline-flex;align-items:center;gap:6px;">
+              <svg width="15" height="11" viewBox="0 0 15 11" fill="currentColor"><rect x="0" y="7" width="2.5" height="4" rx="0.8"/><rect x="4" y="5" width="2.5" height="6" rx="0.8"/><rect x="8" y="3" width="2.5" height="8" rx="0.8"/><rect x="12" y="0" width="2.5" height="11" rx="0.8"/></svg>
+              <svg width="22" height="11" viewBox="0 0 22 11" fill="none"><rect x="0.7" y="0.7" width="18" height="9.6" rx="2.4" stroke="currentColor" stroke-width="1.2"/><rect x="2.3" y="2.3" width="14.8" height="6.4" rx="1.2" fill="currentColor"/><rect x="19.8" y="3.5" width="1.6" height="4" rx="0.8" fill="currentColor"/></svg>
+            </span>
+          </div>
+          <div class="phone-url-bar">
+            <span class="phone-url-pill" id="phone-url-pill">127.0.0.1</span>
+          </div>
+          <div class="mobile-screen">
+            <img class="mobile-img" id="mobile-img" alt="" />
+          </div>
+          <div class="phone-home-bar"><span class="phone-home-pill"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="touch-ripple" id="touch-ripple"></div>
+    <div class="touch-dot" id="touch-dot"></div>
     <div class="pointer-ripple" id="pointer-ripple"></div>
     <div class="pointer" id="pointer"><svg width="15" height="26" viewBox="0 0 15 26"><path d="M0 0 L0 21.5 L5.2 16.6 L8.6 24.6 L12.2 23.1 L8.9 15.3 L15.6 15.3 Z" fill="#ffffff" stroke="#14131f" stroke-width="1.5" stroke-linejoin="round"/></svg></div>
   </div>
@@ -479,8 +739,19 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
 <script>
 const DATA = ${payloadJson};
 const stage = document.querySelector('.stage');
+const appWindow = document.getElementById('app-window');
+const mobileLayer = document.getElementById('mobile-layer');
+const mobileBadge = document.getElementById('mobile-badge');
+const mobileUrlChip = document.getElementById('mobile-url-chip');
+const phoneUrlPill = document.getElementById('phone-url-pill');
+const mobileImg = document.getElementById('mobile-img');
+const webImgA = document.getElementById('web-img-a');
+const webImgB = document.getElementById('web-img-b');
+const titlebarCenter = document.getElementById('titlebar-center');
 const pointerEl = document.getElementById('pointer');
 const rippleEl = document.getElementById('pointer-ripple');
+const touchDot = document.getElementById('touch-dot');
+const touchRipple = document.getElementById('touch-ripple');
 const canvasA = document.getElementById('canvas-a');
 const canvasB = document.getElementById('canvas-b');
 const outroLayer = document.getElementById('outro-layer');
@@ -490,6 +761,50 @@ const titlebarPill = document.getElementById('titlebar-pill');
 const mascotCanvas = document.getElementById('mascot-canvas');
 const copyBtn = document.getElementById('copy-btn');
 const outroItems = [0, 1, 2, 3, 4, 5].map((idx) => document.getElementById('outro-el-' + idx));
+
+const M_SCREEN_LEFT = 1152;
+const M_SCREEN_TOP = 158;
+const M_SCREEN_W = 432;
+const M_SCREEN_H = 820;
+
+const setImgSrc = async (img, url) => {
+  if (!url) return;
+  if (img.dataset.currentSrc !== url) {
+    img.dataset.currentSrc = url;
+    img.src = url;
+  }
+  if (!img.complete) {
+    await new Promise((resolve) => {
+      img.addEventListener('load', resolve, { once: true });
+      img.addEventListener('error', resolve, { once: true });
+    });
+  }
+  if (typeof img.decode === 'function') {
+    await img.decode().catch(() => {});
+  }
+};
+
+const formatHostUrl = (urlStr) => {
+  if (!urlStr) return '';
+  return urlStr.replace(/[/]+$/, '').replace(/^https?:[/][/]/, '');
+};
+
+const updateTitlebarCenter = (scene) => {
+  if (scene && scene.surface === 'webui-desktop') {
+    const label = formatHostUrl(scene.displayUrl) || '127.0.0.1';
+    titlebarCenter.innerHTML = '<span class="browser-url-bar"><span class="browser-lock">🔒</span><span>' + label + '</span><span style="color:#7a869a;">·</span><span>MomongaCode Web UI</span></span>';
+  } else {
+    titlebarCenter.textContent = DATA.title;
+  }
+};
+
+const updateMobileChrome = (scene) => {
+  if (!scene) return;
+  mobileBadge.textContent = scene.badge || 'Mobile · LAN';
+  const targetUrl = scene.lanUrl || scene.displayUrl || 'http://192.168.1.42';
+  mobileUrlChip.textContent = targetUrl.replace(/[/]+$/, '');
+  phoneUrlPill.textContent = '🔒 ' + (formatHostUrl(targetUrl) || 'lan');
+};
 
 const COPY_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="9" y="5" width="10" height="10" rx="2" stroke="#b3becd" stroke-width="1.8"/><rect x="5" y="9" width="10" height="10" rx="2" fill="#2e2d42" stroke="#b3becd" stroke-width="1.8"/></svg>';
 const CHECK_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="#7ee787" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -802,12 +1117,41 @@ const renderMascotCanvas = (swing) => {
   ctx.globalAlpha = 1;
 };
 
-const snapshotOf = (scene, frame) => scene.snapshots[scene.snapshot[frame]];
+const snapshotOf = (scene, frame) => {
+  const idx = scene.snapshot[frame] || 0;
+  if (scene.surface !== 'terminal') {
+    return (scene.browserSnapshots && scene.browserSnapshots[idx]) || (scene.browserSnapshots && scene.browserSnapshots[0]) || null;
+  }
+  return (scene.snapshots && scene.snapshots[idx]) || { lines: [], cursor: { x: 0, y: 0, visible: false } };
+};
 
-const applyView = (scene, frame) => {
-  const camera = scene.camera[frame];
-  stage.style.transform = 'translate(' + camera.tx + 'px, ' + camera.ty + 'px) scale(' + camera.scale + ')';
+const applyPointerForSurface = (scene, frame) => {
   const pointer = scene.pointer[frame];
+  if (scene.surface === 'webui-mobile') {
+    pointerEl.style.opacity = '0';
+    rippleEl.style.opacity = '0';
+    const nx = (pointer.x - 77) / 1768;
+    const ny = (pointer.y - 97) / 938;
+    const tx = M_SCREEN_LEFT + nx * M_SCREEN_W;
+    const ty = M_SCREEN_TOP + ny * M_SCREEN_H;
+    touchDot.style.left = tx.toFixed(1) + 'px';
+    touchDot.style.top = ty.toFixed(1) + 'px';
+    touchDot.style.opacity = String(pointer.opacity);
+    touchDot.style.transform = pointer.ripple >= 0 && pointer.ripple < 0.25 ? 'scale(0.84)' : 'none';
+    touchRipple.style.left = tx.toFixed(1) + 'px';
+    touchRipple.style.top = ty.toFixed(1) + 'px';
+    if (pointer.ripple < 0) {
+      touchRipple.style.opacity = '0';
+      return;
+    }
+    const size = 2 * (10 + 26 * pointer.ripple);
+    touchRipple.style.width = size + 'px';
+    touchRipple.style.height = size + 'px';
+    touchRipple.style.opacity = String(0.65 * (1 - pointer.ripple));
+    return;
+  }
+  touchDot.style.opacity = '0';
+  touchRipple.style.opacity = '0';
   pointerEl.style.left = pointer.x + 'px';
   pointerEl.style.top = pointer.y + 'px';
   pointerEl.style.opacity = String(pointer.opacity);
@@ -824,10 +1168,59 @@ const applyView = (scene, frame) => {
   rippleEl.style.opacity = String(0.55 * (1 - pointer.ripple));
 };
 
+const applyView = (scene, frame) => {
+  if (scene.surface === 'webui-mobile') {
+    stage.style.transform = 'none';
+  } else {
+    const camera = scene.camera[frame];
+    stage.style.transform = 'translate(' + camera.tx + 'px, ' + camera.ty + 'px) scale(' + camera.scale + ')';
+  }
+  applyPointerForSurface(scene, frame);
+};
+
 const clearView = () => {
   stage.style.transform = 'none';
   pointerEl.style.opacity = '0';
   rippleEl.style.opacity = '0';
+  touchDot.style.opacity = '0';
+  touchRipple.style.opacity = '0';
+};
+
+const resetLayers = () => {
+  appWindow.style.opacity = '1';
+  appWindow.style.transform = 'none';
+  appWindow.style.filter = 'none';
+  mobileLayer.style.opacity = '0';
+  mobileLayer.style.transform = 'none';
+};
+
+const drawSlot = async (slot, scene, frame, timeSec, opacity) => {
+  const isCanvas = slot === 'A' ? canvasA : canvasB;
+  const isImg = slot === 'A' ? webImgA : webImgB;
+  if (scene.surface === 'terminal') {
+    isImg.style.opacity = '0';
+    renderSnapshotToCanvas(isCanvas, snapshotOf(scene, frame), timeSec);
+    isCanvas.style.opacity = String(opacity);
+  } else if (scene.surface === 'webui-desktop') {
+    isCanvas.style.opacity = '0';
+    const snap = snapshotOf(scene, frame);
+    if (snap && snap.url) await setImgSrc(isImg, snap.url);
+    isImg.style.opacity = String(opacity);
+  }
+};
+
+const hideSlot = (slot) => {
+  const isCanvas = slot === 'A' ? canvasA : canvasB;
+  const isImg = slot === 'A' ? webImgA : webImgB;
+  isCanvas.style.opacity = '0';
+  isImg.style.opacity = '0';
+};
+
+const findLastDesktopScene = (beforeIdx) => {
+  for (let k = beforeIdx; k >= 0; k -= 1) {
+    if (DATA.scenes[k].surface !== 'webui-mobile') return DATA.scenes[k];
+  }
+  return null;
 };
 
 const applyOutroReveal = (outroSec) => {
@@ -869,20 +1262,22 @@ const setEvalOpacity = (value) => {
 
 const titlebarLabel = (badge) => (DATA.showVersion ? badge + '  ·  v' + DATA.version : badge);
 
-window.__renderFrame = (frameIndex) => {
+window.__renderFrame = async (frameIndex) => {
   const half = DATA.xfadeFrames / 2;
   const timeSec = frameIndex / DATA.fps;
 
   if (DATA.evalCard && frameIndex >= outroStart - half && frameIndex <= outroStart + half) {
     const alpha = easeOutCubic((frameIndex - (outroStart - half)) / DATA.xfadeFrames);
     clearView();
-    canvasA.style.opacity = '0';
-    canvasB.style.opacity = '0';
+    resetLayers();
+    hideSlot('A');
+    hideSlot('B');
     setEvalOpacity(1);
     applyEvalReveal(1.5);
     outroLayer.style.opacity = String(alpha);
     titlebarPill.style.opacity = String(1 - alpha);
     titlebarPill.textContent = titlebarLabel(DATA.evalCard.badge);
+    updateTitlebarCenter(null);
     renderMascotCanvas(false);
     applyOutroReveal(alpha * 0.14);
     copyBtn.style.transform = 'scale(1)';
@@ -897,41 +1292,99 @@ window.__renderFrame = (frameIndex) => {
       const alpha = easeOutCubic((frameIndex - (boundary - half)) / DATA.xfadeFrames);
       const outScene = DATA.scenes[i];
       const outFrame = outScene.frames - 1;
-      renderSnapshotToCanvas(canvasA, snapshotOf(outScene, outFrame), timeSec);
-      canvasA.style.opacity = '1';
 
       if (i + 1 < DATA.scenes.length) {
         const inScene = DATA.scenes[i + 1];
-        renderSnapshotToCanvas(canvasB, snapshotOf(inScene, 0), timeSec);
-        canvasB.style.opacity = String(alpha);
         outroLayer.style.opacity = '0';
         setEvalOpacity(0);
-        if (alpha < 0.5) applyView(outScene, outFrame);
-        else applyView(inScene, 0);
+
+        if (inScene.surface === 'webui-mobile' && outScene.surface !== 'webui-mobile') {
+          await drawSlot('A', outScene, outFrame, timeSec, 1);
+          hideSlot('B');
+          const bgScale = 1 - 0.055 * alpha;
+          appWindow.style.opacity = String(1 - 0.84 * alpha);
+          appWindow.style.transform = 'scale(' + bgScale.toFixed(4) + ')';
+          appWindow.style.filter = 'blur(' + (5 * alpha).toFixed(2) + 'px)';
+          const snap = snapshotOf(inScene, 0);
+          if (snap && snap.url) await setImgSrc(mobileImg, snap.url);
+          updateMobileChrome(inScene);
+          mobileLayer.style.opacity = String(alpha);
+          mobileLayer.style.transform = 'translateY(' + (26 * (1 - alpha)).toFixed(2) + 'px)';
+          updateTitlebarCenter(outScene);
+          titlebarPill.style.opacity = '1';
+          titlebarPill.textContent = titlebarLabel(outScene.badge);
+          if (alpha < 0.5) applyView(outScene, outFrame);
+          else applyView(inScene, 0);
+          return;
+        }
+
+        resetLayers();
+        await drawSlot('A', outScene, outFrame, timeSec, 1);
+        await drawSlot('B', inScene, 0, timeSec, alpha);
         const activeScene = alpha < 0.5 ? outScene : inScene;
+        updateTitlebarCenter(activeScene);
         titlebarPill.style.opacity = '1';
         titlebarPill.textContent = titlebarLabel(activeScene.badge);
-      } else if (DATA.evalCard) {
+        if (alpha < 0.5) applyView(outScene, outFrame);
+        else applyView(inScene, 0);
+        return;
+      }
+
+      if (DATA.evalCard) {
+        resetLayers();
+        await drawSlot('A', outScene, outFrame, timeSec, 1);
+        hideSlot('B');
         if (alpha < 0.5) applyView(outScene, outFrame);
         else clearView();
-        canvasB.style.opacity = '0';
         outroLayer.style.opacity = '0';
         setEvalOpacity(alpha);
         applyEvalReveal(alpha * 0.14);
+        updateTitlebarCenter(outScene);
         titlebarPill.style.opacity = '1';
         titlebarPill.textContent = titlebarLabel(alpha < 0.5 ? outScene.badge : DATA.evalCard.badge);
-      } else {
+        return;
+      }
+
+      if (outScene.surface === 'webui-mobile') {
+        const bgScene = findLastDesktopScene(i - 1);
+        if (bgScene) await drawSlot('A', bgScene, bgScene.frames - 1, timeSec, 1 - alpha);
+        else hideSlot('A');
+        hideSlot('B');
+        const snap = snapshotOf(outScene, outFrame);
+        if (snap && snap.url) await setImgSrc(mobileImg, snap.url);
+        updateMobileChrome(outScene);
+        mobileLayer.style.opacity = String(1 - alpha);
+        mobileLayer.style.transform = 'translateY(' + (-16 * alpha).toFixed(2) + 'px)';
+        const winScale = 0.945 + 0.055 * alpha;
+        appWindow.style.opacity = String(0.16 + 0.84 * alpha);
+        appWindow.style.transform = 'scale(' + winScale.toFixed(4) + ')';
+        appWindow.style.filter = 'blur(' + (5 * (1 - alpha)).toFixed(2) + 'px)';
         if (alpha < 0.5) applyView(outScene, outFrame);
         else clearView();
-        canvasB.style.opacity = '0';
         outroLayer.style.opacity = String(alpha);
-        titlebarPill.style.opacity = String(1 - alpha);
+        updateTitlebarCenter(alpha < 0.5 ? bgScene : null);
+        titlebarPill.style.opacity = String(alpha < 0.5 ? 1 - alpha : 0);
         renderMascotCanvas(false);
         applyOutroReveal(alpha * 0.14);
         copyBtn.style.transform = 'scale(1)';
         copyBtn.className = 'copy-btn';
         copyBtn.innerHTML = COPY_SVG;
+        return;
       }
+
+      resetLayers();
+      await drawSlot('A', outScene, outFrame, timeSec, 1);
+      hideSlot('B');
+      if (alpha < 0.5) applyView(outScene, outFrame);
+      else clearView();
+      outroLayer.style.opacity = String(alpha);
+      updateTitlebarCenter(alpha < 0.5 ? outScene : null);
+      titlebarPill.style.opacity = String(1 - alpha);
+      renderMascotCanvas(false);
+      applyOutroReveal(alpha * 0.14);
+      copyBtn.style.transform = 'scale(1)';
+      copyBtn.className = 'copy-btn';
+      copyBtn.innerHTML = COPY_SVG;
       return;
     }
   }
@@ -939,11 +1392,13 @@ window.__renderFrame = (frameIndex) => {
   if (DATA.evalCard && frameIndex >= evalStart && frameIndex < outroStart) {
     const evalSec = (frameIndex - evalStart) / DATA.fps;
     clearView();
-    canvasA.style.opacity = '0';
-    canvasB.style.opacity = '0';
+    resetLayers();
+    hideSlot('A');
+    hideSlot('B');
     outroLayer.style.opacity = '0';
     setEvalOpacity(1);
     applyEvalReveal(0.14 + evalSec);
+    updateTitlebarCenter(null);
     titlebarPill.style.opacity = '1';
     titlebarPill.textContent = titlebarLabel(DATA.evalCard.badge);
     return;
@@ -959,12 +1414,34 @@ window.__renderFrame = (frameIndex) => {
     }
     const scene = DATA.scenes[sceneIdx];
     const localFrame = frameIndex - sceneStarts[sceneIdx];
-    renderSnapshotToCanvas(canvasA, snapshotOf(scene, localFrame), timeSec);
-    applyView(scene, localFrame);
-    canvasA.style.opacity = '1';
-    canvasB.style.opacity = '0';
     outroLayer.style.opacity = '0';
     setEvalOpacity(0);
+
+    if (scene.surface === 'webui-mobile') {
+      const bgScene = findLastDesktopScene(sceneIdx - 1);
+      if (bgScene) await drawSlot('A', bgScene, bgScene.frames - 1, timeSec, 1);
+      else hideSlot('A');
+      hideSlot('B');
+      appWindow.style.opacity = '0.16';
+      appWindow.style.transform = 'scale(0.945)';
+      appWindow.style.filter = 'blur(5px)';
+      const snap = snapshotOf(scene, localFrame);
+      if (snap && snap.url) await setImgSrc(mobileImg, snap.url);
+      updateMobileChrome(scene);
+      mobileLayer.style.opacity = '1';
+      mobileLayer.style.transform = 'none';
+      applyView(scene, localFrame);
+      updateTitlebarCenter(bgScene);
+      titlebarPill.style.opacity = '1';
+      titlebarPill.textContent = titlebarLabel(scene.badge);
+      return;
+    }
+
+    resetLayers();
+    await drawSlot('A', scene, localFrame, timeSec, 1);
+    hideSlot('B');
+    applyView(scene, localFrame);
+    updateTitlebarCenter(scene);
     titlebarPill.style.opacity = '1';
     titlebarPill.textContent = titlebarLabel(scene.badge);
     return;
@@ -972,10 +1449,12 @@ window.__renderFrame = (frameIndex) => {
 
   const outroSec = (frameIndex - outroStart) / DATA.fps;
   clearView();
-  canvasA.style.opacity = '0';
-  canvasB.style.opacity = '0';
+  resetLayers();
+  hideSlot('A');
+  hideSlot('B');
   setEvalOpacity(0);
   outroLayer.style.opacity = '1';
+  updateTitlebarCenter(null);
   titlebarPill.style.opacity = '0';
   renderMascotCanvas(Math.floor(outroSec / 0.35) % 2 === 1);
   applyOutroReveal(0.14 + outroSec);
@@ -996,77 +1475,11 @@ window.__renderFrame = (frameIndex) => {
   }
 };
 
-window.__renderFrame(0);
+void window.__renderFrame(0);
 </script>
 </body>
 </html>`;
 };
-
-type CdpClient = {
-  call(method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>>;
-  close(): void;
-};
-
-const connectCdp = (wsUrl: string): Promise<CdpClient> =>
-  new Promise((resolve, reject) => {
-    const ws = new WebSocket(wsUrl);
-    let nextId = 1;
-    const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (err: Error) => void }>();
-
-    ws.addEventListener('open', () => {
-      resolve({
-        call: (method, params = {}) =>
-          new Promise((res, rej) => {
-            const id = nextId;
-            nextId += 1;
-            pending.set(id, { resolve: res, reject: rej });
-            ws.send(JSON.stringify({ id, method, params }));
-          }),
-        close: () => {
-          ws.close();
-        },
-      });
-    });
-
-    ws.addEventListener('message', (event) => {
-      const msg = JSON.parse(String(event.data)) as { id?: number; result?: Record<string, unknown>; error?: { message?: string } };
-      if (msg.id === undefined) return;
-      const entry = pending.get(msg.id);
-      if (entry === undefined) return;
-      pending.delete(msg.id);
-      if (msg.error !== undefined) entry.reject(new Error(msg.error.message ?? `CDP error on ${msg.id}`));
-      else entry.resolve(msg.result ?? {});
-    });
-
-    ws.addEventListener('error', (event) => {
-      reject(new Error(`CDP WebSocket error: ${String(event)}`));
-    });
-  });
-
-const waitForDevToolsPort = (stderrStream: NodeJS.ReadableStream, timeoutMs: number): Promise<number> =>
-  new Promise((resolve, reject) => {
-    let buffer = '';
-    const timer = setTimeout(() => {
-      cleanup();
-      reject(new Error(`Chrome DevTools did not start within ${timeoutMs}ms\n${buffer}`));
-    }, timeoutMs);
-
-    const onData = (chunk: string): void => {
-      buffer += chunk;
-      const match = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(buffer);
-      if (match?.[1] !== undefined) {
-        cleanup();
-        resolve(Number(match[1]));
-      }
-    };
-
-    const cleanup = (): void => {
-      clearTimeout(timer);
-      stderrStream.off('data', onData);
-    };
-
-    stderrStream.on('data', onData);
-  });
 
 export const renderDemoArtifacts = async (
   plan: DemoPlan,
@@ -1182,6 +1595,7 @@ export const renderDemoArtifacts = async (
       await cdp.call('Runtime.evaluate', {
         expression: `window.__renderFrame(${frame})`,
         returnByValue: true,
+        awaitPromise: true,
       });
       const shot = await cdp.call('Page.captureScreenshot', { format: 'png' });
       const b64 = shot['data'];
