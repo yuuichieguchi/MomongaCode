@@ -1,5 +1,64 @@
 export type WebUiPanel = 'chat' | 'inspect' | 'codegraph' | 'oracles' | 'models' | 'settings' | 'memory' | 'extensions' | 'terminal';
-export type ThemeId = 'dark' | 'light' | 'dark-colorblind' | 'light-colorblind';
+export type ThemeId = 'auto' | 'dark' | 'light' | 'dark-colorblind' | 'light-colorblind';
+
+export type WebUiUserQuestion = {
+  readonly key: string;
+  readonly question: string;
+  readonly multiSelect: boolean;
+  readonly options: readonly { readonly label: string; readonly description?: string }[];
+};
+
+export type WebUiShownAgent = {
+  readonly runId: string;
+  readonly agent: string;
+  readonly model: string;
+  readonly effort?: string;
+  readonly state: string;
+};
+
+export type InboxRow = {
+  readonly id: string;
+  readonly seq: number;
+  readonly delivery: 'steer' | 'queue' | 'unknown';
+  readonly text: string;
+  readonly createdAt: number;
+};
+
+export type PeerMessageRow = {
+  readonly id: string;
+  readonly fromSessionId: string;
+  readonly fromSessionName?: string;
+  readonly text: string;
+  readonly createdAt: number;
+};
+
+export type WebUiAgentChoice = {
+  readonly value: string;
+  readonly name: string;
+  readonly description?: string;
+};
+
+export type WebUiUpdateStatus =
+  | { readonly kind: 'downloading'; readonly version: string; readonly percent?: number }
+  | { readonly kind: 'installing'; readonly version: string }
+  | { readonly kind: 'ready'; readonly version: string };
+
+export type WebUiSettingRowMeta = {
+  readonly key: string;
+  readonly label: string;
+  readonly section: string;
+  readonly readPoint: string;
+  readonly kind: string;
+  readonly enumValues?: readonly string[];
+  readonly description?: string;
+};
+
+export type ProjectMandateState = {
+  readonly found: boolean;
+  readonly file: string;
+  readonly approval: string;
+  readonly document?: Record<string, unknown>;
+};
 
 export type DiffLine = { readonly kind: 'context' | 'add' | 'remove'; readonly text: string };
 export type DiffHunk = { readonly oldStart: number; readonly newStart: number; readonly lines: readonly DiffLine[] };
@@ -51,6 +110,7 @@ export type PendingElicitation = {
     readonly options?: readonly { readonly value: string; readonly label: string }[];
     readonly url?: string;
   }[];
+  readonly userQuestions?: readonly WebUiUserQuestion[];
 };
 
 export type WebUiOverlayRow = {
@@ -97,6 +157,12 @@ export type WebUiOverlayState =
       readonly title: string;
       readonly line?: string;
       readonly cancellable: boolean;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'capture';
+      readonly title: string;
+      readonly problem?: string;
     };
 
 export type SlashCommandInfo = {
@@ -157,6 +223,7 @@ export type WebUiSnapshot = {
   readonly mode: string;
   readonly availableModes: readonly string[];
   readonly outputStyle: string | undefined;
+  readonly theme: ThemeId;
   readonly trust: { readonly decision: 'trusted' | 'untrusted' | 'pending'; readonly folder: string; readonly pendingItems: number };
   readonly entries: readonly { readonly id: number; readonly entry: TranscriptEntry }[];
   readonly approval: PendingApproval | undefined;
@@ -167,6 +234,16 @@ export type WebUiSnapshot = {
   readonly sessionTokens: number;
   readonly contextTokens: number;
   readonly subagents: readonly { readonly runId: string; readonly agent: string; readonly title: string | undefined; readonly awaitingApproval: boolean }[];
+  readonly shownAgent?: WebUiShownAgent;
+  readonly inbox: readonly InboxRow[];
+  readonly heldPeerMessages: readonly PeerMessageRow[];
+  readonly sessionActivity: Readonly<Record<string, 'running' | 'waiting'>>;
+  readonly agentMode?: string;
+  readonly availableAgentModes?: readonly WebUiAgentChoice[];
+  readonly agentEffort?: string;
+  readonly availableAgentEfforts?: readonly WebUiAgentChoice[];
+  readonly agentContextPercent?: number;
+  readonly updateStatus?: WebUiUpdateStatus;
   readonly suggestion: string | null;
   readonly overlay: WebUiOverlayState | undefined;
   readonly terminal: WebUiTerminalState;
@@ -193,11 +270,14 @@ export type SessionSummary = {
   readonly createdAt: number;
   readonly runs: number;
   readonly firstPrompt: string;
+  readonly activity?: 'running' | 'waiting';
 };
 
 export type WebUiEvent =
   | { readonly type: 'snapshot'; readonly state: WebUiSnapshot }
   | { readonly type: 'navigate'; readonly panel: WebUiPanel; readonly tab?: string }
   | { readonly type: 'toast'; readonly text: string }
+  | { readonly type: 'theme'; readonly theme: ThemeId }
+  | { readonly type: 'clipboard'; readonly text: string }
   | { readonly type: 'terminal.frame'; readonly terminal: WebUiTerminalState }
   | { readonly type: 'sessions.changed' };

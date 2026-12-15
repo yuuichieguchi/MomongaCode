@@ -14,11 +14,12 @@ import { renderOverlayModal } from './components/overlay-modal.ts';
 import { renderSettingsView } from './components/settings-view.ts';
 import { mountTerminalView } from './components/terminal-view.ts';
 import type { TerminalController } from './components/terminal-view.ts';
-import { isImeComposingKey } from './format.ts';
+import { isImeComposingKey, resolveEffectiveTheme } from './format.ts';
 import { escapeHtml } from './markdown.ts';
 import type { ServerInfo, SessionSummary, ThemeId, WebUiEvent, WebUiPanel, WebUiSnapshot } from './types.ts';
 
 const THEMES: readonly { readonly id: ThemeId; readonly label: string }[] = [
+  { id: 'auto', label: 'Auto' },
   { id: 'dark', label: 'Dark' },
   { id: 'light', label: 'Light' },
   { id: 'dark-colorblind', label: 'Dark CB' },
@@ -42,7 +43,10 @@ const BRAND_SVG = `
 
 const QR_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="4.5" height="4.5" rx="0.8"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="0.8"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="0.8"/><path d="M10 10h1.5v1.5H10zM12.5 10H14v2.5h-1.5zM10 12.5h2V14h-2zM13.2 13.2h.8v.8h-.8z" fill="currentColor" stroke="none"/></svg>`;
 const MORE_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>`;
-const TOOLS_CHEVRON_SVG = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>`;
+const TOOLS_ICON_SVG = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>`;
+const TOOLS_CHEVRON_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>`;
+const AGENT_ACTIVE_SVG = `<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2L14 8L8 14L2 8Z" fill="currentColor"/></svg>`;
+const AGENT_INACTIVE_SVG = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.4L13.6 8L8 13.6L2.4 8Z"/></svg>`;
 
 const TOOLS_NAV: readonly { readonly id: WebUiPanel; readonly label: string; readonly icon: string }[] = [
   {
@@ -90,11 +94,13 @@ const readStoredTheme = (): ThemeId => {
   } catch {
     // ignore storage errors
   }
-  return 'dark';
+  return 'auto';
 };
 
 const applyTheme = (theme: ThemeId): void => {
-  document.documentElement.dataset['theme'] = theme;
+  const prefersLight =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches;
+  document.documentElement.dataset['theme'] = resolveEffectiveTheme(theme, prefersLight);
   try {
     localStorage.setItem(THEME_STORAGE_KEY, theme);
   } catch {
@@ -149,6 +155,14 @@ const bootstrap = async (): Promise<void> => {
   }
 
   let snapshot = await api.state();
+  if (THEMES.some((t) => t.id === snapshot.theme)) {
+    currentTheme = snapshot.theme;
+    applyTheme(currentTheme);
+  }
+  const colorSchemeMedia = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: light)') : undefined;
+  colorSchemeMedia?.addEventListener?.('change', () => {
+    if (currentTheme === 'auto') applyTheme('auto');
+  });
   let sessions: SessionSummary[] = [];
   let activePanel: WebUiPanel = 'chat';
   let chatCtrl: ChatController | undefined;
@@ -265,9 +279,12 @@ const bootstrap = async (): Promise<void> => {
     ).join('');
     navEl.innerHTML = `
       <button type="button" class="nav-btn sidebar-tools-toggle${!toolsExpanded && activeTool !== undefined ? ' active' : ''}" id="sidebar-tools-toggle" aria-expanded="${toolsExpanded ? 'true' : 'false'}">
-        <span class="sidebar-tools-chevron${toolsExpanded ? ' open' : ''}">${TOOLS_CHEVRON_SVG}</span>
+        ${TOOLS_ICON_SVG}
         <span>Tools</span>
-        ${!toolsExpanded && activeTool !== undefined ? `<span class="sidebar-tools-active-hint">${escapeHtml(activeTool.label)}</span>` : ''}
+        <span class="sidebar-tools-right">
+          ${!toolsExpanded && activeTool !== undefined ? `<span class="sidebar-tools-active-hint">${escapeHtml(activeTool.label)}</span>` : ''}
+          <span class="sidebar-tools-chevron${toolsExpanded ? ' open' : ''}">${TOOLS_CHEVRON_SVG}</span>
+        </span>
       </button>
       <div class="sidebar-tools-list${toolsExpanded ? '' : ' hidden'}" id="sidebar-tools-list">
         ${toolButtons}
@@ -286,9 +303,19 @@ const bootstrap = async (): Promise<void> => {
             .map((s) => {
               const title = s.name || s.firstPrompt || s.id.slice(0, 8);
               const active = s.id === snapshot.sessionId;
+              const activity = snapshot.sessionActivity[s.id] ?? s.activity;
+              const activityMark =
+                activity === 'waiting'
+                  ? `<span class="session-activity waiting" title="Waiting for approval/input">!</span>`
+                  : activity === 'running'
+                    ? `<span class="session-activity running" title="Running in background">●</span>`
+                    : '';
               return `
                 <button type="button" class="session-item${active ? ' active' : ''}" data-session-id="${escapeHtml(s.id)}">
-                  <span class="session-title">${escapeHtml(title)}</span>
+                  <span class="session-item-top">
+                    <span class="session-title">${escapeHtml(title)}</span>
+                    ${activityMark}
+                  </span>
                   <span class="session-meta"><span>${s.runs} runs</span><span>${escapeHtml(s.id.slice(0, 8))}</span></span>
                 </button>
               `;
@@ -337,6 +364,7 @@ const bootstrap = async (): Promise<void> => {
         (next) => {
           currentTheme = next;
           applyTheme(next);
+          void api.slash(`/theme ${next}`).catch(() => undefined);
           toast(`Theme: ${next}`);
         },
         toast,
@@ -360,13 +388,26 @@ const bootstrap = async (): Promise<void> => {
 
   const renderSidebarMeta = (): void => {
     sessionsTitleEl.textContent = `Sessions in ${folderNameOf(snapshot.cwd)}`;
-    sidebarVersionEl.textContent = `v${snapshot.version}`;
+    const upd = snapshot.updateStatus;
+    const updText =
+      upd === undefined
+        ? ''
+        : upd.kind === 'downloading'
+          ? `updating v${upd.version}${upd.percent === undefined ? '' : ` ${upd.percent}%`}`
+          : upd.kind === 'installing'
+            ? `installing v${upd.version}`
+            : `v${upd.version} ready`;
+    sidebarVersionEl.innerHTML = `<span>v${escapeHtml(snapshot.version)}</span>${updText ? `<span class="sidebar-update-pill" title="Update status">${escapeHtml(updText)}</span>` : ''}`;
+
+    const shownRunId = snapshot.shownAgent?.runId;
+    const mainActive = shownRunId === undefined;
     const agentRows = [
-      `<div class="agent-row active"><span class="agent-row-name">◆ main</span></div>`,
-      ...snapshot.subagents.map(
-        (sub) =>
-          `<div class="agent-row${sub.awaitingApproval ? ' waiting' : ''}" title="${escapeHtml(sub.title ?? sub.agent)}"><span class="agent-row-name">◇ ${escapeHtml(sub.agent)}</span>${sub.awaitingApproval ? '<span class="badge badge-awaiting">wait</span>' : ''}</div>`,
-      ),
+      `<button type="button" class="agent-row${mainActive ? ' active' : ''}" data-agent-run-id="" title="Main agent transcript">${mainActive ? AGENT_ACTIVE_SVG : AGENT_INACTIVE_SVG}<span class="agent-row-name">main</span></button>`,
+      ...snapshot.subagents.map((sub) => {
+        const isShown = shownRunId === sub.runId;
+        const label = sub.title ? `${sub.agent}: ${sub.title}` : sub.agent;
+        return `<button type="button" class="agent-row${isShown ? ' active' : ''}${sub.awaitingApproval ? ' waiting' : ''}" data-agent-run-id="${escapeHtml(sub.runId)}" title="${escapeHtml(label)}">${isShown ? AGENT_ACTIVE_SVG : AGENT_INACTIVE_SVG}<span class="agent-row-name">${escapeHtml(label)}</span>${sub.awaitingApproval ? '<span class="badge badge-awaiting">wait</span>' : ''}</button>`;
+      }),
     ];
     const countBadge =
       snapshot.subagents.length > 0 ? `<span class="sidebar-agents-count">${snapshot.subagents.length + 1}</span>` : '';
@@ -384,7 +425,12 @@ const bootstrap = async (): Promise<void> => {
     shellEl.classList.toggle('busy', snapshot.busy);
     modelPillLabel.textContent = snapshot.shownModel ?? snapshot.model ?? 'Connect model';
 
-    if (snapshot.availableEfforts.length === 0) {
+    if (snapshot.availableAgentEfforts !== undefined && snapshot.availableAgentEfforts.length > 0) {
+      effortSelect.classList.remove('hidden');
+      effortSelect.innerHTML = snapshot.availableAgentEfforts
+        .map((eff) => `<option value="${escapeHtml(eff.value)}" ${eff.value === snapshot.agentEffort ? 'selected' : ''}>effort: ${escapeHtml(eff.name)}</option>`)
+        .join('');
+    } else if (snapshot.availableEfforts.length === 0) {
       effortSelect.classList.add('hidden');
     } else {
       effortSelect.classList.remove('hidden');
@@ -394,9 +440,15 @@ const bootstrap = async (): Promise<void> => {
       ].join('');
     }
 
-    modeSelect.innerHTML = snapshot.availableModes
-      .map((m) => `<option value="${escapeHtml(m)}" ${m === snapshot.mode ? 'selected' : ''}>${escapeHtml(m)}</option>`)
-      .join('');
+    if (snapshot.availableAgentModes !== undefined && snapshot.availableAgentModes.length > 0) {
+      modeSelect.innerHTML = snapshot.availableAgentModes
+        .map((m) => `<option value="${escapeHtml(m.value)}" ${m.value === snapshot.agentMode ? 'selected' : ''}>${escapeHtml(m.name)}</option>`)
+        .join('');
+    } else {
+      modeSelect.innerHTML = snapshot.availableModes
+        .map((m) => `<option value="${escapeHtml(m)}" ${m === snapshot.mode ? 'selected' : ''}>${escapeHtml(m)}</option>`)
+        .join('');
+    }
     renderSidebarMeta();
   };
 
@@ -404,9 +456,10 @@ const bootstrap = async (): Promise<void> => {
     const prevOverlayJson = JSON.stringify(snapshot.overlay);
     const nextOverlayJson = JSON.stringify(next.overlay);
     const prevSessionId = snapshot.sessionId;
+    const prevActivityJson = JSON.stringify(snapshot.sessionActivity);
     snapshot = next;
     renderTopbarFromSnapshot();
-    if (prevSessionId !== next.sessionId) renderSessions();
+    if (prevSessionId !== next.sessionId || prevActivityJson !== JSON.stringify(next.sessionActivity)) renderSessions();
     if (prevOverlayJson !== nextOverlayJson) renderOverlayModal(overlayRootEl, next.overlay, toast);
     chatCtrl?.update(next);
     terminalCtrl?.update(next.terminal);
@@ -570,6 +623,7 @@ const bootstrap = async (): Promise<void> => {
       btn.addEventListener('click', () => {
         currentTheme = btn.dataset['themeId'] as ThemeId;
         applyTheme(currentTheme);
+        void api.slash(`/theme ${currentTheme}`).catch(() => undefined);
         toast(`Theme: ${currentTheme}`);
         openMoreMenu();
       });
@@ -590,6 +644,20 @@ const bootstrap = async (): Promise<void> => {
     const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.nav-btn[data-panel]');
     if (btn === null) return;
     switchPanel(btn.dataset['panel'] as WebUiPanel);
+  });
+
+  agentsListEl.addEventListener('click', (ev) => {
+    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.agent-row[data-agent-run-id]');
+    if (btn === null) return;
+    const runId = btn.dataset['agentRunId'] ?? '';
+    void api
+      .selectAgent(runId === '' ? null : runId)
+      .then((next) => {
+        applySnapshot(next);
+        if (activePanel !== 'chat') switchPanel('chat');
+        else closeSidebarMobile();
+      })
+      .catch((err) => toast(err instanceof Error ? err.message : String(err)));
   });
 
   sessionsListEl.addEventListener('click', (ev) => {
@@ -653,7 +721,15 @@ const bootstrap = async (): Promise<void> => {
     (event: WebUiEvent) => {
       if (event.type === 'snapshot') applySnapshot(event.state);
       else if (event.type === 'toast') toast(event.text);
-      else if (event.type === 'navigate') switchPanel(event.panel, event.tab);
+      else if (event.type === 'theme') {
+        currentTheme = event.theme;
+        applyTheme(currentTheme);
+      } else if (event.type === 'clipboard') {
+        void navigator.clipboard
+          ?.writeText(event.text)
+          .then(() => toast('Copied to clipboard.'))
+          .catch(() => undefined);
+      } else if (event.type === 'navigate') switchPanel(event.panel, event.tab);
       else if (event.type === 'terminal.frame') terminalCtrl?.update(event.terminal);
       else if (event.type === 'sessions.changed') void refreshSessions();
     },

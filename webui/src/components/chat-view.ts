@@ -1,7 +1,16 @@
 import { api } from '../api.ts';
-import { TAIL_WAG_FRAMES, TAIL_WAG_INTERVAL_MS, formatStatusMetrics, formatThoughtHeader, isImeComposingKey, renderMomongaFigureHtml } from '../format.ts';
+import {
+  TAIL_WAG_FRAMES,
+  TAIL_WAG_INTERVAL_MS,
+  filterSlashCompletions,
+  formatStatusMetrics,
+  formatThoughtHeader,
+  formatTokensCompact,
+  isImeComposingKey,
+  renderMomongaFigureHtml,
+} from '../format.ts';
 import { escapeHtml, renderDiffHtml, renderMarkdownSafe } from '../markdown.ts';
-import type { PendingElicitation, SlashCommandInfo, TranscriptEntry, WebUiSnapshot } from '../types.ts';
+import type { PendingElicitation, TranscriptEntry, WebUiSnapshot, WebUiUserQuestion } from '../types.ts';
 
 type PendingImage = { readonly name: string; readonly mediaType: string; readonly data: string; readonly previewUrl: string };
 
@@ -22,7 +31,14 @@ const renderEntry = (id: number, entry: TranscriptEntry, loadedToolOutputs: Map<
         </div>
       `;
     case 'assistant':
-      return `<div class="entry entry-assistant md-body" data-entry-id="${id}">${renderMarkdownSafe(entry.text)}</div>`;
+      return `
+        <div class="entry entry-assistant" data-entry-id="${id}">
+          <div class="assistant-entry-head">
+            <button type="button" class="btn btn-sm copy-answer-btn" data-copy-entry-id="${id}" title="Copy response">Copy</button>
+          </div>
+          <div class="md-body">${renderMarkdownSafe(entry.text)}</div>
+        </div>
+      `;
     case 'thought': {
       const header = formatThoughtHeader(entry.startedAt, entry.endedAt);
       const isThinking = entry.endedAt === undefined;
@@ -77,6 +93,64 @@ const renderEntry = (id: number, entry: TranscriptEntry, loadedToolOutputs: Map<
     case 'wait':
       return entry.retired ? '' : `<div class="entry entry-notice" data-entry-id="${id}">${escapeHtml(entry.text)}</div>`;
   }
+};
+
+type QuestionUiState = {
+  readonly inputId: string;
+  step: number;
+  selected: Record<string, string[]>;
+  otherChecked: Record<string, boolean>;
+  otherText: Record<string, string>;
+};
+
+const renderQuestionCard = (qState: QuestionUiState, questions: readonly WebUiUserQuestion[]): string => {
+  const safeStep = Math.min(qState.step, questions.length - 1);
+  const q = questions[safeStep];
+  if (q === undefined) return '';
+  const chosen = qState.selected[q.key] ?? [];
+  const otherOn = qState.otherChecked[q.key] === true;
+  const custom = qState.otherText[q.key] ?? '';
+  const inputType = q.multiSelect ? 'checkbox' : 'radio';
+  return `
+    <div class="action-card question-card" id="user-question-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>${escapeHtml(q.question)}</strong>
+        ${questions.length > 1 ? `<span class="badge">${safeStep + 1} / ${questions.length}</span>` : ''}
+      </div>
+      <div class="question-options">
+        ${q.options
+          .map((opt) => {
+            const checked = !otherOn || q.multiSelect ? chosen.includes(opt.label) : false;
+            return `
+              <label class="question-option">
+                <input type="${inputType}" name="uq-choice" value="${escapeHtml(opt.label)}" ${checked ? 'checked' : ''} />
+                <span>
+                  <span style="font-weight:500;">${escapeHtml(opt.label)}</span>
+                  ${opt.description ? `<span style="display:block;font-size:12px;color:var(--text-muted);">${escapeHtml(opt.description)}</span>` : ''}
+                </span>
+              </label>
+            `;
+          })
+          .join('')}
+        <label class="question-option">
+          <input type="${inputType}" name="uq-choice" value="__OTHER__" ${otherOn ? 'checked' : ''} />
+          <span style="font-weight:500;">Other</span>
+        </label>
+        ${
+          otherOn
+            ? `<input id="question-other-input" class="input-field" type="text" value="${escapeHtml(custom)}" placeholder="Type your answer..." autocomplete="off" />`
+            : ''
+        }
+      </div>
+      <div class="action-row" style="justify-content:space-between;">
+        <div>
+          ${safeStep > 0 ? '<button type="button" class="btn btn-sm" id="uq-back">Back</button>' : ''}
+          <button type="button" class="btn btn-sm" id="uq-cancel">Cancel</button>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="uq-next">${safeStep + 1 < questions.length ? 'Next →' : 'Submit'}</button>
+      </div>
+    </div>
+  `;
 };
 
 const renderElicitationCard = (elicitation: PendingElicitation): string => `
@@ -139,11 +213,16 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
             <button type="button" class="dropdown-item" data-plus-action="mention">Reference file (@)</button>
             <button type="button" class="dropdown-item" data-plus-action="slash">Slash command (/)</button>
           </div>
+          <div class="inbox-strip hidden" id="inbox-strip"></div>
           <div class="attachment-strip hidden" id="attachment-strip"></div>
           <div class="composer-box">
             <input type="file" id="image-file-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple class="hidden" />
             <button type="button" class="icon-btn composer-plus-btn" id="composer-plus-btn" title="Attach or insert" aria-label="Attach or insert" aria-haspopup="menu" aria-expanded="false">${PLUS_ICON_SVG}</button>
             <textarea id="composer-input" class="composer-input" rows="1" placeholder="Ask MomongaCode, /command, @file, or !shell..."></textarea>
+            <select class="pill-select composer-delivery-select hidden" id="delivery-select" title="Message delivery while busy">
+              <option value="steer">Steer</option>
+              <option value="queue">Queue</option>
+            </select>
             <button type="button" class="icon-btn stop-run-btn hidden" id="stop-run-btn" title="Stop run" aria-label="Stop run">${STOP_ICON_SVG}</button>
             <button type="button" class="icon-btn send-btn" id="send-btn" title="Send message" aria-label="Send message">${SEND_ICON_SVG}</button>
           </div>
@@ -156,12 +235,14 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   const scrollEl = container.querySelector('#transcript-scroll') as HTMLElement;
   const innerEl = container.querySelector('#transcript-inner') as HTMLElement;
   const statusStrip = container.querySelector('#status-strip') as HTMLElement;
+  const inboxStrip = container.querySelector('#inbox-strip') as HTMLElement;
   const attachStrip = container.querySelector('#attachment-strip') as HTMLElement;
   const popoverEl = container.querySelector('#autocomplete-popover') as HTMLElement;
   const fileInput = container.querySelector('#image-file-input') as HTMLInputElement;
   const plusBtn = container.querySelector('#composer-plus-btn') as HTMLButtonElement;
   const plusMenu = container.querySelector('#composer-plus-menu') as HTMLElement;
   const textarea = container.querySelector('#composer-input') as HTMLTextAreaElement;
+  const deliverySelect = container.querySelector('#delivery-select') as HTMLSelectElement;
   const stopBtn = container.querySelector('#stop-run-btn') as HTMLButtonElement;
   const sendBtn = container.querySelector('#send-btn') as HTMLButtonElement;
 
@@ -170,12 +251,24 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   let cachedFiles: string[] | undefined;
   let autocompleteItems: { label: string; detail: string; fill: string }[] = [];
   let autocompleteIdx = 0;
+  let promptHistory: string[] = [];
+  let historyCursor = -1;
+  let savedDraft = '';
   let wagTimer: number | undefined;
   let tailSwung = false;
   let initialWagStarted = false;
   let destroyed = false;
+  let questionUi: QuestionUiState | undefined;
+  const assistantTexts = new Map<number, string>();
   const loadedToolOutputs = new Map<string, string>();
   const toolOffsets = new Map<string, number>();
+
+  void api
+    .history()
+    .then((res) => {
+      promptHistory = res.history;
+    })
+    .catch(() => undefined);
 
   const prefersReducedMotion = (): boolean =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -341,17 +434,8 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
 
   const updateAutocomplete = async (): Promise<void> => {
     const val = textarea.value;
-    if (val.startsWith('/') && !val.includes('\n') && !val.includes(' ')) {
-      const q = val.slice(1).toLowerCase();
-      const cmds: readonly SlashCommandInfo[] = currentSnapshot?.slashCommands ?? [];
-      autocompleteItems = cmds
-        .filter((cmd) => cmd.name.toLowerCase().startsWith(q))
-        .slice(0, 10)
-        .map((cmd) => ({
-          label: `/${cmd.name}${cmd.usage ? ` ${cmd.usage}` : ''}`,
-          detail: cmd.description,
-          fill: `/${cmd.name} `,
-        }));
+    if (val.startsWith('/') && !val.includes('\n')) {
+      autocompleteItems = filterSlashCompletions(currentSnapshot?.slashCommands ?? [], val);
       autocompleteIdx = 0;
       renderPopover();
       return;
@@ -386,6 +470,11 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     if (trimmed === '' && pendingImages.length === 0) return;
     autocompleteItems = [];
     renderPopover();
+    if (trimmed !== '' && promptHistory[promptHistory.length - 1] !== trimmed) {
+      promptHistory.push(trimmed);
+    }
+    historyCursor = -1;
+    savedDraft = '';
     const images = pendingImages.map(({ mediaType, data }) => ({ mediaType, data }));
     textarea.value = '';
     textarea.style.height = 'auto';
@@ -395,10 +484,13 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     try {
       if (trimmed.startsWith('/')) {
         await api.slash(trimmed);
+      } else if (trimmed.startsWith('!!') && trimmed.length > 2) {
+        await api.runShell(trimmed.slice(2).trim(), false);
       } else if (trimmed.startsWith('!') && trimmed.length > 1) {
         await api.runShell(trimmed.slice(1).trim(), true);
       } else {
-        await api.prompt(raw, images.length > 0 ? images : undefined);
+        const delivery = currentSnapshot?.busy === true ? (deliverySelect.value === 'queue' ? 'queue' : 'steer') : undefined;
+        await api.prompt(raw, images.length > 0 ? images : undefined, delivery);
       }
     } catch (error) {
       onToast(error instanceof Error ? error.message : String(error));
@@ -407,7 +499,15 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
 
   sendBtn.addEventListener('click', () => void submit());
   stopBtn.addEventListener('click', () => {
-    void api.cancel().catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+    const stopPromise = currentSnapshot?.shellRunning ? api.stopShell() : api.cancel();
+    void stopPromise.catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+  });
+  inboxStrip.addEventListener('click', (ev) => {
+    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.inbox-withdraw-btn');
+    if (btn === null) return;
+    const id = btn.dataset['inboxId'] ?? '';
+    if (id === '') return;
+    void api.withdrawInbox(id).then(update).catch((err) => onToast(err instanceof Error ? err.message : String(err)));
   });
 
   let imeComposing = false;
@@ -467,6 +567,34 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
         return;
       }
     }
+    if (ev.key === 'ArrowUp' && promptHistory.length > 0 && !textarea.value.slice(0, textarea.selectionStart ?? 0).includes('\n')) {
+      ev.preventDefault();
+      if (historyCursor === -1) {
+        savedDraft = textarea.value;
+        historyCursor = promptHistory.length - 1;
+      } else if (historyCursor > 0) {
+        historyCursor -= 1;
+      }
+      textarea.value = promptHistory[historyCursor] ?? '';
+      textarea.style.height = 'auto';
+      textarea.style.height = `${Math.min(180, textarea.scrollHeight)}px`;
+      textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
+      return;
+    }
+    if (ev.key === 'ArrowDown' && historyCursor !== -1 && !textarea.value.slice(textarea.selectionEnd ?? textarea.value.length).includes('\n')) {
+      ev.preventDefault();
+      if (historyCursor < promptHistory.length - 1) {
+        historyCursor += 1;
+        textarea.value = promptHistory[historyCursor] ?? '';
+      } else {
+        historyCursor = -1;
+        textarea.value = savedDraft;
+      }
+      textarea.style.height = 'auto';
+      textarea.style.height = `${Math.min(180, textarea.scrollHeight)}px`;
+      textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
+      return;
+    }
     if (ev.key === 'Escape') {
       closePlusMenu();
       return;
@@ -481,6 +609,33 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     const target = ev.target as HTMLElement;
     if (target.closest('#hero-momonga-art') !== null) {
       startWag();
+      return;
+    }
+    if (target.closest('#back-to-main-btn') !== null) {
+      void api.selectAgent(null).then(update).catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+      return;
+    }
+    if (target.closest('[data-review-trust]') !== null) {
+      void api.reviewTrustItems().catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+      return;
+    }
+    const peerBtn = target.closest<HTMLButtonElement>('[data-peer-decision]');
+    if (peerBtn !== null) {
+      const id = peerBtn.dataset['peerId'] ?? '';
+      const decision = peerBtn.dataset['peerDecision'] as 'allow' | 'deny';
+      if (id) void api.resolvePeerMessage(id, decision).catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+      return;
+    }
+    const copyAnswerBtn = target.closest<HTMLButtonElement>('.copy-answer-btn');
+    if (copyAnswerBtn !== null) {
+      const entryId = Number(copyAnswerBtn.dataset['copyEntryId']);
+      const raw = assistantTexts.get(entryId) ?? '';
+      if (raw !== '') {
+        void navigator.clipboard?.writeText(raw).then(() => {
+          copyAnswerBtn.textContent = 'Copied';
+          onToast('Answer copied.');
+        });
+      }
       return;
     }
     const copyBtn = target.closest<HTMLButtonElement>('.copy-code-btn');
@@ -539,8 +694,22 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   const update = (snapshot: WebUiSnapshot): void => {
     const wasAtBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 64;
     currentSnapshot = snapshot;
+    assistantTexts.clear();
 
     const pieces: string[] = [];
+    if (snapshot.shownAgent !== undefined) {
+      pieces.push(`
+        <div class="subagent-banner">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong>Subagent ${escapeHtml(snapshot.shownAgent.agent)}</strong>
+            <span class="badge">${escapeHtml(snapshot.shownAgent.state)}</span>
+            <span class="mono" style="font-size:12px;color:var(--text-muted);">${escapeHtml(snapshot.shownAgent.model)}</span>
+          </div>
+          <button type="button" class="btn btn-sm" id="back-to-main-btn">← Back to main</button>
+        </div>
+      `);
+    }
+
     if (snapshot.trust.decision !== 'trusted') {
       pieces.push(`
         <div class="action-card trust-card">
@@ -553,6 +722,33 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
           </div>
         </div>
       `);
+    } else if (snapshot.trust.pendingItems > 0) {
+      pieces.push(`
+        <div class="action-card trust-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong>${snapshot.trust.pendingItems} pending folder item${snapshot.trust.pendingItems === 1 ? '' : 's'}</strong>
+              <div style="font-size:12.5px;color:var(--text-muted);">Folder hooks, MCP servers, agents, or mandate awaiting approval.</div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" data-review-trust="1">Review &amp; Approve</button>
+          </div>
+        </div>
+      `);
+    }
+
+    if (snapshot.heldPeerMessages.length > 0) {
+      for (const msg of snapshot.heldPeerMessages) {
+        pieces.push(`
+          <div class="action-card peer-msg-card">
+            <div style="font-weight:600;">Peer message from ${escapeHtml(msg.fromSessionName || msg.fromSessionId.slice(0, 8))}</div>
+            <div style="font-size:13px;white-space:pre-wrap;">${escapeHtml(msg.text)}</div>
+            <div class="action-row">
+              <button type="button" class="btn btn-primary btn-sm" data-peer-id="${escapeHtml(msg.id)}" data-peer-decision="allow">Allow</button>
+              <button type="button" class="btn btn-sm" data-peer-id="${escapeHtml(msg.id)}" data-peer-decision="deny">Deny</button>
+            </div>
+          </div>
+        `);
+      }
     }
 
     if (snapshot.entries.length === 0) {
@@ -568,6 +764,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     } else {
       stopWag();
       for (const item of snapshot.entries) {
+        if (item.entry.kind === 'assistant') assistantTexts.set(item.id, item.entry.text);
         const html = renderEntry(item.id, item.entry, loadedToolOutputs);
         if (html !== '') pieces.push(html);
       }
@@ -596,7 +793,17 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     }
 
     if (snapshot.elicitation !== undefined) {
-      pieces.push(renderElicitationCard(snapshot.elicitation));
+      if (snapshot.elicitation.userQuestions !== undefined && snapshot.elicitation.userQuestions.length > 0) {
+        if (questionUi === undefined || questionUi.inputId !== snapshot.elicitation.inputId) {
+          questionUi = { inputId: snapshot.elicitation.inputId, step: 0, selected: {}, otherChecked: {}, otherText: {} };
+        }
+        pieces.push(renderQuestionCard(questionUi, snapshot.elicitation.userQuestions));
+      } else {
+        questionUi = undefined;
+        pieces.push(renderElicitationCard(snapshot.elicitation));
+      }
+    } else {
+      questionUi = undefined;
     }
 
     if (snapshot.suggestion && !snapshot.busy) {
@@ -613,6 +820,81 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
         initialWagStarted = true;
         startWag();
       }
+    }
+
+    const uqCard = innerEl.querySelector('#user-question-card');
+    const elicit = snapshot.elicitation;
+    const questions = elicit?.userQuestions;
+    if (uqCard !== null && questionUi !== undefined && elicit !== undefined && questions !== undefined && questions.length > 0) {
+      const ui = questionUi;
+      const q = questions[Math.min(ui.step, questions.length - 1)]!;
+      const captureCurrentInputs = (): void => {
+        const inputs = [...uqCard.querySelectorAll<HTMLInputElement>('input[name="uq-choice"]')];
+        const picked: string[] = [];
+        let otherIsChecked = false;
+        for (const inp of inputs) {
+          if (!inp.checked) continue;
+          if (inp.value === '__OTHER__') otherIsChecked = true;
+          else picked.push(inp.value);
+        }
+        ui.selected[q.key] = picked;
+        ui.otherChecked[q.key] = otherIsChecked;
+        const otherInput = uqCard.querySelector('#question-other-input') as HTMLInputElement | null;
+        if (otherInput !== null) ui.otherText[q.key] = otherInput.value;
+      };
+      for (const inp of uqCard.querySelectorAll<HTMLInputElement>('input[name="uq-choice"]')) {
+        inp.addEventListener('change', () => {
+          captureCurrentInputs();
+          update(snapshot);
+        });
+      }
+      uqCard.querySelector('#uq-back')?.addEventListener('click', () => {
+        captureCurrentInputs();
+        ui.step = Math.max(0, ui.step - 1);
+        update(snapshot);
+      });
+      uqCard.querySelector('#uq-cancel')?.addEventListener('click', () => {
+        const cancelResponses: Record<string, unknown> = {};
+        for (const item of questions) cancelResponses[item.key] = { action: 'cancel' };
+        void api.resolveElicitation(elicit.inputId, cancelResponses);
+      });
+      uqCard.querySelector('#uq-next')?.addEventListener('click', () => {
+        captureCurrentInputs();
+        const chosen = ui.selected[q.key] ?? [];
+        const custom = (ui.otherText[q.key] ?? '').trim();
+        const otherOn = ui.otherChecked[q.key] === true;
+        if (q.multiSelect) {
+          const all = [...chosen, ...(otherOn && custom !== '' ? [custom] : [])];
+          if (all.length === 0) {
+            onToast('Select at least one option.');
+            return;
+          }
+        } else if (!otherOn && chosen.length === 0) {
+          onToast('Select an option first.');
+          return;
+        } else if (otherOn && custom === '') {
+          onToast('Enter your custom answer.');
+          return;
+        }
+        if (ui.step + 1 < questions.length) {
+          ui.step += 1;
+          update(snapshot);
+          return;
+        }
+        const finalResponses: Record<string, unknown> = {};
+        for (const item of questions) {
+          const itemChosen = ui.selected[item.key] ?? [];
+          const itemCustom = (ui.otherText[item.key] ?? '').trim();
+          const itemOther = ui.otherChecked[item.key] === true;
+          const answerVal = item.multiSelect
+            ? [...itemChosen, ...(itemOther && itemCustom !== '' ? [itemCustom] : [])]
+            : itemOther
+              ? itemCustom
+              : (itemChosen[0] ?? '');
+          finalResponses[item.key] = { action: 'accept', content: { answer: answerVal } };
+        }
+        void api.resolveElicitation(elicit.inputId, finalResponses);
+      });
     }
 
     const elicitForm = innerEl.querySelector('#elicitation-form') as HTMLFormElement | null;
@@ -636,16 +918,38 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       });
     }
 
-    const phaseText = snapshot.phase ? `${snapshot.phase.text}` : snapshot.busy ? 'Working…' : 'Ready';
+    if (snapshot.inbox.length === 0) {
+      inboxStrip.classList.add('hidden');
+      inboxStrip.innerHTML = '';
+    } else {
+      inboxStrip.classList.remove('hidden');
+      inboxStrip.innerHTML = snapshot.inbox
+        .map(
+          (row) => `
+            <div class="inbox-chip">
+              <span class="badge">${escapeHtml(row.delivery)}</span>
+              <span class="inbox-chip-text">${escapeHtml(row.text)}</span>
+              <button type="button" class="btn btn-sm inbox-withdraw-btn" data-inbox-id="${escapeHtml(row.id)}" title="Withdraw">×</button>
+            </div>
+          `,
+        )
+        .join('');
+    }
+
+    const phaseText = snapshot.shellRunning ? 'Shell running…' : snapshot.phase ? `${snapshot.phase.text}` : snapshot.busy ? 'Working…' : 'Ready';
     const subagentText = snapshot.subagents.length > 0 ? ` · ${snapshot.subagents.length} subagent${snapshot.subagents.length === 1 ? '' : 's'}` : '';
-    const tokensText = formatStatusMetrics(snapshot.sessionTokens, snapshot.contextTokens, snapshot.contextWindow);
+    const tokensText =
+      snapshot.agentContextPercent !== undefined
+        ? `tokens: ${formatTokensCompact(snapshot.sessionTokens)} · context: ${snapshot.agentContextPercent}%`
+        : formatStatusMetrics(snapshot.sessionTokens, snapshot.contextTokens, snapshot.contextWindow);
     statusStrip.innerHTML = `
       <span>${escapeHtml(phaseText + subagentText)}</span>
       <span class="mono">${escapeHtml(tokensText)}</span>
     `;
 
-    stopBtn.classList.toggle('hidden', !snapshot.busy);
-    sendBtn.classList.toggle('hidden', snapshot.busy);
+    deliverySelect.classList.toggle('hidden', !snapshot.busy || snapshot.shellRunning);
+    stopBtn.classList.toggle('hidden', !snapshot.busy && !snapshot.shellRunning);
+    sendBtn.classList.toggle('hidden', snapshot.busy || snapshot.shellRunning);
     if (wasAtBottom) scrollEl.scrollTop = scrollEl.scrollHeight;
   };
 

@@ -1,9 +1,11 @@
 import type {
   ActiveSessionView,
   AgentsResponse,
+  AgentChoice,
   CodeGraphResponse,
   GatewayHealth,
   GoverningFactView,
+  InboxRowView,
   InspectorMemoryRetrievalTrace,
   InspectorSnapshot,
   McpServerView,
@@ -17,12 +19,34 @@ import type {
   ReasoningEffort,
   SkillsResponse,
 } from '@momonga/protocol';
-import type { SettingsLayer, SettingsSnapshot } from '@momonga/config';
+import type { ProjectMandateState, SettingsLayer, SettingsSnapshot } from '@momonga/config';
 import type { Entry, PendingApproval, PendingElicitation, RunPhase, Subagent, Usage } from '../tui/transcript.ts';
 import type { SessionSummary } from '../tui/session-list.ts';
+import type { ThemeId } from '../tui/screen/theme.ts';
 import type { NetworkView } from '../tui/commands/network.ts';
 
 export type WebUiPanel = 'chat' | 'inspect' | 'codegraph' | 'oracles' | 'models' | 'settings' | 'memory' | 'extensions' | 'terminal';
+export type WebUiThemeId = ThemeId;
+
+export type WebUiUserQuestion = {
+  readonly key: string;
+  readonly question: string;
+  readonly multiSelect: boolean;
+  readonly options: readonly { readonly label: string; readonly description?: string }[];
+};
+
+export type WebUiShownAgent = {
+  readonly runId: string;
+  readonly agent: string;
+  readonly model: string;
+  readonly effort?: ReasoningEffort;
+  readonly state: string;
+};
+
+export type WebUiUpdateStatus =
+  | { readonly kind: 'downloading'; readonly version: string; readonly percent?: number }
+  | { readonly kind: 'installing'; readonly version: string }
+  | { readonly kind: 'ready'; readonly version: string };
 
 export type WebUiOverlayRow = {
   readonly index: number;
@@ -69,6 +93,12 @@ export type WebUiOverlayState =
       readonly title: string;
       readonly line?: string;
       readonly cancellable: boolean;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'capture';
+      readonly title: string;
+      readonly problem?: string;
     };
 
 export type WebUiSlashCommandInfo = {
@@ -148,6 +178,7 @@ export type WebUiSnapshot = {
   readonly mode: PermissionMode;
   readonly availableModes: readonly PermissionMode[];
   readonly outputStyle: OutputStyle | undefined;
+  readonly theme: WebUiThemeId;
   readonly trust: WebUiTrustState;
   readonly entries: readonly { readonly id: number; readonly entry: Entry }[];
   readonly approval: PendingApproval | undefined;
@@ -167,12 +198,23 @@ export type WebUiSnapshot = {
       readonly options?: readonly { readonly value: string; readonly label: string }[];
       readonly url?: string;
     }[];
+    readonly userQuestions?: readonly WebUiUserQuestion[];
   } | undefined;
   readonly queuedElicitationsCount: number;
   readonly usage: Usage;
   readonly sessionTokens: number;
   readonly contextTokens: number;
   readonly subagents: readonly Subagent[];
+  readonly shownAgent?: WebUiShownAgent;
+  readonly inbox: readonly InboxRowView[];
+  readonly heldPeerMessages: readonly PeerMessageView[];
+  readonly sessionActivity: Readonly<Record<string, 'running' | 'waiting'>>;
+  readonly agentMode?: string;
+  readonly availableAgentModes?: readonly AgentChoice[];
+  readonly agentEffort?: string;
+  readonly availableAgentEfforts?: readonly AgentChoice[];
+  readonly agentContextPercent?: number;
+  readonly updateStatus?: WebUiUpdateStatus;
   readonly suggestion: string | null;
   readonly overlay: WebUiOverlayState | undefined;
   readonly terminal: WebUiTerminalState;
@@ -184,11 +226,13 @@ export type WebUiEvent =
   | { readonly type: 'snapshot'; readonly state: WebUiSnapshot }
   | { readonly type: 'navigate'; readonly panel: WebUiPanel; readonly tab?: string }
   | { readonly type: 'toast'; readonly text: string }
+  | { readonly type: 'theme'; readonly theme: WebUiThemeId }
+  | { readonly type: 'clipboard'; readonly text: string }
   | { readonly type: 'terminal.frame'; readonly terminal: WebUiTerminalState }
   | { readonly type: 'sessions.changed' };
 
 export type WebUiSessionsPayload = {
-  readonly sessions: readonly SessionSummary[];
+  readonly sessions: readonly (SessionSummary & { readonly activity?: 'running' | 'waiting' })[];
   readonly active: readonly ActiveSessionView[];
   readonly peerMessages: readonly PeerMessageView[];
 };
@@ -199,9 +243,22 @@ export type WebUiModelsPayload = {
   readonly health: GatewayHealth;
 };
 
+export type WebUiSettingRowMeta = {
+  readonly key: string;
+  readonly label: string;
+  readonly section: string;
+  readonly readPoint: string;
+  readonly kind: string;
+  readonly enumValues?: readonly string[];
+  readonly description?: string;
+};
+
 export type WebUiSettingsPayload = {
   readonly snapshot: SettingsSnapshot;
   readonly layers: readonly SettingsLayer[];
+  readonly sections?: readonly string[];
+  readonly rows?: readonly WebUiSettingRowMeta[];
+  readonly mandate?: ProjectMandateState;
 };
 
 export type WebUiExtensionsPayload = {

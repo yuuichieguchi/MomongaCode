@@ -1,4 +1,13 @@
-import type { ServerInfo, SessionSummary, WebUiEvent, WebUiModelDropdown, WebUiSnapshot, WebUiTerminalState } from './types.ts';
+import type {
+  ProjectMandateState,
+  ServerInfo,
+  SessionSummary,
+  WebUiEvent,
+  WebUiModelDropdown,
+  WebUiSettingRowMeta,
+  WebUiSnapshot,
+  WebUiTerminalState,
+} from './types.ts';
 
 export class UnauthorizedError extends Error {}
 
@@ -20,8 +29,15 @@ export const api = {
   serverInfo: () => request<ServerInfo>('/api/server-info'),
   setLan: (enabled: boolean) => request<ServerInfo>('/api/server/lan', { method: 'POST', body: JSON.stringify({ enabled }) }),
   decideTrust: (decision: 'trusted' | 'untrusted') => request<WebUiSnapshot>('/api/trust', { method: 'POST', body: JSON.stringify({ decision }) }),
-  prompt: (text: string, images?: readonly { mediaType: string; data: string }[]) =>
-    request<{ ok: boolean }>('/api/prompt', { method: 'POST', body: JSON.stringify({ text, ...(images ? { images } : {}) }) }),
+  reviewTrustItems: () => request<{ ok: boolean }>('/api/trust/review', { method: 'POST', body: '{}' }),
+  selectAgent: (runId: string | null) => request<WebUiSnapshot>('/api/agents/select', { method: 'POST', body: JSON.stringify({ runId }) }),
+  history: () => request<{ history: string[] }>('/api/history'),
+  prompt: (text: string, images?: readonly { mediaType: string; data: string }[], delivery?: 'steer' | 'queue') =>
+    request<{ ok: boolean }>('/api/prompt', {
+      method: 'POST',
+      body: JSON.stringify({ text, ...(images ? { images } : {}), ...(delivery ? { delivery } : {}) }),
+    }),
+  withdrawInbox: (id: string) => request<WebUiSnapshot>(`/api/inbox/${encodeURIComponent(id)}/withdraw`, { method: 'POST', body: '{}' }),
   slash: (input: string) => request<{ ok: boolean }>('/api/slash', { method: 'POST', body: JSON.stringify({ input }) }),
   cancel: () => request<{ ok: boolean }>('/api/cancel', { method: 'POST', body: '{}' }),
   compact: (instructions?: string) => request<{ ok: boolean }>('/api/compact', { method: 'POST', body: JSON.stringify({ instructions }) }),
@@ -30,11 +46,16 @@ export const api = {
     request<{ ok: boolean }>(`/api/approvals/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify({ optionId }) }),
   resolveElicitation: (id: string, responses: Record<string, unknown>) =>
     request<{ ok: boolean }>(`/api/elicitations/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify({ responses }) }),
-  resolveOverlay: (id: string, answer: { index?: number; alt?: boolean; text?: string; cancel?: boolean }) =>
+  resolveOverlay: (
+    id: string,
+    answer: { index?: number; alt?: boolean; text?: string; cancel?: boolean; keySpec?: string; remove?: boolean },
+  ) =>
     request<{ ok: boolean; error?: string }>(`/api/overlays/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify(answer) }),
   toolResult: (runId: string, callId: string, offset: number) =>
     request<{ text: string; nextOffset: number | null; truncated: boolean }>(`/api/tool-result/${encodeURIComponent(runId)}/${encodeURIComponent(callId)}?offset=${offset}`),
   sessions: () => request<{ sessions: SessionSummary[]; active: unknown[]; peerMessages: unknown[] }>('/api/sessions'),
+  resolvePeerMessage: (id: string, decision: 'allow' | 'deny') =>
+    request<unknown>(`/api/sessions/peer-messages/${encodeURIComponent(id)}`, { method: 'POST', body: JSON.stringify({ decision }) }),
   newSession: () => request<WebUiSnapshot>('/api/sessions/new', { method: 'POST', body: '{}' }),
   resumeSession: (id: string) => request<WebUiSnapshot>(`/api/sessions/${encodeURIComponent(id)}/resume`, { method: 'POST', body: '{}' }),
   renameSession: (id: string, name: string | null) =>
@@ -65,9 +86,18 @@ export const api = {
   evolveOracles: (body: Record<string, unknown>) => request<Record<string, unknown>>('/api/oracles/evolve', { method: 'POST', body: JSON.stringify(body) }),
   mutateOracle: (ruleId: string, action: string) =>
     request<Record<string, unknown>>('/api/oracles/mutate', { method: 'POST', body: JSON.stringify({ ruleId, action }) }),
-  settings: () => request<{ snapshot: Record<string, unknown>; layers: string[] }>('/api/settings'),
+  settings: () =>
+    request<{
+      snapshot: Record<string, unknown>;
+      layers: string[];
+      sections?: string[];
+      rows?: WebUiSettingRowMeta[];
+      mandate?: ProjectMandateState;
+    }>('/api/settings'),
   editSettings: (layer: string, operation: Record<string, unknown>) =>
     request<Record<string, unknown>>('/api/settings', { method: 'POST', body: JSON.stringify({ layer, operation }) }),
+  saveMandate: (document: Record<string, unknown>) =>
+    request<{ ok: boolean; mandate?: ProjectMandateState }>('/api/settings/mandate', { method: 'POST', body: JSON.stringify({ document }) }),
   memories: (scope?: string, state?: string) => {
     const qs = new URLSearchParams();
     if (scope) qs.set('scope', scope);

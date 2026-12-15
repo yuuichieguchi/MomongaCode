@@ -1,13 +1,17 @@
 import { api } from '../api.ts';
-import { isImeComposingKey } from '../format.ts';
+import { browserKeyToSpec, isImeComposingKey } from '../format.ts';
 import { escapeHtml } from '../markdown.ts';
 import type { WebUiOverlayState } from '../types.ts';
+
+let activeCaptureCleanup: (() => void) | undefined;
 
 export const renderOverlayModal = (
   container: HTMLElement,
   overlay: WebUiOverlayState | undefined,
   onToast: (text: string) => void,
 ): void => {
+  activeCaptureCleanup?.();
+  activeCaptureCleanup = undefined;
   if (overlay === undefined) {
     container.innerHTML = '';
     return;
@@ -80,6 +84,16 @@ export const renderOverlayModal = (
     `;
     footerHtml = `
       <div style="font-size:12px;color:var(--text-muted);">State: ${escapeHtml(overlay.state)}</div>
+      <button type="button" class="btn" id="overlay-cancel">Cancel</button>
+    `;
+  } else if (overlay.kind === 'capture') {
+    bodyHtml = `
+      <div class="capture-box" id="overlay-capture-box" tabindex="0">Press the desired key combination now…</div>
+      ${overlay.problem ? `<div style="color:var(--error);font-size:12.5px;">${escapeHtml(overlay.problem)}</div>` : ''}
+      <div style="font-size:12px;color:var(--text-muted);">Esc: cancel · Backspace: remove binding</div>
+    `;
+    footerHtml = `
+      <button type="button" class="btn" id="overlay-capture-remove">Remove key</button>
       <button type="button" class="btn" id="overlay-cancel">Cancel</button>
     `;
   } else {
@@ -167,5 +181,29 @@ export const renderOverlayModal = (
         onToast(err instanceof Error ? err.message : String(err));
       });
     });
+  } else if (overlay.kind === 'capture') {
+    const captureBox = container.querySelector('#overlay-capture-box') as HTMLElement | null;
+    container.querySelector('#overlay-capture-remove')?.addEventListener('click', () => {
+      void api.resolveOverlay(overlay.id, { remove: true }).catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+    });
+    const onCaptureKeyDown = (ev: KeyboardEvent): void => {
+      if (isImeComposingKey(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.key === 'Escape') {
+        void cancel();
+        return;
+      }
+      if (ev.key === 'Backspace' && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) {
+        void api.resolveOverlay(overlay.id, { remove: true }).catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+        return;
+      }
+      const spec = browserKeyToSpec(ev);
+      if (spec === undefined) return;
+      void api.resolveOverlay(overlay.id, { keySpec: spec }).catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+    };
+    window.addEventListener('keydown', onCaptureKeyDown, true);
+    activeCaptureCleanup = () => window.removeEventListener('keydown', onCaptureKeyDown, true);
+    captureBox?.focus();
   }
 };

@@ -10,6 +10,8 @@ import type { Reopen } from '../run/resolve-session.ts';
 import { createTuiBackend } from '../tui/backend.ts';
 import { defaultNoticeSources, updateNoticeSource } from '../tui/notices.ts';
 import type { AutoModePort, ShellPort } from '../tui/slash.ts';
+import { createUpdateStatusTracker } from '../tui/update-status.ts';
+import { readActiveUpdateProgress } from '../update/background.ts';
 import type { UpdateWiring } from '../update/background.ts';
 import { formatWebUiBanner } from './banner.ts';
 export { formatWebUiBanner } from './banner.ts';
@@ -47,12 +49,20 @@ export const runWebUi = async (
     check: async (checkOptions, write) => autoModeCheck(await autoModeCheckPortsOf(ports, write, checkOptions.signal), checkOptions),
     status: async (statusOptions, write) => autoModeStatus(await autoModeStatusPortsOf(ports, write, statusOptions.signal), statusOptions),
   };
+  const updateTracker = createUpdateStatusTracker({
+    readProgress: () => readActiveUpdateProgress(update),
+    currentVersion: ports.version,
+    subscribePending: ports.handover.mover.subscribePending,
+    timers: ports.timers,
+  });
+  void updateTracker.refresh().catch(() => undefined);
   const hub = createWebUiSessionHub({
     ports,
     paths,
     backend,
     shell,
     autoMode,
+    updateStatus: updateTracker.source,
     ...(options.reopen === undefined ? {} : { reopen: options.reopen }),
     ...(options.model === undefined ? {} : { initialModel: options.model }),
     ...(options.permissionMode === undefined ? {} : { initialPermissionMode: options.permissionMode }),
@@ -100,6 +110,7 @@ export const runWebUi = async (
     return 1;
   } finally {
     await server.close();
+    updateTracker.stop();
     hub.dispose();
     await backend.close();
   }

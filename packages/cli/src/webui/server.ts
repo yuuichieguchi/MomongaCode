@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { SETTINGS_SCHEMA, SETTING_READ_POINTS, settingReadPointOf } from '@momonga/config';
 import type { SettingsLayer, SettingsOperation } from '@momonga/config';
 import type {
   CodeGraphRequest,
@@ -14,7 +15,6 @@ import type {
   OutputStyle,
   PeerMessageDecision,
   PermissionMode,
-  ReasoningEffort,
   SessionForkRequest,
   SessionUndoRequest,
 } from '@momonga/protocol';
@@ -23,6 +23,7 @@ import { describeFailure } from '../failure.ts';
 import type { CliPorts } from '../ports.ts';
 import type { MemoryFilter } from '../client/runtime-client.ts';
 import type { TuiBackend } from '../tui/backend.ts';
+import { SETTING_ROWS, SETTING_SECTIONS, settingLeaves } from '../tui/settings-screen.tsx';
 import { renderQrSvg, renderQrTerminal } from './qr.ts';
 import {
   SECURITY_HEADERS,
@@ -35,7 +36,7 @@ import {
   sessionCookieHeader,
 } from './security.ts';
 import type { WebUiSessionHub } from './session-hub.ts';
-import type { WebUiServerInfo } from './types.ts';
+import type { WebUiServerInfo, WebUiSettingRowMeta } from './types.ts';
 import { WEBUI_CSS, WEBUI_FAVICON_SVG, WEBUI_HTML, WEBUI_JS } from './webui-assets.generated.ts';
 
 export type WebUiServerOptions = {
@@ -364,14 +365,42 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       sendJson(res, 200, await hub.decideTrust(decision));
       return;
     }
+    if (method === 'POST' && pathname === '/api/trust/review') {
+      void hub.reviewTrustItems();
+      sendJson(res, 200, { ok: true });
+      return;
+    }
 
-    // Chat, slash, approvals, elicitations, overlays
+    // Chat, slash, approvals, elicitations, overlays, agents, inbox, history
+    if (method === 'POST' && pathname === '/api/agents/select') {
+      const body = await readJsonBody(req);
+      const runId = body['runId'] === null ? null : stringField(body, 'runId');
+      if (runId === undefined) {
+        sendJson(res, 400, { error: 'runId must be a string or null.' });
+        return;
+      }
+      hub.selectAgent(runId);
+      sendJson(res, 200, hub.snapshot());
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/history') {
+      sendJson(res, 200, { history: await hub.history() });
+      return;
+    }
     if (method === 'POST' && pathname === '/api/prompt') {
       const body = await readJsonBody(req);
       const text = stringField(body, 'text') ?? '';
       const images = Array.isArray(body['images']) ? (body['images'] as ImageAttachment[]) : undefined;
-      await hub.submitPrompt(text, images);
+      const rawDelivery = stringField(body, 'delivery');
+      const delivery: InboxDelivery | undefined = rawDelivery === 'steer' || rawDelivery === 'queue' ? rawDelivery : undefined;
+      await hub.submitPrompt(text, images, delivery);
       sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && pathname.startsWith('/api/inbox/') && pathname.endsWith('/withdraw')) {
+      const id = decodeURIComponent(pathname.slice('/api/inbox/'.length, -'/withdraw'.length));
+      await hub.withdrawInbox(id);
+      sendJson(res, 200, hub.snapshot());
       return;
     }
     if (method === 'POST' && pathname === '/api/slash') {
@@ -431,6 +460,8 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         ...(typeof body['alt'] === 'boolean' ? { alt: body['alt'] } : {}),
         ...(typeof body['text'] === 'string' ? { text: body['text'] } : {}),
         ...(typeof body['cancel'] === 'boolean' ? { cancel: body['cancel'] } : {}),
+        ...(typeof body['keySpec'] === 'string' ? { keySpec: body['keySpec'] } : {}),
+        ...(typeof body['remove'] === 'boolean' ? { remove: body['remove'] } : {}),
       });
       sendJson(res, result.ok ? 200 : 400, result);
       return;
@@ -454,7 +485,13 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         backend.activeSessions?.().catch(() => []) ?? Promise.resolve([]),
         backend.peerMessages?.().catch(() => []) ?? Promise.resolve([]),
       ]);
-      sendJson(res, 200, { sessions, active, peerMessages });
+      hub.syncBackgroundSessions(sessions);
+      const activity = hub.sessionActivity();
+      const mergedSessions = sessions.map((s) => {
+        const act = activity[s.id] ?? s.activity;
+        return act === undefined ? s : { ...s, activity: act };
+      });
+      sendJson(res, 200, { sessions: mergedSessions, active, peerMessages });
       return;
     }
     if (method === 'POST' && pathname === '/api/sessions/new') {
@@ -544,25 +581,29 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         sendJson(res, 400, { error: 'model is required.' });
         return;
       }
-      const effort = stringField(body, 'effort') as ReasoningEffort | undefined;
+      const effort = stringField(body, 'effort') as Parameters<typeof hub.setModel>[1];
       await hub.setModel(model, effort);
       sendJson(res, 200, hub.snapshot());
       return;
     }
     if (method === 'POST' && pathname === '/api/mode') {
       const body = await readJsonBody(req);
-      const mode = stringField(body, 'mode') as PermissionMode | undefined;
+      const mode = stringField(body, 'mode');
       if (mode === undefined) {
         sendJson(res, 400, { error: 'mode is required.' });
         return;
       }
-      await hub.setMode(mode);
+      if (hub.snapshot().availableAgentModes !== undefined) {
+        await hub.setAgentMode(mode);
+      } else {
+        await hub.setMode(mode as PermissionMode);
+      }
       sendJson(res, 200, hub.snapshot());
       return;
     }
     if (method === 'POST' && pathname === '/api/effort') {
       const body = await readJsonBody(req);
-      const effort = body['effort'] === null ? null : (stringField(body, 'effort') as ReasoningEffort | undefined);
+      const effort = body['effort'] === null ? null : stringField(body, 'effort');
       if (effort === undefined) {
         sendJson(res, 400, { error: 'effort is required.' });
         return;
@@ -692,7 +733,35 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
 
     // Settings
     if (method === 'GET' && pathname === '/api/settings') {
-      sendJson(res, 200, { snapshot: await backend.settings(), layers: ['user', 'project', 'local'] });
+      const [snapshot, mandate] = await Promise.all([
+        backend.settings(),
+        backend.projectMandate?.().catch(() => undefined) ?? Promise.resolve(undefined),
+      ]);
+      const rows: WebUiSettingRowMeta[] = settingLeaves(SETTINGS_SCHEMA).map((leaf) => {
+        const meta = SETTING_ROWS[leaf.key];
+        const rawEnums = Array.isArray(leaf.schema['enum'])
+          ? (leaf.schema['enum'] as readonly unknown[]).map(String)
+          : isRecord(leaf.schema['items']) && Array.isArray(leaf.schema['items']['enum'])
+            ? (leaf.schema['items']['enum'] as readonly unknown[]).map(String)
+            : undefined;
+        const description = typeof leaf.schema['description'] === 'string' ? leaf.schema['description'] : undefined;
+        return {
+          key: leaf.key,
+          label: meta?.label ?? leaf.key,
+          section: meta?.section ?? 'Display',
+          readPoint: settingReadPointOf(leaf.key, SETTING_READ_POINTS),
+          kind: leaf.kind,
+          ...(rawEnums === undefined ? {} : { enumValues: rawEnums }),
+          ...(description === undefined ? {} : { description }),
+        };
+      });
+      sendJson(res, 200, {
+        snapshot,
+        layers: ['user', 'project', 'local'],
+        sections: [...SETTING_SECTIONS],
+        rows,
+        ...(mandate === undefined ? {} : { mandate }),
+      });
       return;
     }
     if (method === 'POST' && pathname === '/api/settings') {
@@ -705,6 +774,18 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       }
       const result = await backend.editSettings(layer, operation, new AbortController().signal);
       sendJson(res, 200, result);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/settings/mandate') {
+      const body = await readJsonBody(req);
+      const document = body['document'];
+      if (!isRecord(document)) {
+        sendJson(res, 400, { error: 'document must be a JSON object.' });
+        return;
+      }
+      await backend.writeProjectMandate(document, new AbortController().signal);
+      const mandate = await backend.projectMandate?.().catch(() => undefined);
+      sendJson(res, 200, { ok: true, ...(mandate === undefined ? {} : { mandate }) });
       return;
     }
 

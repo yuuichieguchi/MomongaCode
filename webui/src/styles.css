@@ -753,24 +753,41 @@ button {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 var(--side-pad) 8px;
+  padding: 0 var(--side-gutter) 8px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .agent-row {
   flex-shrink: 0;
+  width: 100%;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 1.4;
+  gap: 9px;
+  padding: 5px calc(var(--side-pad) - var(--side-gutter));
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12.5px;
+  line-height: 1.2;
   color: var(--text-muted);
+  text-align: left;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.agent-row svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.agent-row:hover {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .agent-row-name {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -778,6 +795,7 @@ button {
 }
 
 .agent-row.active {
+  background: var(--bg-elev-2);
   color: var(--text);
   font-weight: 500;
 }
@@ -795,10 +813,18 @@ button {
   justify-content: flex-start;
 }
 
+.sidebar-tools-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .sidebar-tools-chevron {
   display: inline-flex;
-  width: 15px;
-  height: 15px;
+  width: 12px;
+  height: 12px;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
@@ -814,7 +840,6 @@ button {
 }
 
 .sidebar-tools-active-hint {
-  margin-left: auto;
   font-size: 11px;
   color: var(--text-muted);
   font-weight: 400;
@@ -838,9 +863,21 @@ button {
 
 .sidebar-version {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   padding: 4px var(--side-pad) 10px;
   font-size: 11.5px;
   color: var(--text-muted);
+}
+
+.sidebar-update-pill {
+  font-size: 10.5px;
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nav-btn {
@@ -896,12 +933,32 @@ button {
   border-color: var(--accent);
 }
 
+.session-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .session-title {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.session-activity {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.session-activity.waiting {
+  color: var(--warning);
 }
 
 .session-meta {
@@ -1051,6 +1108,106 @@ button {
 .entry-assistant {
   background: var(--bg-elev);
   border: 1px solid var(--border);
+}
+
+.assistant-entry-head {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+
+.copy-answer-btn {
+  opacity: 0.7;
+  font-size: 11px;
+  min-height: 22px;
+  padding: 2px 7px;
+}
+
+.entry-assistant:hover .copy-answer-btn,
+.copy-answer-btn:focus-visible {
+  opacity: 1;
+}
+
+.subagent-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: var(--bg-elev);
+}
+
+.inbox-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.inbox-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  font-size: 12px;
+}
+
+.inbox-chip-text {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-delivery-select {
+  height: 28px;
+  font-size: 11.5px;
+  padding: 2px 6px;
+}
+
+.question-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.question-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.question-option input {
+  margin-top: 3px;
+}
+
+.capture-box {
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px dashed var(--accent);
+  background: var(--bg);
+  text-align: center;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.settings-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
 }
 
 .entry-thought {

@@ -471,4 +471,90 @@ describe('Web UI HTTP & SSE server', () => {
       hub.dispose();
     }
   });
+
+  it('serves parity endpoints for agent selection, settings metadata, history, queue delivery, and trust review', async () => {
+    const h = createMockHarness();
+    let booted = false;
+    const inboxAdded: string[] = [];
+    const inboxWithdrawn: string[] = [];
+    const backendExt = Object.assign({}, h.backend, {
+      boot: async () => {
+        booted = true;
+        return h.backend.boot();
+      },
+      skills: () => {
+        if (!booted) throw new Error('the daemon connection is not open yet');
+        return Promise.resolve({ skills: [] });
+      },
+      loadHistory: async () => ['first prompt', 'second prompt'],
+      recordHistory: async () => undefined,
+      projectMandate: async () => ({ found: true, file: '.momonga/mandate.json', approval: 'approved', document: { allow: ['read'] } }),
+      writeProjectMandate: async () => undefined,
+      approveProjectItems: async () => undefined,
+      inbox: {
+        ...h.backend.inbox,
+        add: async (delivery: string, text: string) => {
+          inboxAdded.push(`${delivery}:${text}`);
+          return { id: 'inb-1' } as never;
+        },
+        withdraw: async (id: string) => {
+          inboxWithdrawn.push(id);
+          return {} as never;
+        },
+      },
+    }) as unknown as TuiBackend;
+
+    const hub = createWebUiSessionHub({ ports: h.ports, paths: h.paths, backend: backendExt, shell: h.shell, autoMode: h.autoMode });
+    await hub.boot();
+    const server = await startWebUiServer({ ports: h.ports, backend: backendExt, hub, lan: false, port: 0 });
+    const port = server.info().port;
+    const authHeaders = { authorization: `Bearer ${'f'.repeat(64)}` };
+
+    try {
+      const historyRes = await httpCall(port, 'GET', '/api/history', { headers: authHeaders });
+      expect(historyRes.status).toBe(200);
+      expect(JSON.parse(historyRes.body).history).toEqual(['first prompt', 'second prompt']);
+
+      const settingsRes = await httpCall(port, 'GET', '/api/settings', { headers: authHeaders });
+      expect(settingsRes.status).toBe(200);
+      const settingsJson = JSON.parse(settingsRes.body) as {
+        sections?: string[];
+        rows?: { key: string; label: string; section: string }[];
+        mandate?: { found: boolean; approval: string };
+      };
+      expect(settingsJson.sections).toContain('Display');
+      expect(settingsJson.rows?.some((r) => r.key === 'tui.theme')).toBe(true);
+      expect(settingsJson.mandate?.approval).toBe('approved');
+
+      const mandateRes = await httpCall(port, 'POST', '/api/settings/mandate', {
+        headers: authHeaders,
+        body: JSON.stringify({ document: { allow: ['read', 'test'] } }),
+      });
+      expect(mandateRes.status).toBe(200);
+
+      const agentRes = await httpCall(port, 'POST', '/api/agents/select', {
+        headers: authHeaders,
+        body: JSON.stringify({ runId: null }),
+      });
+      expect(agentRes.status).toBe(200);
+      expect(JSON.parse(agentRes.body).shownAgent).toBeUndefined();
+
+      const withdrawRes = await httpCall(port, 'POST', '/api/inbox/inb-1/withdraw', {
+        headers: authHeaders,
+        body: '{}',
+      });
+      expect(withdrawRes.status).toBe(200);
+      expect(inboxWithdrawn).toEqual(['inb-1']);
+
+      const trustReviewRes = await httpCall(port, 'POST', '/api/trust/review', {
+        headers: authHeaders,
+        body: '{}',
+      });
+      expect(trustReviewRes.status).toBe(200);
+      expect(inboxAdded).toEqual([]);
+    } finally {
+      await server.close();
+      hub.dispose();
+    }
+  });
 });

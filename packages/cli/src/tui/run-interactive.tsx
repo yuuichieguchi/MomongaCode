@@ -179,6 +179,11 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
     status: async (statusOptions, write) => autoModeStatus(await autoModeStatusPortsOf(ports, write, statusOptions.signal), statusOptions),
   };
   let webuiInstance: { hub: WebUiSessionHub; server: WebUiServerHandle; lan: boolean; port: number | undefined } | undefined;
+  let updateTracker: ReturnType<typeof createUpdateStatusTracker> | undefined;
+  const webuiUpdateStatus = {
+    current: () => updateTracker?.source.current(),
+    subscribe: (listener: () => void) => (updateTracker === undefined ? () => undefined : updateTracker.source.subscribe(listener)),
+  };
   const stopWebUi = async (): Promise<boolean> => {
     const active = webuiInstance;
     if (active === undefined) return false;
@@ -204,6 +209,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
           autoMode,
           attachExisting: true,
           webuiPort,
+          updateStatus: webuiUpdateStatus,
           ...(options.model === undefined ? {} : { initialModel: options.model }),
           ...(options.permissionMode === undefined ? {} : { initialPermissionMode: options.permissionMode }),
           ...(options.effort === undefined ? {} : { initialEffort: options.effort }),
@@ -339,7 +345,7 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
   const externalEditor = terminalExternalEditor(ports, layer, launchOnTerminal);
   const noColor = noColorAsked(ports.env);
   let closed = false;
-  const updateTracker = createUpdateStatusTracker({
+  updateTracker = createUpdateStatusTracker({
     readProgress: () => readActiveUpdateProgress(update),
     currentVersion: ports.version,
     subscribePending: ports.handover.mover.subscribePending,

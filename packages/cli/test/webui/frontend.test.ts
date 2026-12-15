@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { formatStatusMetrics, formatThoughtHeader, isImeComposingKey, renderMomongaFigureHtml } from '../../../../webui/src/format.ts';
+import {
+  browserKeyToSpec,
+  filterSlashCompletions,
+  formatStatusMetrics,
+  formatThoughtHeader,
+  isImeComposingKey,
+  renderMomongaFigureHtml,
+  resolveEffectiveTheme,
+} from '../../../../webui/src/format.ts';
 import { escapeHtml, isSafeUrl, renderDiffHtml, renderMarkdownSafe } from '../../../../webui/src/markdown.ts';
 import { WEBUI_CSS, WEBUI_FAVICON_SVG, WEBUI_HTML, WEBUI_JS } from '../../src/webui/webui-assets.generated.ts';
 
@@ -80,6 +88,35 @@ describe('Web UI Markdown & XSS safety', () => {
     // Non-Enter key immediately after compositionend is still allowed
     expect(isImeComposingKey({ isComposing: false, key: 'a', keyCode: 65 }, false, true)).toBe(false);
   });
+
+  it('resolves auto themes, browser key specs, and slash completions with aliases and subcommands', () => {
+    expect(resolveEffectiveTheme('auto', true)).toBe('light');
+    expect(resolveEffectiveTheme('auto', false)).toBe('dark');
+    expect(resolveEffectiveTheme('dark-colorblind', true)).toBe('dark-colorblind');
+
+    expect(browserKeyToSpec({ key: 'Shift' })).toBeUndefined();
+    expect(browserKeyToSpec({ key: 'k', ctrlKey: true })).toBe('ctrl+k');
+    expect(browserKeyToSpec({ key: 'Enter', shiftKey: true })).toBe('shift+enter');
+    expect(browserKeyToSpec({ key: '?', shiftKey: true })).toBe('?');
+    expect(browserKeyToSpec({ key: ' ', ctrlKey: true })).toBe('ctrl+space');
+    expect(browserKeyToSpec({ key: 'a', metaKey: true })).toBe('cmd+a');
+
+    const cmds = [
+      {
+        name: 'theme',
+        otherNames: ['colours'],
+        description: 'choose theme',
+        subcommands: [
+          { name: 'auto', description: 'follow OS' },
+          { name: 'dark', description: 'dark mode' },
+        ],
+      },
+      { name: 'my-skill', description: 'run custom skill', usage: '<task>' },
+    ];
+    expect(filterSlashCompletions(cmds, '/col').map((c) => c.fill)).toEqual(['/theme ']);
+    expect(filterSlashCompletions(cmds, '/theme d').map((c) => c.fill)).toEqual(['/theme dark ']);
+    expect(filterSlashCompletions(cmds, '/my').map((c) => c.label)).toEqual(['/my-skill <task>']);
+  });
 });
 
 describe('Embedded Web UI assets', () => {
@@ -101,6 +138,12 @@ describe('Embedded Web UI assets', () => {
     expect(WEBUI_JS).toContain('compositionstart');
     expect(WEBUI_JS).toContain('compositionend');
     expect(WEBUI_JS).toContain('isComposing');
+    expect(WEBUI_JS).toContain('sidebar-tools-right');
+    expect(WEBUI_JS).toContain('back-to-main-btn');
+    expect(WEBUI_JS).toContain('inbox-withdraw-btn');
+    expect(WEBUI_JS).toContain('user-question-card');
+    expect(WEBUI_JS).toContain('overlay-capture-box');
+    expect(WEBUI_JS).toContain('mandate-save-btn');
     expect(WEBUI_CSS).toContain('momonga-tail-wag');
     expect(WEBUI_CSS).toContain('.sidebar-middle');
     expect(WEBUI_CSS).toContain('.sidebar-agents');

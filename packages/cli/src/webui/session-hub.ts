@@ -2,9 +2,10 @@ import { addPlanModel, editModelsSettings, writeTuiSetting } from '@momonga/conf
 import type { ResolvedConnection } from '@momonga/config';
 import { isReasoningEffort as isReasoningEffortProtocol, LOCAL_SERVER_CANDIDATES } from '@momonga/protocol';
 import type { MomongaPaths } from '@momonga/foundation';
-import { HOST_READ_BOUND_MS, operationLimit, resolveLayoutLocks } from '@momonga/foundation';
+import { HOST_READ_BOUND_MS, isRecord, operationLimit, resolveLayoutLocks } from '@momonga/foundation';
 import {
   DEFAULT_PERMISSION_MODE,
+  agentViewWithFact,
   canDoJob,
   displayMapOf,
   isOpaqueEvent,
@@ -17,9 +18,11 @@ import type {
   ElicitationAnswerRecord,
   ImageAttachment,
   InboxDelivery,
+  InboxRowView,
   MomongaModelEntry,
   OutputStyle,
   PeerMessageDecision,
+  PeerMessageView,
   PermissionMode,
   PlanAccountsResponse,
   ReasoningEffort,
@@ -32,17 +35,23 @@ import { listingViewsOf } from '../client/gateway-client.ts';
 import type { RunView, SessionView, TrustView } from '../client/views.ts';
 import { addProposalOf, foundProposalOf, isLocalServer, kindOf, listedEntryOf, modelsEditOf, serverChoosesWindow, serviceModelsOf } from '../commands/models.ts';
 import type { ModelsEdit } from '../commands/models.ts';
+import { formatMemoryJudgement, memoryJudgementLevel, shownModelIn } from '../memory/format.ts';
 import { wholeNumberWithin } from '../models-check.ts';
 import { selectableModes } from '../modes.ts';
 import type { CliPorts } from '../ports.ts';
 import { isTerminalStatus } from '../run/follow.ts';
 import type { Reopen } from '../run/resolve-session.ts';
 import { describeFailure } from '../failure.ts';
+import { agentAdaptedCommands, agentChoicesOfKind, agentContextPercent, agentCurrentOf, agentSlashCommands } from '../tui/agent-session.ts';
 import type { FollowHandlers, StartRunOptions, TuiBackend } from '../tui/backend.ts';
+import { createBackgroundSessions } from '../tui/background-sessions.ts';
+import type { SessionActivity, SessionSummary } from '../tui/session-list.ts';
 import { DEFAULT_SLASH_COMMANDS, sessionSlashCommands } from '../tui/commands/index.ts';
+import { skillCommands } from '../tui/commands/skills.ts';
 import { acceptedEffortsOf, declaredReasoning } from '../tui/effort.ts';
 import { readBranch } from '../tui/git-head.ts';
-import { fixedKeyBindings } from '../tui/keys/store.ts';
+import { createKeyBindings, fixedKeyBindings } from '../tui/keys/store.ts';
+import type { KeyBindings } from '../tui/keys/store.ts';
 import { DEFAULT_KEY_TABLE } from '../tui/keys/table.ts';
 import { createFoundServers } from '../tui/models/context.ts';
 import { runModelsHub } from '../tui/models/hub.ts';
@@ -50,7 +59,11 @@ import { writeStart } from '../tui/models/order.ts';
 import { SAVING_PHASE, windowProblem, windowPrompt } from '../tui/models/texts.ts';
 import { createPlanFlows } from '../tui/plan-flows.ts';
 import type { AddModelWay, PlanFlows } from '../tui/plan-flows.ts';
-import type { LoadingHint, Loaded, OverlayPorts, PickChoice, PickRequest, PickUpdate, TextRequest, WaitingHandlers, WaitingView } from '../tui/picker.tsx';
+import type { CaptureOutcome, CaptureRequest, LoadingHint, Loaded, OverlayPorts, PickChoice, PickRequest, PickUpdate, TextRequest, WaitingHandlers, WaitingView } from '../tui/picker.tsx';
+import { askTrustItems } from '../tui/project-items.ts';
+import { parseUserQuestions } from '../tui/question-flow.ts';
+import { createAgentViews, endStateOf } from '../tui/screen/agent-views.ts';
+import type { AgentViews } from '../tui/screen/agent-views.ts';
 import {
   applyAcpAccountRow,
   applyPlanCatalog,
@@ -67,8 +80,11 @@ import type { ModelDropUpAction, ModelDropUpProvider } from '../tui/screen/model
 import type { SelectLine } from '../tui/select.tsx';
 import { createTranscriptStore } from '../tui/screen/store.ts';
 import type { TranscriptStore } from '../tui/screen/store.ts';
+import { isThemeId } from '../tui/screen/theme.ts';
+import type { ThemeId } from '../tui/screen/theme.ts';
+import type { NotifyMode } from '../tui/screen/notify.ts';
 import type { AutoModePort, ShellPort, SlashCommand, SlashContext, WebUiPort } from '../tui/slash.ts';
-import { createSlashRegistry, modeToastText, parseSlash } from '../tui/slash.ts';
+import { createSlashRegistry, modeToastText, namesOf, parseSlash } from '../tui/slash.ts';
 import {
   appendEntry,
   foldChildEvent,
@@ -84,6 +100,9 @@ import {
   toggleThought,
 } from '../tui/transcript.ts';
 import type { Entry } from '../tui/transcript.ts';
+import type { UpdateStatusSource } from '../tui/update-status.ts';
+import { shellEnded, shellFailed, shellOutput, shellStarted } from '../tui/user-shell.ts';
+import type { RunningShell } from '../tui/user-shell.ts';
 import type {
   WebUiEvent,
   WebUiModelDropdown,
@@ -128,6 +147,13 @@ type PendingOverlay =
       readonly line?: string;
       readonly cancellable: boolean;
       cancel(): void;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'capture';
+      readonly request: CaptureRequest;
+      problem?: string;
+      resolve(outcome: CaptureOutcome | undefined): void;
     };
 
 export type WebUiSessionHubOptions = {
@@ -142,6 +168,7 @@ export type WebUiSessionHubOptions = {
   readonly initialPermissionMode?: PermissionMode;
   readonly initialEffort?: ReasoningEffort;
   readonly webuiPort?: WebUiPort;
+  readonly updateStatus?: UpdateStatusSource;
   readonly onExternalNotice?: (text: string) => void;
 };
 
@@ -189,17 +216,27 @@ export type WebUiSessionHub = {
   snapshot(): WebUiSnapshot;
   subscribe(listener: (event: WebUiEvent) => void): () => void;
   decideTrust(decision: 'trusted' | 'untrusted'): Promise<WebUiSnapshot>;
-  submitPrompt(text: string, images?: readonly ImageAttachment[]): Promise<void>;
+  reviewTrustItems(): Promise<void>;
+  submitPrompt(text: string, images?: readonly ImageAttachment[], delivery?: InboxDelivery): Promise<void>;
   runSlash(input: string): Promise<void>;
   cancelRun(): Promise<void>;
   compact(instructions?: string): Promise<void>;
+  withdrawInbox(id: string): Promise<void>;
+  selectAgent(runId: string | null): void;
+  history(): Promise<readonly string[]>;
+  syncBackgroundSessions(listed: readonly SessionSummary[]): void;
+  sessionActivity(): Readonly<Record<string, SessionActivity>>;
   resolveApproval(approvalId: string, optionId: string): Promise<void>;
   resolveElicitation(inputId: string, responses: Readonly<Record<string, ElicitationAnswerRecord>>): Promise<void>;
-  resolveOverlay(overlayId: string, answer: { index?: number; alt?: boolean; text?: string; cancel?: boolean }): Promise<{ ok: true } | { ok: false; error: string }>;
+  resolveOverlay(
+    overlayId: string,
+    answer: { index?: number; alt?: boolean; text?: string; cancel?: boolean; keySpec?: string; remove?: boolean },
+  ): Promise<{ ok: true } | { ok: false; error: string }>;
   toggleThoughtEntry(itemId: string): void;
   setMode(mode: PermissionMode): Promise<void>;
+  setAgentMode(mode: string): Promise<void>;
   setModel(model: string, effort?: ReasoningEffort): Promise<void>;
-  setEffort(effort: ReasoningEffort | null): Promise<void>;
+  setEffort(effort: string | null): Promise<void>;
   setOutputStyle(style: OutputStyle | null): Promise<void>;
   addModelWay(way: AddModelWay): Promise<void>;
   openModelSettings(): Promise<void>;
@@ -227,10 +264,32 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
   const { ports, paths, backend, shell, autoMode } = options;
   const store: TranscriptStore = createTranscriptStore();
   const found = createFoundServers();
+  let agentViews: AgentViews = createAgentViews(backend.planProfiles);
+  let unwatchAgentViews: (() => void) | undefined;
   const listeners = new Set<(event: WebUiEvent) => void>();
-  const keyBindings = fixedKeyBindings(DEFAULT_KEY_TABLE);
+  const keyBindings: KeyBindings =
+    ports.files !== undefined && paths.keybindingsFile !== undefined
+      ? createKeyBindings({
+          file: paths.keybindingsFile,
+          shownFile: paths.keybindingsFile,
+          style: ports.platform === 'darwin' ? 'macos' : 'standard',
+          files: {
+            stat: async (file) => ((await ports.files.exists(file)) ? ports.files.stat(file) : undefined),
+            read: (file) => ports.files.readText(file),
+            write: (file, text, mode) => ports.files.writeTextAtomically(file, text, mode),
+          },
+        })
+      : fixedKeyBindings(DEFAULT_KEY_TABLE);
 
   let disposed = false;
+  let currentTheme: ThemeId = 'auto';
+  let notifyMode: NotifyMode = 'off';
+  let a11yState = { screenReader: false, reducedMotion: false };
+  let promptSuggestionsEnabled = true;
+  let cachedSkillCommands: readonly SlashCommand[] = [];
+  let inboxItems: readonly InboxRowView[] = [];
+  let heldPeerMessages: readonly PeerMessageView[] = [];
+  let backgroundActivity: Readonly<Record<string, SessionActivity>> = {};
   let trustView: TrustView | undefined;
   let pendingTrustItems = 0;
   let sessionView: SessionView | undefined;
@@ -256,6 +315,36 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
   let terminalNotices: string | undefined;
   let terminalBytesQueue: Promise<void> = Promise.resolve();
   const seenRunIds = new Set<string>();
+
+  const resetAgentViews = (): void => {
+    unwatchAgentViews?.();
+    agentViews = createAgentViews(backend.planProfiles);
+    unwatchAgentViews = agentViews.subscribe(() => scheduleSnapshot());
+  };
+  unwatchAgentViews = agentViews.subscribe(() => scheduleSnapshot());
+
+  const unsubscribeUpdateStatus = options.updateStatus?.subscribe(() => scheduleSnapshot());
+
+  const backgroundSessions = createBackgroundSessions({
+    planProfiles: backend.planProfiles,
+    follow: (runId, handlers, signal) => backend.follow(runId, handlers, signal),
+    successor: (runId) => backend.inbox.successor(runId),
+    now: () => ports.clock.now(),
+    onChange: (states) => {
+      const next: Record<string, SessionActivity> = {};
+      for (const [sid, state] of states) next[sid] = state.activity;
+      backgroundActivity = next;
+      emit({ type: 'sessions.changed' });
+      scheduleSnapshot();
+    },
+    onNotice: (notice) => {
+      if (notice.kind === 'waiting') emitToast(`Background session waiting: ${notice.heading}`);
+      else if (notice.kind === 'done') emitToast('Background session finished.');
+      else emitToast(`Background session failed: ${notice.reason ?? 'error'}`);
+    },
+    onSessionSettled: () => emit({ type: 'sessions.changed' }),
+    onError: () => undefined,
+  });
 
   const emit = (event: WebUiEvent): void => {
     if (disposed) return;
@@ -379,13 +468,21 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
           ...(currentOverlay.line === undefined ? {} : { line: currentOverlay.line }),
           cancellable: currentOverlay.cancellable,
         };
+      case 'capture':
+        return {
+          id: currentOverlay.id,
+          kind: 'capture',
+          title: currentOverlay.request.title,
+          ...(currentOverlay.problem === undefined ? {} : { problem: currentOverlay.problem }),
+        };
     }
   };
 
-  const buildElicitationState = (): WebUiSnapshot['elicitation'] => {
-    const pending = store.state().elicitation;
+  const buildElicitationState = (targetStore: TranscriptStore): WebUiSnapshot['elicitation'] => {
+    const pending = targetStore.state().elicitation;
     if (pending === undefined) return undefined;
     const req = pending.flow.requests[pending.flow.index];
+    const parsedQuestions = parseUserQuestions(pending.server, pending.flow.requests);
     return {
       inputId: pending.inputId,
       callId: pending.callId,
@@ -403,6 +500,19 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
           : {}),
         ...(req?.mode === 'url' ? { url: req.url } : {}),
       })),
+      ...(parsedQuestions === undefined
+        ? {}
+        : {
+            userQuestions: parsedQuestions.map((q) => ({
+              key: q.key,
+              question: q.question,
+              multiSelect: q.meta.multiSelect,
+              options: q.meta.options.map((opt) => ({
+                label: opt.label,
+                ...(opt.description === undefined ? {} : { description: opt.description }),
+              })),
+            })),
+          }),
     };
   };
 
@@ -469,7 +579,24 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
         currentOverlay = entry;
         flushSnapshotNow();
       }),
-    captureKey: async () => undefined,
+    captureKey: (request) =>
+      new Promise<CaptureOutcome | undefined>((resolve) => {
+        if (disposed) {
+          resolve(undefined);
+          return;
+        }
+        const id = ports.uuid();
+        currentOverlay = {
+          id,
+          kind: 'capture',
+          request,
+          resolve: (outcome) => {
+            clearOverlay(id);
+            resolve(outcome);
+          },
+        };
+        flushSnapshotNow();
+      }),
     promptText: (request) =>
       new Promise<string | undefined>((resolve) => {
         if (disposed) {
@@ -533,7 +660,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     read: async <T>(read: () => Promise<T>): Promise<Loaded<T>> => ({ kind: 'read', value: await read() }),
     closeScreen: () => {
       if (currentOverlay !== undefined) {
-        if (currentOverlay.kind === 'choose' || currentOverlay.kind === 'text') currentOverlay.resolve(undefined);
+        if (currentOverlay.kind === 'choose' || currentOverlay.kind === 'text' || currentOverlay.kind === 'capture') currentOverlay.resolve(undefined);
         else if (currentOverlay.kind === 'waiting') currentOverlay.handlers.cancel();
         else if (currentOverlay.kind === 'loading') currentOverlay.cancel();
         clearOverlay();
@@ -581,14 +708,27 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
         const event = frame.data;
         if (isOpaqueEvent(event)) return;
         foldChildEvent(store, event, agent, folding.entries);
+        try {
+          agentViews.event(event);
+        } catch {
+          // Historical replayed child may not have an active AgentView
+        }
         scheduleSnapshot();
       },
-      onChildStarted: (agent, childRunId) => {
+      onChildStarted: (agent, childRunId, backlog, model, effort) => {
         subagentStarted(store, agent, childRunId, ports.clock.now());
+        if (!replay) {
+          agentViews.started(agent, childRunId, backlog, model, effort);
+        }
         scheduleSnapshot();
       },
-      onChildEnded: (_agent, childRunId) => {
+      onChildEnded: (_agent, childRunId, end) => {
         subagentEnded(store, childRunId);
+        try {
+          agentViews.ended(childRunId, end);
+        } catch {
+          // Historical replayed child may not have an active AgentView
+        }
         scheduleSnapshot();
       },
       onReconnecting: () => {
@@ -623,7 +763,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       }
       suggestion = await backend.suggest(finished.id, controller.signal).catch(() => null);
       sessionView = await backend.session().catch(() => sessionView);
-      await refreshModelsMetadata();
+      await Promise.all([refreshModelsMetadata(), refreshInbox(), refreshPeerMessages()]);
       flushSnapshotNow();
       emit({ type: 'sessions.changed' });
     } catch (error) {
@@ -636,10 +776,44 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     }
   };
 
+  const refreshSkills = async (): Promise<void> => {
+    const listed = await backend.skills?.().catch(() => ({ skills: [] }));
+    const taken = new Set(slashRegistry.list().flatMap(namesOf));
+    cachedSkillCommands = listed === undefined ? [] : skillCommands(listed.skills, taken).commands;
+  };
+
+  const refreshInbox = async (): Promise<void> => {
+    inboxItems = await backend.inbox.list().catch(() => []);
+  };
+
+  const refreshPeerMessages = async (): Promise<void> => {
+    heldPeerMessages = (await backend.peerMessages?.('held').catch(() => [])) ?? [];
+  };
+
+  const refreshDisplaySettings = async (): Promise<void> => {
+    const snap = await backend.settings?.().catch(() => undefined);
+    if (!isRecord(snap)) return;
+    const settingsObj = isRecord(snap['settings']) ? snap['settings'] : isRecord(snap['effective']) ? snap['effective'] : snap;
+    const tui = isRecord(settingsObj['tui']) ? settingsObj['tui'] : undefined;
+    if (tui === undefined) return;
+    if (typeof tui['theme'] === 'string' && isThemeId(tui['theme'])) currentTheme = tui['theme'];
+    if (tui['notify'] === 'off' || tui['notify'] === 'bel' || tui['notify'] === 'osc9') notifyMode = tui['notify'];
+    if (typeof tui['screenReader'] === 'boolean' || typeof tui['reducedMotion'] === 'boolean') {
+      a11yState = {
+        screenReader: typeof tui['screenReader'] === 'boolean' ? tui['screenReader'] : a11yState.screenReader,
+        reducedMotion: typeof tui['reducedMotion'] === 'boolean' ? tui['reducedMotion'] : a11yState.reducedMotion,
+      };
+    }
+    if (typeof tui['promptSuggestions'] === 'boolean') promptSuggestionsEnabled = tui['promptSuggestions'];
+  };
+
   const replayCurrentSession = async (): Promise<void> => {
     runAbort?.abort();
     store.reset();
+    resetAgentViews();
     seenRunIds.clear();
+    inboxItems = [];
+    heldPeerMessages = [];
     activeRunId = undefined;
     busy = false;
     suggestion = null;
@@ -647,7 +821,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       flushSnapshotNow();
       return;
     }
-    await refreshModelsMetadata();
+    await Promise.all([refreshModelsMetadata(), refreshInbox(), refreshPeerMessages(), refreshSkills()]);
     const runs = await backend.runs().catch(() => []);
     let runningRun: RunView | undefined;
     for (const run of runs) {
@@ -677,11 +851,42 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
         sessionView.lastEventId,
         {
           opened: () => undefined,
-          changed: () => undefined,
-          memoryJudged: () => undefined,
+          changed: () => {
+            void refreshInbox().then(flushSnapshotNow);
+          },
+          memoryJudged: (memoryId) => {
+            void backend
+              .memoryJudgement?.(memoryId)
+              .then((judgement) => {
+                if (judgement === undefined || disposed) return;
+                appendEntry(store, {
+                  kind: 'notice',
+                  level: memoryJudgementLevel(judgement),
+                  text: formatMemoryJudgement(judgement, shownModelIn(modelDisplayMap)),
+                });
+                flushSnapshotNow();
+                void backend.markMemoryJudgementsShown?.([memoryId]).catch(() => undefined);
+              })
+              .catch(() => undefined);
+          },
+          peerMessageHeld: () => {
+            void refreshPeerMessages().then(() => {
+              emitToast('New peer message awaiting approval.');
+              flushSnapshotNow();
+            });
+          },
+          peerMessageResolved: () => {
+            void refreshPeerMessages().then(flushSnapshotNow);
+          },
           sessionRecord: (event) => {
             foldSessionRecord(store, event);
             scheduleSnapshot();
+          },
+          agentState: (fact) => {
+            if (sessionView !== undefined) {
+              sessionView = { ...sessionView, agent: agentViewWithFact(sessionView.agent, fact) };
+              flushSnapshotNow();
+            }
           },
           sessionUpdated: (patch) => {
             if (sessionView !== undefined) {
@@ -817,15 +1022,35 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     flushSnapshotNow();
   };
 
-  const setEffortInternal = async (effort: ReasoningEffort | null): Promise<void> => {
+  const setEffortInternal = async (effort: string | null): Promise<void> => {
     await ensureActiveSession();
     sessionView = await backend.setEffort(effort);
+    flushSnapshotNow();
+  };
+
+  const setAgentModeInternal = async (mode: string): Promise<void> => {
+    await ensureActiveSession();
+    sessionView = await backend.setAgentMode(mode);
     flushSnapshotNow();
   };
 
   const flows = buildFlows();
   const baseCommands = sessionSlashCommands(DEFAULT_SLASH_COMMANDS, flows);
   const slashRegistry = createSlashRegistry(baseCommands);
+
+  const visibleCommands = (): readonly SlashCommand[] => {
+    const taken = new Set(slashRegistry.list().flatMap(namesOf));
+    const agentAdded = agentSlashCommands(sessionView?.agent, taken).commands;
+    return agentAdaptedCommands([...slashRegistry.list(), ...cachedSkillCommands, ...agentAdded], sessionView?.agent);
+  };
+
+  const webBackend: TuiBackend = {
+    ...backend,
+    copyToClipboard: async (text) => {
+      emit({ type: 'clipboard', text });
+      return backend.copyToClipboard(text);
+    },
+  };
 
   const buildSlashContext = (): SlashContext => ({
     bypassAllowed: currentBypassAllowed(),
@@ -836,14 +1061,10 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     ...(sessionView?.agent === undefined ? {} : { agent: sessionView.agent }),
     ...(sessionView?.agent === undefined ? {} : { agentEffort: sessionView.effort }),
     setAgentMode: async (mode) => {
-      await ensureActiveSession();
-      sessionView = await backend.setAgentMode(mode);
-      flushSnapshotNow();
+      await setAgentModeInternal(mode);
     },
     setAgentEffort: async (effort) => {
-      await ensureActiveSession();
-      sessionView = await backend.setEffort(effort);
-      flushSnapshotNow();
+      await setEffortInternal(effort);
     },
     refusedWithoutOwnModel: () => false,
     shownModel,
@@ -870,8 +1091,8 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       await refreshModelsMetadata();
       flushSnapshotNow();
     },
-    commands: slashRegistry.list(),
-    backend,
+    commands: visibleCommands(),
+    backend: webBackend,
     info: appendInfo,
     startRun: async (text, runOptions) => {
       await submitPrompt(text, undefined, runOptions);
@@ -892,20 +1113,32 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     keys: keyBindings.table(),
     negotiation: 'plain',
     display: {
-      theme: () => 'dark',
-      previewTheme: () => undefined,
+      theme: () => currentTheme,
+      previewTheme: (theme) => {
+        emit({ type: 'theme', theme: theme ?? currentTheme });
+      },
       storeTheme: async (theme, signal) => {
+        currentTheme = theme;
+        emit({ type: 'theme', theme });
+        flushSnapshotNow();
         await writeTuiSetting(paths.home, paths.settingsFile, 'theme', theme, { lock: resolveLayoutLocks(paths).mechanism, signal });
       },
-      notify: () => 'off',
+      notify: () => notifyMode,
       storeNotify: async (mode, signal) => {
+        notifyMode = mode;
         await writeTuiSetting(paths.home, paths.settingsFile, 'notify', mode, { lock: resolveLayoutLocks(paths).mechanism, signal });
       },
-      a11y: () => ({ screenReader: false, reducedMotion: false }),
-      storedA11y: () => false,
-      storeA11y: async () => undefined,
-      storeTui: async () => undefined,
-      promptSuggestions: () => true,
+      a11y: () => a11yState,
+      storedA11y: (name) => a11yState[name],
+      storeA11y: async (name, value, signal) => {
+        a11yState = { ...a11yState, [name]: value };
+        await writeTuiSetting(paths.home, paths.settingsFile, name, value, { lock: resolveLayoutLocks(paths).mechanism, signal });
+      },
+      storeTui: async (name, value, signal) => {
+        if (name === 'promptSuggestions') promptSuggestionsEnabled = value;
+        await writeTuiSetting(paths.home, paths.settingsFile, name, value, { lock: resolveLayoutLocks(paths).mechanism, signal });
+      },
+      promptSuggestions: () => promptSuggestionsEnabled,
       pick: overlays.pick,
     },
     keyBindings: {
@@ -924,8 +1157,9 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     clipboard: {
       selected: () => undefined,
       lastAnswer: () => {
-        for (let i = store.count() - 1; i >= 0; i -= 1) {
-          const entry = store.at(i).entry;
+        const activeStore = agentViews.shown()?.store ?? store;
+        for (let i = activeStore.count() - 1; i >= 0; i -= 1) {
+          const entry = activeStore.at(i).entry;
           if (entry.kind === 'assistant') return entry.text;
         }
         return undefined;
@@ -965,13 +1199,21 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     ...(options.webuiPort === undefined ? {} : { webui: options.webuiPort }),
   });
 
-  const submitPrompt = async (text: string, images?: readonly ImageAttachment[], runOptions?: StartRunOptions): Promise<void> => {
+  const submitPrompt = async (
+    text: string,
+    images?: readonly ImageAttachment[],
+    runOptions?: StartRunOptions,
+    delivery?: InboxDelivery,
+  ): Promise<void> => {
     const trimmed = text.trim();
     if (trimmed === '' && (images === undefined || images.length === 0)) return;
+    if (trimmed !== '') void backend.recordHistory?.(trimmed).catch(() => undefined);
     const view = await ensureActiveSession();
     if (busy) {
-      await backend.inbox.add('steer', trimmed, images);
-      emitToast('Steer message queued.');
+      await backend.inbox.add(delivery ?? 'steer', trimmed, images);
+      await refreshInbox();
+      emitToast(delivery === 'queue' ? 'Follow-up message queued.' : 'Steer message queued.');
+      flushSnapshotNow();
       return;
     }
     suggestion = null;
@@ -1096,14 +1338,37 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
   };
 
   const buildSnapshot = (): WebUiSnapshot => {
+    const shownView = agentViews.shown();
+    const activeStore = shownView?.store ?? store;
     const entries: { id: number; entry: Entry }[] = [];
-    for (let i = 0; i < store.count(); i += 1) {
-      const item = store.at(i);
+    for (let i = 0; i < activeStore.count(); i += 1) {
+      const item = activeStore.at(i);
       if (item.entry.kind !== 'retired') entries.push({ id: item.id, entry: item.entry });
     }
     const st = store.state();
+    const activeSt = activeStore.state();
     const trustDecision = trustView?.decision === 'trusted' ? 'trusted' : trustView?.decision === 'untrusted' ? 'untrusted' : 'pending';
     const contextWindow = sessionView === undefined ? undefined : modelContextWindows.get(sessionView.model);
+    const acpAgent = sessionView?.agent;
+    const availableAgentModes = agentChoicesOfKind(acpAgent, 'mode')?.options;
+    const agentMode = agentCurrentOf(acpAgent, 'mode');
+    const availableAgentEfforts = agentChoicesOfKind(acpAgent, 'effort')?.options;
+    const agentEffort = agentCurrentOf(acpAgent, 'effort');
+    const agentCtxPct = agentContextPercent(acpAgent);
+    const rawUpdate = options.updateStatus?.current();
+    const updateStatus =
+      rawUpdate === undefined
+        ? undefined
+        : rawUpdate.kind === 'downloading'
+          ? {
+              kind: 'downloading' as const,
+              version: rawUpdate.version,
+              ...(rawUpdate.percent === undefined ? {} : { percent: rawUpdate.percent }),
+            }
+          : rawUpdate.kind === 'installing'
+            ? { kind: 'installing' as const, version: rawUpdate.version }
+            : { kind: 'ready' as const, version: rawUpdate.version };
+
     return {
       version: ports.version,
       cwd: backend.cwd,
@@ -1113,7 +1378,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       runId: activeRunId ?? st.runId,
       runStatus: st.runStatus,
       busy,
-      phase: st.phase,
+      phase: activeSt.phase,
       model: sessionView?.model,
       shownModel: sessionView === undefined ? undefined : shownModel(sessionView.model),
       ...(contextWindow === undefined ? {} : { contextWindow }),
@@ -1122,26 +1387,61 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       mode: currentMode(),
       availableModes: selectableModes({ bypassAllowed: currentBypassAllowed() }),
       outputStyle: sessionView?.outputStyle,
+      theme: currentTheme,
       trust: { decision: trustDecision, folder: trustView?.path ?? backend.cwd, pendingItems: pendingTrustItems },
       entries,
-      approval: st.approval,
-      queuedApprovalsCount: st.queuedApprovals.length,
-      elicitation: buildElicitationState(),
-      queuedElicitationsCount: st.queuedElicitations.length,
+      approval: activeSt.approval,
+      queuedApprovalsCount: activeSt.queuedApprovals.length,
+      elicitation: buildElicitationState(activeStore),
+      queuedElicitationsCount: activeSt.queuedElicitations.length,
       usage: st.usage,
       sessionTokens: sessionTokens(st),
       contextTokens: st.contextTokens,
       subagents: st.subagents,
+      ...(shownView === undefined
+        ? {}
+        : {
+            shownAgent: {
+              runId: shownView.runId,
+              agent: shownView.agent,
+              model: shownModel(shownView.model),
+              ...(shownView.effort === undefined ? {} : { effort: shownView.effort }),
+              state: shownView.end === undefined ? 'running' : endStateOf(shownView.end),
+            },
+          }),
+      inbox: inboxItems,
+      heldPeerMessages,
+      sessionActivity: backgroundActivity,
+      ...(agentMode === undefined ? {} : { agentMode }),
+      ...(availableAgentModes === undefined ? {} : { availableAgentModes }),
+      ...(agentEffort === undefined ? {} : { agentEffort }),
+      ...(availableAgentEfforts === undefined ? {} : { availableAgentEfforts }),
+      ...(agentCtxPct === undefined ? {} : { agentContextPercent: agentCtxPct }),
+      ...(updateStatus === undefined ? {} : { updateStatus }),
       suggestion,
       overlay: buildOverlayState(),
       terminal: buildTerminalState(),
-      slashCommands: slashRegistry.list().map(slashInfoOf),
+      slashCommands: visibleCommands().map(slashInfoOf),
       shellRunning,
     };
   };
 
+  const reviewTrustItemsInternal = async (): Promise<void> => {
+    const listed = await backend.trustItems().catch(() => undefined);
+    if (listed === undefined || listed.items.length === 0) {
+      pendingTrustItems = 0;
+      flushSnapshotNow();
+      return;
+    }
+    const chosen = await askTrustItems(listed.items, overlays.choose);
+    if (chosen.length > 0) await backend.approveProjectItems?.(chosen);
+    await refreshTrust();
+    flushSnapshotNow();
+  };
+
   return {
     boot: async () => {
+      await Promise.all([refreshDisplaySettings(), keyBindings.load().catch(() => undefined)]);
       if (options.attachExisting) {
         await syncFromBackend();
         return;
@@ -1172,9 +1472,11 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       await refreshTrust();
       await ensureActiveSession();
       flushSnapshotNow();
+      if (decision === 'trusted' && pendingTrustItems > 0) void reviewTrustItemsInternal();
       return buildSnapshot();
     },
-    submitPrompt: (text, images) => submitPrompt(text, images),
+    reviewTrustItems: reviewTrustItemsInternal,
+    submitPrompt: (text, images, delivery) => submitPrompt(text, images, undefined, delivery),
     runSlash: async (input) => {
       const parsed = parseSlash(input);
       if (parsed === undefined) {
@@ -1202,11 +1504,31 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       flushSnapshotNow();
     },
     cancelRun: async () => {
-      if (activeRunId === undefined) return;
-      await backend.cancel(activeRunId);
+      const targetRunId = agentViews.shown()?.runId ?? activeRunId;
+      if (targetRunId === undefined) return;
+      await backend.cancel(targetRunId);
       emitToast('Cancelling run...');
     },
     compact,
+    withdrawInbox: async (id) => {
+      await backend.inbox.withdraw(id);
+      await refreshInbox();
+      flushSnapshotNow();
+    },
+    selectAgent: (runId) => {
+      try {
+        agentViews.open(runId ?? undefined);
+      } catch (error) {
+        emitToast(describeFailure(error));
+        return;
+      }
+      flushSnapshotNow();
+    },
+    history: async () => (await backend.loadHistory?.().catch(() => [])) ?? [],
+    syncBackgroundSessions: (listed) => {
+      backgroundSessions.syncFromList(listed, sessionView?.id);
+    },
+    sessionActivity: () => backgroundActivity,
     resolveApproval: async (approvalId, optionId) => {
       await backend.resolveApproval(approvalId, optionId);
       flushSnapshotNow();
@@ -1218,6 +1540,27 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     resolveOverlay: async (overlayId, answer) => {
       if (currentOverlay === undefined || currentOverlay.id !== overlayId) {
         return { ok: false, error: 'Overlay is no longer active.' };
+      }
+      if (currentOverlay.kind === 'capture') {
+        if (answer.cancel === true) {
+          currentOverlay.resolve(undefined);
+          return { ok: true };
+        }
+        if (answer.remove === true) {
+          currentOverlay.resolve({ kind: 'remove' });
+          return { ok: true };
+        }
+        if (answer.keySpec !== undefined) {
+          const problem = currentOverlay.request.problemOf(answer.keySpec);
+          if (problem !== undefined) {
+            currentOverlay.problem = problem;
+            flushSnapshotNow();
+            return { ok: false, error: problem };
+          }
+          currentOverlay.resolve({ kind: 'key', spec: answer.keySpec });
+          return { ok: true };
+        }
+        return { ok: false, error: 'Press a key, backspace to remove, or escape to cancel.' };
       }
       if (currentOverlay.kind === 'choose') {
         if (answer.cancel === true || answer.index === undefined) {
@@ -1266,10 +1609,11 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       return { ok: false, error: 'This loading overlay cannot be answered.' };
     },
     toggleThoughtEntry: (itemId) => {
-      toggleThought(store, itemId);
+      toggleThought(agentViews.shown()?.store ?? store, itemId);
       flushSnapshotNow();
     },
     setMode: setModeInternal,
+    setAgentMode: setAgentModeInternal,
     setModel: setModelInternal,
     setEffort: setEffortInternal,
     addModelWay: async (way) => {
@@ -1511,29 +1855,31 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     resolvePeerMessage: async (messageId, decision) => {
       await ensureActiveSession();
       if (backend.resolvePeerMessage === undefined) throw new Error('Peer message resolution is not available.');
-      return backend.resolvePeerMessage(messageId, decision);
+      const res = await backend.resolvePeerMessage(messageId, decision);
+      await refreshPeerMessages();
+      flushSnapshotNow();
+      return res;
     },
     runUserShell: async (command, include) => {
       await ensureActiveSession();
-      const id = `shell:${ports.uuid()}`;
+      const running = shellStarted(store, { command, include }, ports.clock.now());
       shellRunning = true;
-      appendEntry(store, { kind: 'tool', callId: id, name: 'Shell', title: `$ ${command}`, toolKind: 'execute', rawInput: { command, include }, status: 'running', calledAt: ports.clock.now(), shownAt: ports.clock.now() }, `call:${id}`);
       flushSnapshotNow();
       try {
         const end = await backend.userInput.shell(command, include, {
           onOutput: (chunk) => {
-            appendInfo(chunk);
+            shellOutput(store, running, chunk);
+            scheduleSnapshot();
           },
           onUnprotected: (reason) => {
             appendEntry(store, { kind: 'notice', level: 'warning', text: reason });
             flushSnapshotNow();
           },
         });
-        if (end.kind === 'refused') {
-          appendEntry(store, { kind: 'notice', level: 'warning', text: end.reason });
-        } else {
-          appendEntry(store, { kind: 'info', text: `$ ${command} (exit ${end.record.exitCode ?? 'done'})` });
-        }
+        shellEnded(store, running, end, ports.clock.now());
+      } catch (error) {
+        shellFailed(store, running, ports.clock.now());
+        appendError(describeFailure(error));
       } finally {
         shellRunning = false;
         flushSnapshotNow();
@@ -1561,6 +1907,9 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
     },
     dispose: () => {
       disposed = true;
+      unwatchAgentViews?.();
+      unsubscribeUpdateStatus?.();
+      backgroundSessions.dispose();
       if (snapshotTimer !== undefined) {
         ports.timers.clearTimeout(snapshotTimer);
         snapshotTimer = undefined;
