@@ -48,7 +48,7 @@
         { "do": "hold", "ms": 1000 },
         { "do": "typeWeb", "selector": "#composer-input", "text": "Add a unit test in tests/token.test.mjs for the 30s clock-skew leeway.", "submit": true },
         { "do": "waitWeb", "text": "Added a unit test for the 30s clock-skew leeway" },
-        { "do": "waitWeb", "text": "Suggested:", "maxMs": 1200 },
+        { "do": "waitWeb", "selector": "#composer-ghost:not(.hidden)", "maxMs": 1200 },
         { "do": "scrollWeb", "to": "bottom" },
         { "do": "hold", "ms": 800 },
         { "do": "clickWeb", "selector": "#lan-btn" },

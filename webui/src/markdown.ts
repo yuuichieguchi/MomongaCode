@@ -112,7 +112,8 @@ renderer.code = (token: Tokens.Code): string => {
     highlighted = escapeHtml(token.text);
     shownLang = shownLang || 'text';
   }
-  return `<div class="code-block"><div class="code-block-header"><span>${escapeHtml(shownLang)}</span><button type="button" class="btn btn-sm copy-code-btn">Copy</button></div><pre><code class="hljs">${highlighted}</code></pre></div>`;
+  const copyIcon = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5H3A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5"/></svg>`;
+  return `<div class="code-block"><div class="code-block-header"><span>${escapeHtml(shownLang)}</span><button type="button" class="action-icon-btn copy-code-btn">${copyIcon}<span>Copy</span></button></div><pre><code class="hljs">${highlighted}</code></pre></div>`;
 };
 
 const safeMarked = new Marked({

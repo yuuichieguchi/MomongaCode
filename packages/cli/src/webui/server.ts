@@ -777,6 +777,7 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         return;
       }
       const result = await backend.editSettings(layer, operation, new AbortController().signal);
+      await hub.refreshDisplaySettings();
       sendJson(res, 200, result);
       return;
     }

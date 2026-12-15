@@ -30,9 +30,11 @@ export type WebUiThemeId = ThemeId;
 
 export type WebUiUserQuestion = {
   readonly key: string;
+  readonly header?: string;
   readonly question: string;
   readonly multiSelect: boolean;
   readonly options: readonly { readonly label: string; readonly description?: string }[];
+  readonly otherLabel?: string;
 };
 
 export type WebUiShownAgent = {
@@ -220,6 +222,7 @@ export type WebUiSnapshot = {
   readonly terminal: WebUiTerminalState;
   readonly slashCommands: readonly WebUiSlashCommandInfo[];
   readonly shellRunning: boolean;
+  readonly shellStartedAt?: number;
 };
 
 export type WebUiEvent =

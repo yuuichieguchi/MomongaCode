@@ -2,26 +2,32 @@ import { api } from '../api.ts';
 import {
   TAIL_WAG_FRAMES,
   TAIL_WAG_INTERVAL_MS,
+  computeSuggestionGhost,
   filterSlashCompletions,
+  formatElapsedSeconds,
   formatStatusMetrics,
   formatThoughtHeader,
   formatTokensCompact,
   isImeComposingKey,
   renderMomongaFigureHtml,
+  resolveWaitingIndicator,
+  shouldToolStartExpanded,
 } from '../format.ts';
 import { escapeHtml, renderDiffHtml, renderMarkdownSafe } from '../markdown.ts';
 import type { PendingElicitation, TranscriptEntry, WebUiSnapshot, WebUiUserQuestion } from '../types.ts';
 
 type PendingImage = { readonly name: string; readonly mediaType: string; readonly data: string; readonly previewUrl: string };
 
-const statusBadge = (status: string): string => {
-  if (status === 'completed') return '<span class="badge badge-completed">completed</span>';
-  if (status === 'failed') return '<span class="badge badge-failed">failed</span>';
-  if (status === 'awaiting_approval') return '<span class="badge badge-awaiting">awaiting approval</span>';
-  return `<span class="badge badge-running">${escapeHtml(status)}</span>`;
-};
+const COPY_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5H3A1.5 1.5 0 0 1 1.5 9V3A1.5 1.5 0 0 1 3 1.5h6A1.5 1.5 0 0 1 10.5 3v.5"/></svg>`;
+const CHECK_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>`;
+const ARROW_DOWN_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5v9M4 9l4 4 4-4"/></svg>`;
 
-const renderEntry = (id: number, entry: TranscriptEntry, loadedToolOutputs: Map<string, string>): string => {
+const renderEntry = (
+  id: number,
+  entry: TranscriptEntry,
+  loadedToolOutputs: Map<string, string>,
+  toolExpandedOverrides: Map<string, boolean>,
+): string => {
   switch (entry.kind) {
     case 'user':
       return `
@@ -33,10 +39,12 @@ const renderEntry = (id: number, entry: TranscriptEntry, loadedToolOutputs: Map<
     case 'assistant':
       return `
         <div class="entry entry-assistant" data-entry-id="${id}">
-          <div class="assistant-entry-head">
-            <button type="button" class="btn btn-sm copy-answer-btn" data-copy-entry-id="${id}" title="Copy response">Copy</button>
-          </div>
           <div class="md-body">${renderMarkdownSafe(entry.text)}</div>
+          ${
+            !entry.open && entry.text.trim() !== ''
+              ? `<div class="assistant-actions"><button type="button" class="action-icon-btn copy-answer-btn" data-copy-entry-id="${id}" title="Copy response" aria-label="Copy response">${COPY_ICON_SVG}<span>Copy</span></button></div>`
+              : ''
+          }
         </div>
       `;
     case 'thought': {
@@ -57,19 +65,36 @@ const renderEntry = (id: number, entry: TranscriptEntry, loadedToolOutputs: Map<
       const extraText = entry.stored ? loadedToolOutputs.get(`${entry.stored.runId}:${entry.stored.callId}`) : undefined;
       const shownOutput = extraText ?? entry.output;
       const hasMore = entry.stored !== undefined && ((entry.tail?.hidden ?? 0) > 0 || extraText !== undefined);
+      const hasBody = Boolean(entry.denial || entry.diff || (shownOutput !== undefined && shownOutput !== '') || (hasMore && entry.stored));
+      const isOpen = hasBody && (toolExpandedOverrides.get(entry.callId) ?? shouldToolStartExpanded(entry));
+      const statusIcon =
+        entry.status === 'running'
+          ? '<span class="tool-orb" aria-hidden="true"></span>'
+          : entry.status === 'completed'
+            ? '<span class="tool-status-icon completed" aria-hidden="true">✓</span>'
+            : entry.status === 'failed'
+              ? '<span class="tool-status-icon failed" aria-hidden="true">✕</span>'
+              : entry.status === 'awaiting_approval'
+                ? '<span class="tool-status-icon awaiting" aria-hidden="true">●</span>'
+                : '<span class="tool-status-icon" aria-hidden="true">•</span>';
       return `
-        <div class="entry entry-tool" data-entry-id="${id}">
-          <div class="tool-header">
-            <span class="tool-title mono">${escapeHtml(entry.title)}</span>
-            ${statusBadge(entry.status)}
-          </div>
-          <div class="tool-body">
-            ${entry.denial ? `<div style="color:var(--error);margin-top:4px;">Denied: ${escapeHtml(entry.denial.reason)}</div>` : ''}
-            ${entry.diff ? renderDiffHtml(entry.diff) : ''}
-            ${shownOutput !== undefined && shownOutput !== '' ? `<pre class="tool-output">${escapeHtml(shownOutput)}</pre>` : ''}
-            ${hasMore && entry.stored ? `<button type="button" class="btn btn-sm load-more-tool" style="margin-top:6px;" data-run-id="${escapeHtml(entry.stored.runId)}" data-call-id="${escapeHtml(entry.stored.callId)}">Load full output</button>` : ''}
-          </div>
-        </div>
+        <details class="entry entry-tool tool-status-${escapeHtml(entry.status)}" data-entry-id="${id}" data-tool-call-id="${escapeHtml(entry.callId)}" ${isOpen ? 'open' : ''}>
+          <summary class="tool-summary${hasBody ? '' : ' no-body'}">
+            ${statusIcon}
+            <span class="tool-title mono${entry.status === 'running' ? ' tool-title-shimmer' : ''}">${escapeHtml(entry.title)}</span>
+            ${hasBody ? '<span class="tool-chevron" aria-hidden="true">▸</span>' : ''}
+          </summary>
+          ${
+            hasBody
+              ? `<div class="tool-body">
+                  ${entry.denial ? `<div style="color:var(--error);margin-top:4px;">Denied: ${escapeHtml(entry.denial.reason)}</div>` : ''}
+                  ${entry.diff ? renderDiffHtml(entry.diff) : ''}
+                  ${shownOutput !== undefined && shownOutput !== '' ? `<pre class="tool-output">${escapeHtml(shownOutput)}</pre>` : ''}
+                  ${hasMore && entry.stored ? `<button type="button" class="btn btn-sm load-more-tool" style="margin-top:6px;" data-run-id="${escapeHtml(entry.stored.runId)}" data-call-id="${escapeHtml(entry.stored.callId)}">Load full output</button>` : ''}
+                </div>`
+              : ''
+          }
+        </details>
       `;
     }
     case 'plan':
@@ -98,64 +123,113 @@ const renderEntry = (id: number, entry: TranscriptEntry, loadedToolOutputs: Map<
 type QuestionUiState = {
   readonly inputId: string;
   step: number;
+  focusIdx: number;
+  submitting?: boolean;
   selected: Record<string, string[]>;
   otherChecked: Record<string, boolean>;
   otherText: Record<string, string>;
+};
+
+const questionHasAnswer = (qState: QuestionUiState, q: WebUiUserQuestion): boolean => {
+  const chosen = qState.selected[q.key] ?? [];
+  const otherOn = qState.otherChecked[q.key] === true;
+  const custom = (qState.otherText[q.key] ?? '').trim();
+  if (q.multiSelect) return chosen.length > 0 || (otherOn && custom !== '');
+  return otherOn ? custom !== '' : chosen.length > 0;
 };
 
 const renderQuestionCard = (qState: QuestionUiState, questions: readonly WebUiUserQuestion[]): string => {
   const safeStep = Math.min(qState.step, questions.length - 1);
   const q = questions[safeStep];
   if (q === undefined) return '';
+  const totalRows = q.options.length + 1;
+  const safeFocus = Math.max(0, Math.min(totalRows - 1, qState.focusIdx));
+  qState.focusIdx = safeFocus;
   const chosen = qState.selected[q.key] ?? [];
   const otherOn = qState.otherChecked[q.key] === true;
   const custom = qState.otherText[q.key] ?? '';
-  const inputType = q.multiSelect ? 'checkbox' : 'radio';
+  const canAdvance = questionHasAnswer(qState, q);
+  const showAdvanceBtn = q.multiSelect || otherOn || chosen.length > 0;
+  const otherLabel = q.otherLabel ?? 'Other';
+
+  const topBar =
+    questions.length > 1
+      ? `<div class="question-steps" role="tablist">${questions
+          .map((item, idx) => {
+            const answered = questionHasAnswer(qState, item);
+            const active = idx === safeStep;
+            const label = item.header || `Q${idx + 1}`;
+            return `<button type="button" class="question-step-tab${active ? ' active' : ''}${answered ? ' answered' : ''}" data-uq-step="${idx}" role="tab" aria-selected="${active}"><span class="question-step-num">${answered && !active ? '✓' : idx + 1}</span><span>${escapeHtml(label)}</span></button>`;
+          })
+          .join('')}</div>`
+      : q.header || q.multiSelect
+        ? `<div class="question-meta-row">${q.header ? `<span class="question-header-pill">${escapeHtml(q.header)}</span>` : ''}${q.multiSelect ? '<span class="question-multi-hint">Select all that apply</span>' : ''}</div>`
+        : '';
+
+  const singleMultiHint = questions.length > 1 && q.multiSelect ? '<div class="question-multi-hint">Select all that apply</div>' : '';
+
   return `
-    <div class="action-card question-card" id="user-question-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <strong>${escapeHtml(q.question)}</strong>
-        ${questions.length > 1 ? `<span class="badge">${safeStep + 1} / ${questions.length}</span>` : ''}
-      </div>
-      <div class="question-options">
+    <div class="question-card" id="user-question-card" role="region" aria-label="${escapeHtml(q.header ?? 'Question')}">
+      ${topBar}
+      <div class="question-title">${escapeHtml(q.question)}</div>
+      ${singleMultiHint}
+      <div class="question-options" role="${q.multiSelect ? 'group' : 'radiogroup'}">
         ${q.options
-          .map((opt) => {
-            const checked = !otherOn || q.multiSelect ? chosen.includes(opt.label) : false;
+          .map((opt, idx) => {
+            const selected = (q.multiSelect || !otherOn) && chosen.includes(opt.label);
+            const focused = idx === safeFocus;
+            const badge = q.multiSelect && selected ? '✓' : String(idx + 1);
+            const endHtml = selected
+              ? `<span class="question-option-check" aria-hidden="true">${CHECK_ICON_SVG}</span>`
+              : q.multiSelect
+                ? ''
+                : '<span class="question-option-arrow" aria-hidden="true">→</span>';
             return `
-              <label class="question-option">
-                <input type="${inputType}" name="uq-choice" value="${escapeHtml(opt.label)}" ${checked ? 'checked' : ''} />
-                <span>
-                  <span style="font-weight:500;">${escapeHtml(opt.label)}</span>
-                  ${opt.description ? `<span style="display:block;font-size:12px;color:var(--text-muted);">${escapeHtml(opt.description)}</span>` : ''}
+              <button type="button" class="question-option-row${selected ? ' selected' : ''}${focused ? ' focused' : ''}" data-uq-idx="${idx}" role="${q.multiSelect ? 'checkbox' : 'radio'}" aria-checked="${selected}">
+                <span class="question-option-num" aria-hidden="true">${badge}</span>
+                <span class="question-option-copy">
+                  <span class="question-option-label">${escapeHtml(opt.label)}</span>
+                  ${opt.description ? `<span class="question-option-desc">${escapeHtml(opt.description)}</span>` : ''}
                 </span>
-              </label>
+                ${endHtml}
+              </button>
             `;
           })
           .join('')}
-        <label class="question-option">
-          <input type="${inputType}" name="uq-choice" value="__OTHER__" ${otherOn ? 'checked' : ''} />
-          <span style="font-weight:500;">Other</span>
-        </label>
-        ${
-          otherOn
-            ? `<input id="question-other-input" class="input-field" type="text" value="${escapeHtml(custom)}" placeholder="Type your answer..." autocomplete="off" />`
-            : ''
-        }
+        <div class="question-other-wrap${otherOn ? ' selected' : ''}">
+          <button type="button" class="question-option-row${otherOn ? ' selected' : ''}${q.options.length === safeFocus ? ' focused' : ''}" data-uq-idx="${q.options.length}" role="${q.multiSelect ? 'checkbox' : 'radio'}" aria-checked="${otherOn}">
+            <span class="question-option-num" aria-hidden="true">${q.multiSelect && otherOn ? '✓' : String(totalRows)}</span>
+            <span class="question-option-copy">
+              <span class="question-option-label">${escapeHtml(otherLabel)}</span>
+            </span>
+            ${otherOn ? `<span class="question-option-check" aria-hidden="true">${CHECK_ICON_SVG}</span>` : ''}
+          </button>
+          ${
+            otherOn
+              ? `<input id="question-other-input" class="question-other-input" type="text" value="${escapeHtml(custom)}" placeholder="Type your answer…" autocomplete="off" />`
+              : ''
+          }
+        </div>
       </div>
-      <div class="action-row" style="justify-content:space-between;">
-        <div>
+      <div class="question-footer">
+        <div class="question-footer-left">
           ${safeStep > 0 ? '<button type="button" class="btn btn-sm" id="uq-back">Back</button>' : ''}
           <button type="button" class="btn btn-sm" id="uq-cancel">Cancel</button>
+          <span class="question-key-hint">1–${totalRows} · ↑↓ · Esc</span>
         </div>
-        <button type="button" class="btn btn-primary btn-sm" id="uq-next">${safeStep + 1 < questions.length ? 'Next →' : 'Submit'}</button>
+        ${
+          showAdvanceBtn
+            ? `<button type="button" class="btn btn-primary btn-sm" id="uq-next" ${canAdvance && !qState.submitting ? '' : 'disabled'}>${safeStep + 1 < questions.length ? 'Next →' : 'Submit'}</button>`
+            : ''
+        }
       </div>
     </div>
   `;
 };
 
 const renderElicitationCard = (elicitation: PendingElicitation): string => `
-  <div class="action-card">
-    <div style="font-weight:600;">${escapeHtml(elicitation.title)}</div>
+  <div class="question-card elicitation-card">
+    <div class="question-title">${escapeHtml(elicitation.title)}</div>
     <form id="elicitation-form" style="display:flex;flex-direction:column;gap:8px;">
       ${elicitation.requests
         .map((field) => {
@@ -198,15 +272,26 @@ export type ChatController = {
 const PLUS_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>`;
 const SEND_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5V3.5M4 7l4-4 4 4"/></svg>`;
 const STOP_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="3.5" width="9" height="9" rx="1.8"/></svg>`;
+const DEFAULT_PLACEHOLDER = 'Ask MomongaCode, /command, @file, or !shell...';
+const browserNow = (): number => new Date().getTime();
 
 export const mountChatView = (container: HTMLElement, onToast: (text: string) => void): ChatController => {
   container.innerHTML = `
     <div class="chat-wrap">
       <div class="transcript-scroll" id="transcript-scroll">
-        <div class="transcript-inner" id="transcript-inner"></div>
+        <div class="transcript-inner">
+          <div class="transcript-entries" id="transcript-inner"></div>
+          <div class="waiting-indicator hidden" id="waiting-indicator" role="status" aria-live="polite">
+            <span class="waiting-orb" aria-hidden="true"></span>
+            <span class="waiting-text" id="waiting-text"></span>
+            <span class="waiting-elapsed mono" id="waiting-elapsed"></span>
+            <span class="waiting-cancel-hint">· Esc to cancel</span>
+          </div>
+        </div>
       </div>
       <div class="composer-area">
         <div class="composer-inner">
+          <button type="button" class="scroll-bottom-btn hidden" id="scroll-bottom-btn" title="Scroll to bottom" aria-label="Scroll to bottom">${ARROW_DOWN_SVG}</button>
           <div class="autocomplete-popover hidden" id="autocomplete-popover"></div>
           <div class="composer-plus-menu hidden" id="composer-plus-menu" role="menu">
             <button type="button" class="dropdown-item" data-plus-action="image">Attach image…</button>
@@ -218,7 +303,10 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
           <div class="composer-box">
             <input type="file" id="image-file-input" accept="image/png,image/jpeg,image/webp,image/gif" multiple class="hidden" />
             <button type="button" class="icon-btn composer-plus-btn" id="composer-plus-btn" title="Attach or insert" aria-label="Attach or insert" aria-haspopup="menu" aria-expanded="false">${PLUS_ICON_SVG}</button>
-            <textarea id="composer-input" class="composer-input" rows="1" placeholder="Ask MomongaCode, /command, @file, or !shell..."></textarea>
+            <div class="composer-input-wrap">
+              <div class="composer-ghost hidden" id="composer-ghost" aria-hidden="true"></div>
+              <textarea id="composer-input" class="composer-input" rows="1" placeholder="${DEFAULT_PLACEHOLDER}"></textarea>
+            </div>
             <select class="pill-select composer-delivery-select hidden" id="delivery-select" title="Message delivery while busy">
               <option value="steer">Steer</option>
               <option value="queue">Queue</option>
@@ -233,7 +321,11 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   `;
 
   const scrollEl = container.querySelector('#transcript-scroll') as HTMLElement;
+  const scrollBottomBtn = container.querySelector('#scroll-bottom-btn') as HTMLButtonElement;
   const innerEl = container.querySelector('#transcript-inner') as HTMLElement;
+  const waitingIndicatorEl = container.querySelector('#waiting-indicator') as HTMLElement;
+  const waitingTextEl = container.querySelector('#waiting-text') as HTMLElement;
+  const waitingElapsedEl = container.querySelector('#waiting-elapsed') as HTMLElement;
   const statusStrip = container.querySelector('#status-strip') as HTMLElement;
   const inboxStrip = container.querySelector('#inbox-strip') as HTMLElement;
   const attachStrip = container.querySelector('#attachment-strip') as HTMLElement;
@@ -241,6 +333,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   const fileInput = container.querySelector('#image-file-input') as HTMLInputElement;
   const plusBtn = container.querySelector('#composer-plus-btn') as HTMLButtonElement;
   const plusMenu = container.querySelector('#composer-plus-menu') as HTMLElement;
+  const ghostEl = container.querySelector('#composer-ghost') as HTMLElement;
   const textarea = container.querySelector('#composer-input') as HTMLTextAreaElement;
   const deliverySelect = container.querySelector('#delivery-select') as HTMLSelectElement;
   const stopBtn = container.querySelector('#stop-run-btn') as HTMLButtonElement;
@@ -255,13 +348,23 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   let historyCursor = -1;
   let savedDraft = '';
   let wagTimer: number | undefined;
+  let waitingTimer: number | undefined;
+  let waitingStartedAt: number | undefined;
   let tailSwung = false;
   let initialWagStarted = false;
   let destroyed = false;
   let questionUi: QuestionUiState | undefined;
+  let lastSuggestionText: string | null = null;
+  let dismissedSuggestion: string | null = null;
   const assistantTexts = new Map<number, string>();
   const loadedToolOutputs = new Map<string, string>();
+  const toolExpandedOverrides = new Map<string, boolean>();
   const toolOffsets = new Map<string, number>();
+  const copyResetTimers = new Map<HTMLButtonElement, number>();
+  let focusOtherOnRender = false;
+  let otherImeComposing = false;
+  let otherImeJustEnded = false;
+  let otherImeJustEndedTimer: number | undefined;
 
   void api
     .history()
@@ -404,10 +507,272 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     if (files && files.length > 0) void addImageFiles(files);
   });
 
+  const syncScrollBottomBtn = (): void => {
+    const dist = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+    if (dist > 120) scrollBottomBtn.classList.remove('hidden');
+    else if (dist <= 80) scrollBottomBtn.classList.add('hidden');
+  };
+
+  scrollEl.addEventListener('scroll', syncScrollBottomBtn, { passive: true });
+  scrollBottomBtn.addEventListener('click', () => {
+    scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  });
+
+  const flashCopied = (btn: HTMLButtonElement): void => {
+    const prevTimer = copyResetTimers.get(btn);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+      copyResetTimers.delete(btn);
+    }
+    btn.classList.add('copied');
+    btn.innerHTML = `${CHECK_ICON_SVG}<span>Copied</span>`;
+    const timer = window.setTimeout(() => {
+      copyResetTimers.delete(btn);
+      if (destroyed || !btn.isConnected) return;
+      btn.classList.remove('copied');
+      btn.innerHTML = `${COPY_ICON_SVG}<span>Copy</span>`;
+    }, 1800);
+    copyResetTimers.set(btn, timer);
+  };
+
+  const getQuestionContext = ():
+    | {
+        elicit: PendingElicitation;
+        questions: readonly WebUiUserQuestion[];
+        ui: QuestionUiState;
+        q: WebUiUserQuestion;
+      }
+    | undefined => {
+    const elicit = currentSnapshot?.elicitation;
+    const questions = elicit?.userQuestions;
+    if (elicit === undefined || questions === undefined || questions.length === 0 || questionUi === undefined) {
+      return undefined;
+    }
+    const q = questions[Math.min(questionUi.step, questions.length - 1)];
+    if (q === undefined) return undefined;
+    return { elicit, questions, ui: questionUi, q };
+  };
+
+  const submitAllQuestionAnswers = (): void => {
+    const ctx = getQuestionContext();
+    if (ctx === undefined || ctx.ui.submitting) return;
+    ctx.ui.submitting = true;
+    const finalResponses: Record<string, unknown> = {};
+    for (const item of ctx.questions) {
+      const itemChosen = ctx.ui.selected[item.key] ?? [];
+      const itemCustom = (ctx.ui.otherText[item.key] ?? '').trim();
+      const itemOther = ctx.ui.otherChecked[item.key] === true;
+      const answerVal = item.multiSelect
+        ? [...itemChosen, ...(itemOther && itemCustom !== '' ? [itemCustom] : [])]
+        : itemOther
+          ? itemCustom
+          : (itemChosen[0] ?? '');
+      finalResponses[item.key] = { action: 'accept', content: { answer: answerVal } };
+    }
+    if (currentSnapshot !== undefined) update(currentSnapshot);
+    void api.resolveElicitation(ctx.elicit.inputId, finalResponses).catch((err) => {
+      ctx.ui.submitting = false;
+      onToast(err instanceof Error ? err.message : String(err));
+      if (currentSnapshot !== undefined) update(currentSnapshot);
+    });
+  };
+
+  const cancelQuestionFlow = (): void => {
+    const ctx = getQuestionContext();
+    if (ctx === undefined || ctx.ui.submitting) return;
+    ctx.ui.submitting = true;
+    const cancelResponses: Record<string, unknown> = {};
+    for (const item of ctx.questions) cancelResponses[item.key] = { action: 'cancel' };
+    void api.resolveElicitation(ctx.elicit.inputId, cancelResponses).catch((err) => {
+      ctx.ui.submitting = false;
+      onToast(err instanceof Error ? err.message : String(err));
+    });
+  };
+
+  const advanceOrSubmitQuestion = (): void => {
+    const ctx = getQuestionContext();
+    if (ctx === undefined || !questionHasAnswer(ctx.ui, ctx.q)) return;
+    if (ctx.ui.step + 1 < ctx.questions.length) {
+      ctx.ui.step += 1;
+      ctx.ui.focusIdx = 0;
+      if (currentSnapshot !== undefined) update(currentSnapshot);
+      return;
+    }
+    submitAllQuestionAnswers();
+  };
+
+  const triggerQuestionOption = (idx: number): void => {
+    const ctx = getQuestionContext();
+    if (ctx === undefined || ctx.ui.submitting) return;
+    const { ui, q } = ctx;
+    const otherIdx = q.options.length;
+    if (idx < 0 || idx > otherIdx) return;
+    ui.focusIdx = idx;
+
+    if (!q.multiSelect) {
+      if (idx === otherIdx) {
+        ui.otherChecked[q.key] = true;
+        ui.selected[q.key] = [];
+        focusOtherOnRender = true;
+        if (currentSnapshot !== undefined) update(currentSnapshot);
+        return;
+      }
+      const opt = q.options[idx];
+      if (opt === undefined) return;
+      ui.selected[q.key] = [opt.label];
+      ui.otherChecked[q.key] = false;
+      advanceOrSubmitQuestion();
+      return;
+    }
+
+    if (idx === otherIdx) {
+      const next = !(ui.otherChecked[q.key] === true);
+      ui.otherChecked[q.key] = next;
+      focusOtherOnRender = next;
+      if (currentSnapshot !== undefined) update(currentSnapshot);
+      return;
+    }
+
+    const opt = q.options[idx];
+    if (opt === undefined) return;
+    const prev = ui.selected[q.key] ?? [];
+    ui.selected[q.key] = prev.includes(opt.label) ? prev.filter((item) => item !== opt.label) : [...prev, opt.label];
+    if (currentSnapshot !== undefined) update(currentSnapshot);
+  };
+
+  const handleQuestionKey = (ev: KeyboardEvent): boolean => {
+    const ctx = getQuestionContext();
+    if (ctx === undefined || innerEl.querySelector('#user-question-card') === null) return false;
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return false;
+    if (document.querySelector('.modal-card, .dropdown-panel:not(.hidden), #autocomplete-popover:not(.hidden), #composer-plus-menu:not(.hidden)') !== null) {
+      return false;
+    }
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLElement && activeEl.id === 'question-other-input') return false;
+    if (activeEl === textarea && (textarea.value !== '' || pendingImages.length > 0)) return false;
+
+    const totalRows = ctx.q.options.length + 1;
+    if (/^[1-9]$/.test(ev.key) && !ev.shiftKey) {
+      const idx = Number(ev.key) - 1;
+      if (idx < totalRows) {
+        ev.preventDefault();
+        triggerQuestionOption(idx);
+        return true;
+      }
+      return false;
+    }
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      const delta = ev.key === 'ArrowDown' ? 1 : -1;
+      ctx.ui.focusIdx = (ctx.ui.focusIdx + delta + totalRows) % totalRows;
+      const rows = innerEl.querySelectorAll<HTMLButtonElement>('#user-question-card [data-uq-idx]');
+      for (const row of rows) {
+        const rowIdx = Number(row.dataset['uqIdx']);
+        row.classList.toggle('focused', rowIdx === ctx.ui.focusIdx);
+      }
+      return true;
+    }
+    if (ev.key === ' ' && ctx.q.multiSelect) {
+      ev.preventDefault();
+      triggerQuestionOption(ctx.ui.focusIdx);
+      return true;
+    }
+    if (ev.key === 'Enter' && !ev.shiftKey) {
+      ev.preventDefault();
+      if (!ctx.q.multiSelect) {
+        triggerQuestionOption(ctx.ui.focusIdx);
+      } else if (questionHasAnswer(ctx.ui, ctx.q)) {
+        advanceOrSubmitQuestion();
+      } else {
+        triggerQuestionOption(ctx.ui.focusIdx);
+      }
+      return true;
+    }
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      cancelQuestionFlow();
+      return true;
+    }
+    return false;
+  };
+
+  let imeComposing = false;
+  let imeJustEnded = false;
+  let imeJustEndedTimer: number | undefined;
+
+  const stopWaitingTicker = (): void => {
+    if (waitingTimer !== undefined) {
+      window.clearInterval(waitingTimer);
+      waitingTimer = undefined;
+    }
+  };
+
+  const activeGhostRemainder = (): string | undefined => {
+    if (!currentSnapshot || currentSnapshot.busy || currentSnapshot.shellRunning) return undefined;
+    if (currentSnapshot.mode === 'plan' || currentSnapshot.shownAgent !== undefined) return undefined;
+    if (!currentSnapshot.suggestion || dismissedSuggestion === currentSnapshot.suggestion) return undefined;
+    if (autocompleteItems.length > 0 || imeComposing) return undefined;
+    const selStart = textarea.selectionStart ?? textarea.value.length;
+    const selEnd = textarea.selectionEnd ?? textarea.value.length;
+    if (selStart !== selEnd || textarea.value.includes('\n')) return undefined;
+    return computeSuggestionGhost(currentSnapshot.suggestion, textarea.value, selStart);
+  };
+
+  const syncGhostAndStatus = (): void => {
+    const remainder = activeGhostRemainder();
+    if (remainder !== undefined) {
+      ghostEl.innerHTML = `<span class="composer-ghost-typed">${escapeHtml(textarea.value)}</span><span class="composer-ghost-rest">${escapeHtml(remainder)}</span>`;
+      ghostEl.classList.remove('hidden');
+      textarea.placeholder = '';
+      ghostEl.scrollTop = textarea.scrollTop;
+    } else {
+      ghostEl.classList.add('hidden');
+      ghostEl.innerHTML = '';
+      textarea.placeholder = DEFAULT_PLACEHOLDER;
+    }
+
+    if (currentSnapshot === undefined) {
+      statusStrip.innerHTML = '';
+      return;
+    }
+    const leftHtml =
+      remainder !== undefined
+        ? '<button type="button" class="status-hint-btn" id="accept-suggestion-btn"><span class="hint-desktop">Tab / → accept suggestion</span><span class="hint-mobile">Tap to accept suggestion</span></button>'
+        : currentSnapshot.subagents.length > 0
+          ? `<span>${escapeHtml(`${currentSnapshot.subagents.length} subagent${currentSnapshot.subagents.length === 1 ? '' : 's'}`)}</span>`
+          : '<span></span>';
+    const tokensText =
+      currentSnapshot.agentContextPercent !== undefined
+        ? `tokens: ${formatTokensCompact(currentSnapshot.sessionTokens)} · context: ${currentSnapshot.agentContextPercent}%`
+        : formatStatusMetrics(currentSnapshot.sessionTokens, currentSnapshot.contextTokens, currentSnapshot.contextWindow);
+    statusStrip.innerHTML = `
+      ${leftHtml}
+      <span class="mono">${escapeHtml(tokensText)}</span>
+    `;
+  };
+
+  const acceptGhost = (): boolean => {
+    if (activeGhostRemainder() === undefined || !currentSnapshot?.suggestion) return false;
+    textarea.value = currentSnapshot.suggestion;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(180, textarea.scrollHeight)}px`;
+    textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
+    dismissedSuggestion = currentSnapshot.suggestion;
+    textarea.focus();
+    syncGhostAndStatus();
+    return true;
+  };
+
+  const cancelActiveRun = (): void => {
+    const stopPromise = currentSnapshot?.shellRunning ? api.stopShell() : api.cancel();
+    void stopPromise.catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+  };
+
   const renderPopover = (): void => {
     if (autocompleteItems.length === 0) {
       popoverEl.classList.add('hidden');
       popoverEl.innerHTML = '';
+      syncGhostAndStatus();
       return;
     }
     popoverEl.classList.remove('hidden');
@@ -421,6 +786,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
         `,
       )
       .join('');
+    syncGhostAndStatus();
   };
 
   popoverEl.addEventListener('click', (ev) => {
@@ -476,10 +842,12 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     historyCursor = -1;
     savedDraft = '';
     const images = pendingImages.map(({ mediaType, data }) => ({ mediaType, data }));
+    dismissedSuggestion = currentSnapshot?.suggestion ?? null;
     textarea.value = '';
     textarea.style.height = 'auto';
     pendingImages = [];
     renderAttachments();
+    syncGhostAndStatus();
 
     try {
       if (trimmed.startsWith('/')) {
@@ -498,9 +866,9 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   };
 
   sendBtn.addEventListener('click', () => void submit());
-  stopBtn.addEventListener('click', () => {
-    const stopPromise = currentSnapshot?.shellRunning ? api.stopShell() : api.cancel();
-    void stopPromise.catch((err) => onToast(err instanceof Error ? err.message : String(err)));
+  stopBtn.addEventListener('click', () => cancelActiveRun());
+  statusStrip.addEventListener('click', (ev) => {
+    if ((ev.target as HTMLElement).closest('#accept-suggestion-btn') !== null) acceptGhost();
   });
   inboxStrip.addEventListener('click', (ev) => {
     const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('.inbox-withdraw-btn');
@@ -510,10 +878,6 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     void api.withdrawInbox(id).then(update).catch((err) => onToast(err instanceof Error ? err.message : String(err)));
   });
 
-  let imeComposing = false;
-  let imeJustEnded = false;
-  let imeJustEndedTimer: number | undefined;
-
   textarea.addEventListener('compositionstart', () => {
     imeComposing = true;
     imeJustEnded = false;
@@ -521,6 +885,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       window.clearTimeout(imeJustEndedTimer);
       imeJustEndedTimer = undefined;
     }
+    syncGhostAndStatus();
   });
 
   textarea.addEventListener('compositionend', () => {
@@ -531,12 +896,20 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       imeJustEnded = false;
       imeJustEndedTimer = undefined;
     }, 0);
+    syncGhostAndStatus();
   });
 
   textarea.addEventListener('input', () => {
     textarea.style.height = 'auto';
     textarea.style.height = `${Math.min(180, textarea.scrollHeight)}px`;
+    syncGhostAndStatus();
     void updateAutocomplete();
+  });
+  textarea.addEventListener('keyup', () => syncGhostAndStatus());
+  textarea.addEventListener('click', () => syncGhostAndStatus());
+  textarea.addEventListener('select', () => syncGhostAndStatus());
+  textarea.addEventListener('scroll', () => {
+    ghostEl.scrollTop = textarea.scrollTop;
   });
 
   textarea.addEventListener('keydown', (ev) => {
@@ -562,8 +935,25 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
         return;
       }
       if (ev.key === 'Escape') {
+        ev.stopPropagation();
         autocompleteItems = [];
         renderPopover();
+        return;
+      }
+    }
+    if (handleQuestionKey(ev)) {
+      ev.stopPropagation();
+      return;
+    }
+    if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+      if (acceptGhost()) {
+        ev.preventDefault();
+        return;
+      }
+    }
+    if (ev.key === 'ArrowRight' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+      if (acceptGhost()) {
+        ev.preventDefault();
         return;
       }
     }
@@ -579,6 +969,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       textarea.style.height = 'auto';
       textarea.style.height = `${Math.min(180, textarea.scrollHeight)}px`;
       textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
+      syncGhostAndStatus();
       return;
     }
     if (ev.key === 'ArrowDown' && historyCursor !== -1 && !textarea.value.slice(textarea.selectionEnd ?? textarea.value.length).includes('\n')) {
@@ -593,10 +984,27 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       textarea.style.height = 'auto';
       textarea.style.height = `${Math.min(180, textarea.scrollHeight)}px`;
       textarea.selectionStart = textarea.selectionEnd = textarea.value.length;
+      syncGhostAndStatus();
       return;
     }
     if (ev.key === 'Escape') {
-      closePlusMenu();
+      if (!plusMenu.classList.contains('hidden')) {
+        ev.stopPropagation();
+        closePlusMenu();
+        return;
+      }
+      if (currentSnapshot?.busy || currentSnapshot?.shellRunning) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cancelActiveRun();
+        return;
+      }
+      if (activeGhostRemainder() !== undefined) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        dismissedSuggestion = currentSnapshot?.suggestion ?? null;
+        syncGhostAndStatus();
+      }
       return;
     }
     if (ev.key === 'Enter' && !ev.shiftKey) {
@@ -605,8 +1013,38 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     }
   });
 
+  const onDocKeydown = (ev: KeyboardEvent): void => {
+    if (destroyed || isImeComposingKey(ev, imeComposing, imeJustEnded)) return;
+    if (handleQuestionKey(ev)) return;
+    if (ev.key !== 'Escape') return;
+    if (!currentSnapshot?.busy && !currentSnapshot?.shellRunning) return;
+    if (document.querySelector('.modal-card, .dropdown-panel:not(.hidden), #autocomplete-popover:not(.hidden), #composer-plus-menu:not(.hidden)') !== null) {
+      return;
+    }
+    ev.preventDefault();
+    cancelActiveRun();
+  };
+  document.addEventListener('keydown', onDocKeydown);
+
+  innerEl.addEventListener(
+    'toggle',
+    (ev) => {
+      const target = ev.target;
+      if (target instanceof HTMLDetailsElement && target.classList.contains('entry-tool')) {
+        const callId = target.dataset['toolCallId'];
+        if (callId) toolExpandedOverrides.set(callId, target.open);
+      }
+    },
+    true,
+  );
+
   innerEl.addEventListener('click', (ev) => {
     const target = ev.target as HTMLElement;
+    const emptySummary = target.closest('.tool-summary.no-body');
+    if (emptySummary !== null) {
+      ev.preventDefault();
+      return;
+    }
     if (target.closest('#hero-momonga-art') !== null) {
       startWag();
       return;
@@ -632,8 +1070,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       const raw = assistantTexts.get(entryId) ?? '';
       if (raw !== '') {
         void navigator.clipboard?.writeText(raw).then(() => {
-          copyAnswerBtn.textContent = 'Copied';
-          onToast('Answer copied.');
+          flashCopied(copyAnswerBtn);
         });
       }
       return;
@@ -642,8 +1079,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     if (copyBtn !== null) {
       const code = copyBtn.closest('.code-block')?.querySelector('pre code')?.textContent ?? '';
       void navigator.clipboard?.writeText(code).then(() => {
-        copyBtn.textContent = 'Copied';
-        onToast('Code copied.');
+        flashCopied(copyBtn);
       });
       return;
     }
@@ -671,6 +1107,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     if (loadMoreBtn !== null) {
       const runId = loadMoreBtn.dataset['runId'] ?? '';
       const callId = loadMoreBtn.dataset['callId'] ?? '';
+      if (callId !== '') toolExpandedOverrides.set(callId, true);
       const key = `${runId}:${callId}`;
       const offset = toolOffsets.get(key) ?? 0;
       void api
@@ -684,15 +1121,14 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
         .catch((err) => onToast(err instanceof Error ? err.message : String(err)));
       return;
     }
-    const suggestionBtn = target.closest<HTMLButtonElement>('[data-suggestion]');
-    if (suggestionBtn !== null) {
-      textarea.value = suggestionBtn.dataset['suggestion'] ?? '';
-      textarea.focus();
-    }
   });
 
   const update = (snapshot: WebUiSnapshot): void => {
     const wasAtBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 64;
+    if (snapshot.suggestion !== lastSuggestionText) {
+      lastSuggestionText = snapshot.suggestion;
+      dismissedSuggestion = null;
+    }
     currentSnapshot = snapshot;
     assistantTexts.clear();
 
@@ -765,7 +1201,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       stopWag();
       for (const item of snapshot.entries) {
         if (item.entry.kind === 'assistant') assistantTexts.set(item.id, item.entry.text);
-        const html = renderEntry(item.id, item.entry, loadedToolOutputs);
+        const html = renderEntry(item.id, item.entry, loadedToolOutputs, toolExpandedOverrides);
         if (html !== '') pieces.push(html);
       }
     }
@@ -795,7 +1231,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     if (snapshot.elicitation !== undefined) {
       if (snapshot.elicitation.userQuestions !== undefined && snapshot.elicitation.userQuestions.length > 0) {
         if (questionUi === undefined || questionUi.inputId !== snapshot.elicitation.inputId) {
-          questionUi = { inputId: snapshot.elicitation.inputId, step: 0, selected: {}, otherChecked: {}, otherText: {} };
+          questionUi = { inputId: snapshot.elicitation.inputId, step: 0, focusIdx: 0, selected: {}, otherChecked: {}, otherText: {} };
         }
         pieces.push(renderQuestionCard(questionUi, snapshot.elicitation.userQuestions));
       } else {
@@ -806,11 +1242,14 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       questionUi = undefined;
     }
 
-    if (snapshot.suggestion && !snapshot.busy) {
-      pieces.push(
-        `<div><button type="button" class="chip" data-suggestion="${escapeHtml(snapshot.suggestion)}">Suggested: ${escapeHtml(snapshot.suggestion)}</button></div>`,
-      );
-    }
+    const activeBeforeRender = document.activeElement as HTMLElement | null;
+    const preservedOtherCursor =
+      activeBeforeRender?.id === 'question-other-input' && activeBeforeRender instanceof HTMLInputElement
+        ? {
+            start: activeBeforeRender.selectionStart ?? activeBeforeRender.value.length,
+            end: activeBeforeRender.selectionEnd ?? activeBeforeRender.value.length,
+          }
+        : undefined;
 
     innerEl.innerHTML = pieces.join('');
     if (snapshot.entries.length === 0) {
@@ -828,73 +1267,78 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     if (uqCard !== null && questionUi !== undefined && elicit !== undefined && questions !== undefined && questions.length > 0) {
       const ui = questionUi;
       const q = questions[Math.min(ui.step, questions.length - 1)]!;
-      const captureCurrentInputs = (): void => {
-        const inputs = [...uqCard.querySelectorAll<HTMLInputElement>('input[name="uq-choice"]')];
-        const picked: string[] = [];
-        let otherIsChecked = false;
-        for (const inp of inputs) {
-          if (!inp.checked) continue;
-          if (inp.value === '__OTHER__') otherIsChecked = true;
-          else picked.push(inp.value);
-        }
-        ui.selected[q.key] = picked;
-        ui.otherChecked[q.key] = otherIsChecked;
-        const otherInput = uqCard.querySelector('#question-other-input') as HTMLInputElement | null;
-        if (otherInput !== null) ui.otherText[q.key] = otherInput.value;
-      };
-      for (const inp of uqCard.querySelectorAll<HTMLInputElement>('input[name="uq-choice"]')) {
-        inp.addEventListener('change', () => {
-          captureCurrentInputs();
-          update(snapshot);
+      for (const row of uqCard.querySelectorAll<HTMLButtonElement>('[data-uq-idx]')) {
+        row.addEventListener('click', () => triggerQuestionOption(Number(row.dataset['uqIdx'])));
+      }
+      for (const tab of uqCard.querySelectorAll<HTMLButtonElement>('[data-uq-step]')) {
+        tab.addEventListener('click', () => {
+          const stepIdx = Number(tab.dataset['uqStep']);
+          if (Number.isFinite(stepIdx)) {
+            ui.step = Math.max(0, Math.min(questions.length - 1, stepIdx));
+            ui.focusIdx = 0;
+            update(snapshot);
+          }
         });
       }
-      uqCard.querySelector('#uq-back')?.addEventListener('click', () => {
-        captureCurrentInputs();
-        ui.step = Math.max(0, ui.step - 1);
-        update(snapshot);
-      });
-      uqCard.querySelector('#uq-cancel')?.addEventListener('click', () => {
-        const cancelResponses: Record<string, unknown> = {};
-        for (const item of questions) cancelResponses[item.key] = { action: 'cancel' };
-        void api.resolveElicitation(elicit.inputId, cancelResponses);
-      });
-      uqCard.querySelector('#uq-next')?.addEventListener('click', () => {
-        captureCurrentInputs();
-        const chosen = ui.selected[q.key] ?? [];
-        const custom = (ui.otherText[q.key] ?? '').trim();
-        const otherOn = ui.otherChecked[q.key] === true;
-        if (q.multiSelect) {
-          const all = [...chosen, ...(otherOn && custom !== '' ? [custom] : [])];
-          if (all.length === 0) {
-            onToast('Select at least one option.');
+      const otherInput = uqCard.querySelector('#question-other-input') as HTMLInputElement | null;
+      if (otherInput !== null) {
+        if (focusOtherOnRender) {
+          focusOtherOnRender = false;
+          otherInput.focus();
+          otherInput.setSelectionRange(otherInput.value.length, otherInput.value.length);
+        } else if (preservedOtherCursor !== undefined) {
+          otherInput.focus();
+          otherInput.setSelectionRange(preservedOtherCursor.start, preservedOtherCursor.end);
+        }
+        otherInput.addEventListener('compositionstart', () => {
+          otherImeComposing = true;
+          otherImeJustEnded = false;
+          if (otherImeJustEndedTimer !== undefined) {
+            window.clearTimeout(otherImeJustEndedTimer);
+            otherImeJustEndedTimer = undefined;
+          }
+        });
+        otherInput.addEventListener('compositionend', () => {
+          otherImeComposing = false;
+          otherImeJustEnded = true;
+          if (otherImeJustEndedTimer !== undefined) window.clearTimeout(otherImeJustEndedTimer);
+          otherImeJustEndedTimer = window.setTimeout(() => {
+            otherImeJustEnded = false;
+            otherImeJustEndedTimer = undefined;
+          }, 0);
+        });
+        otherInput.addEventListener('input', () => {
+          ui.otherText[q.key] = otherInput.value;
+          const nextBtn = uqCard.querySelector('#uq-next') as HTMLButtonElement | null;
+          if (nextBtn !== null) nextBtn.disabled = !questionHasAnswer(ui, q) || ui.submitting === true;
+        });
+        otherInput.addEventListener('keydown', (ev) => {
+          if (isImeComposingKey(ev, otherImeComposing, otherImeJustEnded)) return;
+          if (ev.key === 'Enter' && !ev.shiftKey) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (questionHasAnswer(ui, q)) advanceOrSubmitQuestion();
             return;
           }
-        } else if (!otherOn && chosen.length === 0) {
-          onToast('Select an option first.');
-          return;
-        } else if (otherOn && custom === '') {
-          onToast('Enter your custom answer.');
-          return;
-        }
-        if (ui.step + 1 < questions.length) {
-          ui.step += 1;
-          update(snapshot);
-          return;
-        }
-        const finalResponses: Record<string, unknown> = {};
-        for (const item of questions) {
-          const itemChosen = ui.selected[item.key] ?? [];
-          const itemCustom = (ui.otherText[item.key] ?? '').trim();
-          const itemOther = ui.otherChecked[item.key] === true;
-          const answerVal = item.multiSelect
-            ? [...itemChosen, ...(itemOther && itemCustom !== '' ? [itemCustom] : [])]
-            : itemOther
-              ? itemCustom
-              : (itemChosen[0] ?? '');
-          finalResponses[item.key] = { action: 'accept', content: { answer: answerVal } };
-        }
-        void api.resolveElicitation(elicit.inputId, finalResponses);
+          if (ev.key === 'Escape') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            ui.otherChecked[q.key] = false;
+            update(snapshot);
+          }
+        });
+      } else {
+        focusOtherOnRender = false;
+      }
+      uqCard.querySelector('#uq-back')?.addEventListener('click', () => {
+        ui.step = Math.max(0, ui.step - 1);
+        ui.focusIdx = 0;
+        update(snapshot);
       });
+      uqCard.querySelector('#uq-cancel')?.addEventListener('click', () => cancelQuestionFlow());
+      uqCard.querySelector('#uq-next')?.addEventListener('click', () => advanceOrSubmitQuestion());
+    } else {
+      focusOtherOnRender = false;
     }
 
     const elicitForm = innerEl.querySelector('#elicitation-form') as HTMLFormElement | null;
@@ -936,37 +1380,69 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
         .join('');
     }
 
-    const phaseText = snapshot.shellRunning ? 'Shell running…' : snapshot.phase ? `${snapshot.phase.text}` : snapshot.busy ? 'Working…' : 'Ready';
-    const subagentText = snapshot.subagents.length > 0 ? ` · ${snapshot.subagents.length} subagent${snapshot.subagents.length === 1 ? '' : 's'}` : '';
-    const tokensText =
-      snapshot.agentContextPercent !== undefined
-        ? `tokens: ${formatTokensCompact(snapshot.sessionTokens)} · context: ${snapshot.agentContextPercent}%`
-        : formatStatusMetrics(snapshot.sessionTokens, snapshot.contextTokens, snapshot.contextWindow);
-    statusStrip.innerHTML = `
-      <span>${escapeHtml(phaseText + subagentText)}</span>
-      <span class="mono">${escapeHtml(tokensText)}</span>
-    `;
+    const now = browserNow();
+    const waiting = resolveWaitingIndicator({
+      busy: snapshot.busy,
+      shellRunning: snapshot.shellRunning,
+      ...(snapshot.shellStartedAt === undefined ? {} : { shellStartedAt: snapshot.shellStartedAt }),
+      ...(snapshot.phase === undefined ? {} : { phase: snapshot.phase }),
+      approval: snapshot.approval,
+      elicitation: snapshot.elicitation,
+      entries: snapshot.entries,
+      now,
+    });
+    if (waiting !== undefined) {
+      waitingStartedAt = waiting.startedAt;
+      if (waitingTextEl.textContent !== waiting.text) waitingTextEl.textContent = waiting.text;
+      waitingElapsedEl.textContent = formatElapsedSeconds(waiting.startedAt, now);
+      waitingIndicatorEl.classList.remove('hidden');
+      if (waitingTimer === undefined) {
+        waitingTimer = window.setInterval(() => {
+          if (waitingStartedAt === undefined) return;
+          waitingElapsedEl.textContent = formatElapsedSeconds(waitingStartedAt, browserNow());
+        }, 1000);
+      }
+    } else {
+      waitingStartedAt = undefined;
+      waitingIndicatorEl.classList.add('hidden');
+      stopWaitingTicker();
+    }
+
+    syncGhostAndStatus();
 
     deliverySelect.classList.toggle('hidden', !snapshot.busy || snapshot.shellRunning);
     stopBtn.classList.toggle('hidden', !snapshot.busy && !snapshot.shellRunning);
     sendBtn.classList.toggle('hidden', snapshot.busy || snapshot.shellRunning);
     if (wasAtBottom) scrollEl.scrollTop = scrollEl.scrollHeight;
+    syncScrollBottomBtn();
   };
 
   return {
     update,
     setDraftText: (text: string) => {
       textarea.value = text;
+      textarea.style.height = 'auto';
+      textarea.style.height = `${Math.min(180, textarea.scrollHeight)}px`;
       textarea.focus();
+      syncGhostAndStatus();
     },
     destroy: () => {
       destroyed = true;
       stopWag();
+      stopWaitingTicker();
+      for (const timer of copyResetTimers.values()) window.clearTimeout(timer);
+      copyResetTimers.clear();
       if (imeJustEndedTimer !== undefined) {
         window.clearTimeout(imeJustEndedTimer);
         imeJustEndedTimer = undefined;
       }
+      if (otherImeJustEndedTimer !== undefined) {
+        window.clearTimeout(otherImeJustEndedTimer);
+        otherImeJustEndedTimer = undefined;
+      }
+      scrollEl.removeEventListener('scroll', syncScrollBottomBtn);
       document.removeEventListener('pointerdown', onDocPointerDown);
+      document.removeEventListener('keydown', onDocKeydown);
     },
   };
 };

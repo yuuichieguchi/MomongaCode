@@ -8,6 +8,7 @@ import { startWebUiServer } from '../../src/webui/server.ts';
 import { createWebUiSessionHub } from '../../src/webui/session-hub.ts';
 import { MAX_JSON_DEPTH } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
+import { USER_QUESTION_SERVER, userQuestionSchemaOf } from '@momonga/protocol';
 import type { AutoModePort, ShellPort } from '../../src/tui/slash.ts';
 
 type HttpReply = { status: number; headers: http.IncomingHttpHeaders; body: string };
@@ -553,6 +554,177 @@ describe('Web UI HTTP & SSE server', () => {
       expect(trustReviewRes.status).toBe(200);
       expect(inboxAdded).toEqual([]);
     } finally {
+      await server.close();
+      hub.dispose();
+    }
+  });
+
+  it('respects promptSuggestions setting, plan mode, and exposes shellStartedAt during user shell runs', async () => {
+    const h = createMockHarness();
+    let promptSuggestions = true;
+    let releaseShell!: () => void;
+    const shellGate = new Promise<void>((resolve) => {
+      releaseShell = resolve;
+    });
+    const suggestCalls: string[] = [];
+
+    const backendExt = Object.assign({}, h.backend, {
+      suggest: async (runId: string) => {
+        suggestCalls.push(runId);
+        return 'Next suggested command';
+      },
+      settings: async () => ({
+        defaults: { tui: { promptSuggestions } },
+        layers: [],
+      }),
+      editSettings: async (_layer: string, operation: { key?: string; value?: unknown }) => {
+        if (operation.key === 'tui.promptSuggestions' && typeof operation.value === 'boolean') {
+          promptSuggestions = operation.value;
+        }
+        return { ok: true };
+      },
+      userInput: {
+        ...h.backend.userInput,
+        shell: async () => {
+          await shellGate;
+          return { kind: 'completed' as const, exitCode: 0, timedOut: false, output: 'ok', truncated: false };
+        },
+      },
+    }) as unknown as TuiBackend;
+
+    const hub = createWebUiSessionHub({ ports: h.ports, paths: h.paths, backend: backendExt, shell: h.shell, autoMode: h.autoMode });
+    await hub.boot();
+    const server = await startWebUiServer({ ports: h.ports, backend: backendExt, hub, lan: false, port: 0 });
+    const port = server.info().port;
+    const authHeaders = { authorization: `Bearer ${'f'.repeat(64)}` };
+
+    try {
+      const firstPrompt = await httpCall(port, 'POST', '/api/prompt', {
+        headers: authHeaders,
+        body: JSON.stringify({ text: 'hello' }),
+      });
+      expect(firstPrompt.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(suggestCalls).toEqual(['run-1']);
+      expect(hub.snapshot().suggestion).toBe('Next suggested command');
+
+      // Plan mode suppresses suggestion exposure
+      await httpCall(port, 'POST', '/api/mode', {
+        headers: authHeaders,
+        body: JSON.stringify({ mode: 'plan' }),
+      });
+      expect(hub.snapshot().suggestion).toBeNull();
+
+      await httpCall(port, 'POST', '/api/mode', {
+        headers: authHeaders,
+        body: JSON.stringify({ mode: 'manual' }),
+      });
+      expect(hub.snapshot().suggestion).toBe('Next suggested command');
+
+      // Disabling tui.promptSuggestions via POST /api/settings immediately clears active suggestion and skips future suggest() calls
+      const disableRes = await httpCall(port, 'POST', '/api/settings', {
+        headers: authHeaders,
+        body: JSON.stringify({ layer: 'user', operation: { kind: 'set', key: 'tui.promptSuggestions', value: false } }),
+      });
+      expect(disableRes.status).toBe(200);
+      expect(hub.snapshot().suggestion).toBeNull();
+
+      await httpCall(port, 'POST', '/api/prompt', {
+        headers: authHeaders,
+        body: JSON.stringify({ text: 'second' }),
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(suggestCalls).toEqual(['run-1']);
+      expect(hub.snapshot().suggestion).toBeNull();
+
+      // Exposes shellStartedAt while a user shell command is running
+      const shellPromise = hub.runUserShell('echo hi', false);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(hub.snapshot().shellRunning).toBe(true);
+      expect(typeof hub.snapshot().shellStartedAt).toBe('number');
+      releaseShell();
+      await shellPromise;
+      expect(hub.snapshot().shellRunning).toBe(false);
+      expect(hub.snapshot().shellStartedAt).toBeUndefined();
+    } finally {
+      releaseShell();
+      await server.close();
+      hub.dispose();
+    }
+  });
+
+  it('forwards header and otherLabel metadata in AskUserQuestion snapshots', async () => {
+    const h = createMockHarness();
+    let releaseRun!: () => void;
+    const runGate = new Promise<void>((resolve) => {
+      releaseRun = resolve;
+    });
+
+    const backendExt = Object.assign({}, h.backend, {
+      follow: async (_runId: string, handlers: Parameters<TuiBackend['follow']>[1]) => {
+        handlers.onEvent({
+          id: 1,
+          event: 'tool.elicitation.requested',
+          data: {
+            type: 'tool.elicitation.requested',
+            runId: 'run-1',
+            seq: 1,
+            createdAt: 1_700_000_000_000,
+            inputId: 'in-uq',
+            callId: 'call-uq',
+            server: USER_QUESTION_SERVER,
+            requests: [
+              {
+                key: 'q1',
+                mode: 'form',
+                message: 'Choose deployment target',
+                requestedSchema: userQuestionSchemaOf({
+                  header: 'Deploy',
+                  question: 'Choose deployment target',
+                  multiSelect: false,
+                  otherLabel: 'Custom target',
+                  options: [
+                    { label: 'Local', description: 'Run on this machine' },
+                    { label: 'Staging', description: 'Deploy to staging' },
+                  ],
+                }),
+              },
+            ],
+          },
+        } as never);
+        await runGate;
+        return h.backend.follow(_runId, handlers);
+      },
+    }) as unknown as TuiBackend;
+
+    const hub = createWebUiSessionHub({ ports: h.ports, paths: h.paths, backend: backendExt, shell: h.shell, autoMode: h.autoMode });
+    await hub.boot();
+    const server = await startWebUiServer({ ports: h.ports, backend: backendExt, hub, lan: false, port: 0 });
+    const port = server.info().port;
+    const authHeaders = { authorization: `Bearer ${'f'.repeat(64)}` };
+
+    try {
+      await httpCall(port, 'POST', '/api/prompt', {
+        headers: authHeaders,
+        body: JSON.stringify({ text: 'ask me' }),
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const uq = hub.snapshot().elicitation?.userQuestions;
+      expect(uq).toEqual([
+        {
+          key: 'q1',
+          header: 'Deploy',
+          question: 'Choose deployment target',
+          multiSelect: false,
+          otherLabel: 'Custom target',
+          options: [
+            { label: 'Local', description: 'Run on this machine' },
+            { label: 'Staging', description: 'Deploy to staging' },
+          ],
+        },
+      ]);
+    } finally {
+      releaseRun();
       await server.close();
       hub.dispose();
     }

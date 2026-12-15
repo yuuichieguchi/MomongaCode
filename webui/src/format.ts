@@ -123,6 +123,56 @@ export const formatStatusMetrics = (sessionTokens: number, contextTokens: number
   return `${tokText} · context: ${formatTokensCompact(contextTokens)} tok`;
 };
 
+/** Compute the inline ghost suffix for a prompt suggestion when the cursor is at the end of a matching prefix. */
+export const computeSuggestionGhost = (
+  suggestion: string | null | undefined,
+  draft: string,
+  cursor: number,
+): string | undefined => {
+  if (!suggestion || cursor !== draft.length || !suggestion.startsWith(draft)) return undefined;
+  const remainder = suggestion.slice(draft.length);
+  return remainder === '' ? undefined : remainder;
+};
+
+/** Format an elapsed duration between `startedAt` and `now` in whole non-negative seconds. */
+export const formatElapsedSeconds = (startedAt: number, now: number): string =>
+  `${Math.max(0, Math.floor((now - startedAt) / 1000))}s`;
+
+export type WaitingIndicatorState = { readonly text: string; readonly startedAt: number };
+
+/** Determine what waiting-stream indicator (if any) should appear below the transcript. */
+export const resolveWaitingIndicator = (input: {
+  readonly busy: boolean;
+  readonly shellRunning: boolean;
+  readonly shellStartedAt?: number;
+  readonly phase?: { readonly kind: string; readonly text: string; readonly startedAt: number };
+  readonly approval?: unknown;
+  readonly elicitation?: unknown;
+  readonly entries: readonly { readonly entry: { readonly kind: string; readonly endedAt?: number; readonly text?: string } }[];
+  readonly now: number;
+}): WaitingIndicatorState | undefined => {
+  if (input.approval !== undefined || input.elicitation !== undefined) return undefined;
+  if (input.shellRunning) return { text: 'Shell running…', startedAt: input.shellStartedAt ?? input.now };
+  if (!input.busy) return undefined;
+  const last = input.entries[input.entries.length - 1]?.entry;
+  if (input.phase?.kind === 'thinking' && last?.kind === 'thought' && last.endedAt === undefined) return undefined;
+  if (input.phase?.kind === 'responding' && last?.kind === 'assistant' && typeof last.text === 'string' && last.text.length > 0) return undefined;
+  if (input.phase !== undefined) return { text: input.phase.text, startedAt: input.phase.startedAt };
+  return { text: 'Working…', startedAt: input.now };
+};
+
+/** Determine whether a tool entry starts expanded (running, failed, awaiting, diffs, denials) or collapsed. */
+export const shouldToolStartExpanded = (tool: {
+  readonly status: string;
+  readonly diff?: unknown;
+  readonly denial?: unknown;
+}): boolean =>
+  tool.status === 'running' ||
+  tool.status === 'failed' ||
+  tool.status === 'awaiting_approval' ||
+  tool.diff !== undefined ||
+  tool.denial !== undefined;
+
 const MOMONGA_BODY_ROWS = [
   '     <span class="art-fur">∩   ∩</span>',
   '<span class="art-membrane">╭────</span><span class="art-fur">(</span><span class="art-face">•ᴥ•</span><span class="art-fur">)</span><span class="art-membrane">────╮</span>',

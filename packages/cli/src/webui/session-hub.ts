@@ -65,6 +65,8 @@ import { askTrustItems } from '../tui/project-items.ts';
 import { parseUserQuestions } from '../tui/question-flow.ts';
 import { createAgentViews, endStateOf } from '../tui/screen/agent-views.ts';
 import type { AgentViews } from '../tui/screen/agent-views.ts';
+import { suggestionAskOf } from '../tui/suggestion.ts';
+import type { SuggestionRunEnd } from '../tui/suggestion.ts';
 import {
   applyAcpAccountRow,
   applyPlanCatalog,
@@ -253,6 +255,7 @@ export type WebUiSessionHub = {
   resolvePeerMessage(messageId: string, decision: PeerMessageDecision): Promise<unknown>;
   runUserShell(command: string, include: boolean): Promise<void>;
   stopUserShell(): Promise<void>;
+  refreshDisplaySettings(): Promise<void>;
   openTerminal(cols?: number, rows?: number): Promise<WebUiTerminalState>;
   closeTerminal(): Promise<WebUiTerminalState>;
   writeTerminal(data: string): void;
@@ -298,6 +301,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
   let busy = false;
   let suggestion: string | null = null;
   let shellRunning = false;
+  let shellStartedAt: number | undefined;
   let currentOverlay: PendingOverlay | undefined;
   let availableEfforts: readonly ReasoningEffort[] = [];
   let modelDisplayMap: ReadonlyMap<string, string> = new Map();
@@ -506,12 +510,14 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
         : {
             userQuestions: parsedQuestions.map((q) => ({
               key: q.key,
+              ...(q.meta.header ? { header: q.meta.header } : {}),
               question: q.question,
               multiSelect: q.meta.multiSelect,
               options: q.meta.options.map((opt) => ({
                 label: opt.label,
                 ...(opt.description === undefined ? {} : { description: opt.description }),
               })),
+              ...(q.meta.otherLabel ? { otherLabel: q.meta.otherLabel } : {}),
             })),
           }),
     };
@@ -762,9 +768,21 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       } else if (finished.status === 'CANCELLED') {
         appendEntry(store, { kind: 'notice', level: 'info', text: 'Run cancelled.' });
       }
-      suggestion = await backend.suggest(finished.id, controller.signal).catch(() => null);
       sessionView = await backend.session().catch(() => sessionView);
       await Promise.all([refreshModelsMetadata(), refreshInbox(), refreshPeerMessages()]);
+      const runEnd: SuggestionRunEnd =
+        finished.status === 'COMPLETED' ? 'completed' : finished.status === 'FAILED' ? 'failed' : finished.status === 'CANCELLED' ? 'cancelled' : 'stopped';
+      suggestion = suggestionAskOf({
+        enabled: promptSuggestionsEnabled,
+        screenReader: a11yState.screenReader,
+        runEnd,
+        compaction: false,
+        draft: '',
+        queued: inboxItems.length,
+        mode: currentMode(),
+      })
+        ? await backend.suggest(finished.id, controller.signal).catch(() => null)
+        : null;
       flushSnapshotNow();
       emit({ type: 'sessions.changed' });
     } catch (error) {
@@ -1138,7 +1156,13 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
         await writeTuiSetting(paths.home, paths.settingsFile, name, value, { lock: resolveLayoutLocks(paths).mechanism, signal });
       },
       storeTui: async (name, value, signal) => {
-        if (name === 'promptSuggestions') promptSuggestionsEnabled = value;
+        if (name === 'promptSuggestions') {
+          promptSuggestionsEnabled = value;
+          if (!value) {
+            suggestion = null;
+            flushSnapshotNow();
+          }
+        }
         await writeTuiSetting(paths.home, paths.settingsFile, name, value, { lock: resolveLayoutLocks(paths).mechanism, signal });
       },
       promptSuggestions: () => promptSuggestionsEnabled,
@@ -1421,11 +1445,12 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       ...(availableAgentEfforts === undefined ? {} : { availableAgentEfforts }),
       ...(agentCtxPct === undefined ? {} : { agentContextPercent: agentCtxPct }),
       ...(updateStatus === undefined ? {} : { updateStatus }),
-      suggestion,
+      suggestion: promptSuggestionsEnabled && !busy && currentMode() !== 'plan' && shownView === undefined ? suggestion : null,
       overlay: buildOverlayState(),
       terminal: buildTerminalState(),
       slashCommands: visibleCommands().map(slashInfoOf),
       shellRunning,
+      ...(shellStartedAt === undefined ? {} : { shellStartedAt }),
     };
   };
 
@@ -1867,6 +1892,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
       await ensureActiveSession();
       const running = shellStarted(store, { command, include }, ports.clock.now());
       shellRunning = true;
+      shellStartedAt = ports.clock.now();
       flushSnapshotNow();
       try {
         const end = await backend.userInput.shell(command, include, {
@@ -1885,12 +1911,19 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
         appendError(describeFailure(error));
       } finally {
         shellRunning = false;
+        shellStartedAt = undefined;
         flushSnapshotNow();
       }
     },
     stopUserShell: async () => {
       await backend.userInput.stopShell();
       shellRunning = false;
+      shellStartedAt = undefined;
+      flushSnapshotNow();
+    },
+    refreshDisplaySettings: async () => {
+      await refreshDisplaySettings();
+      if (!promptSuggestionsEnabled) suggestion = null;
       flushSnapshotNow();
     },
     openTerminal,

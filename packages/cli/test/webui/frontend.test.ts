@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   browserKeyToSpec,
+  computeSuggestionGhost,
   filterSlashCompletions,
+  formatElapsedSeconds,
   formatStatusMetrics,
   formatThoughtHeader,
   isImeComposingKey,
   renderMomongaFigureHtml,
   resolveEffectiveTheme,
+  resolveWaitingIndicator,
+  shouldToolStartExpanded,
 } from '../../../../webui/src/format.ts';
 import { escapeHtml, isSafeUrl, renderDiffHtml, renderMarkdownSafe } from '../../../../webui/src/markdown.ts';
 import { WEBUI_CSS, WEBUI_FAVICON_SVG, WEBUI_HTML, WEBUI_JS } from '../../src/webui/webui-assets.generated.ts';
@@ -117,6 +121,130 @@ describe('Web UI Markdown & XSS safety', () => {
     expect(filterSlashCompletions(cmds, '/theme d').map((c) => c.fill)).toEqual(['/theme dark ']);
     expect(filterSlashCompletions(cmds, '/my').map((c) => c.label)).toEqual(['/my-skill <task>']);
   });
+
+  it('computes inline ghost suggestion remainders across empty, prefix, mismatch, and mid-cursor drafts', () => {
+    expect(computeSuggestionGhost(null, '', 0)).toBeUndefined();
+    expect(computeSuggestionGhost('Add a unit test', '', 0)).toBe('Add a unit test');
+    expect(computeSuggestionGhost('Add a unit test', 'Add a ', 6)).toBe('unit test');
+    expect(computeSuggestionGhost('Add a unit test', 'Add a unit test', 15)).toBeUndefined();
+    expect(computeSuggestionGhost('Add a unit test', 'Fix ', 4)).toBeUndefined();
+    expect(computeSuggestionGhost('Add a unit test', 'Add ', 2)).toBeUndefined();
+  });
+
+  it('formats elapsed seconds and resolves transcript waiting indicators uniformly across phases', () => {
+    expect(formatElapsedSeconds(1_000, 500)).toBe('0s');
+    expect(formatElapsedSeconds(1_000, 4_600)).toBe('3s');
+
+    expect(
+      resolveWaitingIndicator({
+        busy: true,
+        shellRunning: false,
+        phase: { kind: 'model', text: 'waiting for the model', startedAt: 1_000 },
+        entries: [{ entry: { kind: 'user' } }],
+        now: 3_000,
+      }),
+    ).toEqual({ text: 'waiting for the model', startedAt: 1_000 });
+
+    expect(
+      resolveWaitingIndicator({
+        busy: true,
+        shellRunning: false,
+        phase: { kind: 'thinking', text: 'thinking', startedAt: 2_000 },
+        entries: [{ entry: { kind: 'thought' } }],
+        now: 4_000,
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveWaitingIndicator({
+        busy: true,
+        shellRunning: false,
+        phase: { kind: 'thinking', text: 'thinking', startedAt: 2_000 },
+        entries: [{ entry: { kind: 'thought', endedAt: 3_000 } }],
+        now: 4_000,
+      }),
+    ).toEqual({ text: 'thinking', startedAt: 2_000 });
+
+    expect(
+      resolveWaitingIndicator({
+        busy: true,
+        shellRunning: false,
+        phase: { kind: 'responding', text: 'responding', startedAt: 5_000 },
+        entries: [{ entry: { kind: 'assistant', text: '' } }],
+        now: 6_000,
+      }),
+    ).toEqual({ text: 'responding', startedAt: 5_000 });
+
+    expect(
+      resolveWaitingIndicator({
+        busy: true,
+        shellRunning: false,
+        phase: { kind: 'responding', text: 'responding', startedAt: 5_000 },
+        entries: [{ entry: { kind: 'assistant', text: 'Partial reply' } }],
+        now: 6_000,
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveWaitingIndicator({
+        busy: true,
+        shellRunning: false,
+        phase: { kind: 'tool', text: 'running Bash', startedAt: 7_000 },
+        entries: [{ entry: { kind: 'tool' } }],
+        now: 9_000,
+      }),
+    ).toEqual({ text: 'running Bash', startedAt: 7_000 });
+
+    expect(
+      resolveWaitingIndicator({
+        busy: false,
+        shellRunning: true,
+        shellStartedAt: 10_000,
+        entries: [],
+        now: 12_500,
+      }),
+    ).toEqual({ text: 'Shell running…', startedAt: 10_000 });
+
+    expect(
+      resolveWaitingIndicator({
+        busy: true,
+        shellRunning: false,
+        phase: { kind: 'model', text: 'waiting for the model', startedAt: 1_000 },
+        approval: { approvalId: 'a1' },
+        entries: [],
+        now: 2_000,
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveWaitingIndicator({
+        busy: true,
+        shellRunning: false,
+        phase: { kind: 'model', text: 'waiting for the model', startedAt: 1_000 },
+        elicitation: { inputId: 'e1' },
+        entries: [],
+        now: 2_000,
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolveWaitingIndicator({
+        busy: false,
+        shellRunning: false,
+        entries: [],
+        now: 2_000,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('collapses completed non-diff tools while expanding running, failed, awaiting, diff, or denied tools', () => {
+    expect(shouldToolStartExpanded({ status: 'completed' })).toBe(false);
+    expect(shouldToolStartExpanded({ status: 'running' })).toBe(true);
+    expect(shouldToolStartExpanded({ status: 'failed' })).toBe(true);
+    expect(shouldToolStartExpanded({ status: 'awaiting_approval' })).toBe(true);
+    expect(shouldToolStartExpanded({ status: 'completed', diff: { path: 'a.ts' } })).toBe(true);
+    expect(shouldToolStartExpanded({ status: 'completed', denial: { reason: 'denied' } })).toBe(true);
+  });
 });
 
 describe('Embedded Web UI assets', () => {
@@ -151,7 +279,19 @@ describe('Embedded Web UI assets', () => {
     expect(WEBUI_CSS).toContain('.sidebar-agents-list');
     expect(WEBUI_CSS).toContain('.sidebar-tools-list');
     expect(WEBUI_CSS).toContain('minmax(0,1fr)');
+    expect(WEBUI_JS).toContain('composer-ghost');
+    expect(WEBUI_JS).toContain('waiting-indicator');
+    expect(WEBUI_JS).toContain('waiting-orb');
+    expect(WEBUI_JS).toContain('scroll-bottom-btn');
+    expect(WEBUI_JS).toContain('question-option-row');
+    expect(WEBUI_JS).toContain('tool-summary');
+    expect(WEBUI_JS).not.toContain('Suggested:');
+    expect(WEBUI_JS).not.toContain('data-suggestion');
     expect(WEBUI_JS).not.toContain('id="attach-img-btn"');
+    expect(WEBUI_CSS).toContain('waiting-orb-pulse');
+    expect(WEBUI_CSS).toContain('text-shimmer');
+    expect(WEBUI_CSS).toContain('.scroll-bottom-btn');
+    expect(WEBUI_CSS).toContain('.question-option-row');
   });
 
   it('renders both protocol string lines and structured diff lines without undefined', () => {

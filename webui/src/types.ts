@@ -3,9 +3,11 @@ export type ThemeId = 'auto' | 'dark' | 'light' | 'dark-colorblind' | 'light-col
 
 export type WebUiUserQuestion = {
   readonly key: string;
+  readonly header?: string;
   readonly question: string;
   readonly multiSelect: boolean;
   readonly options: readonly { readonly label: string; readonly description?: string }[];
+  readonly otherLabel?: string;
 };
 
 export type WebUiShownAgent = {
@@ -251,6 +253,7 @@ export type WebUiSnapshot = {
   readonly terminal: WebUiTerminalState;
   readonly slashCommands: readonly SlashCommandInfo[];
   readonly shellRunning: boolean;
+  readonly shellStartedAt?: number;
 };
 
 export type ServerInfo = {
