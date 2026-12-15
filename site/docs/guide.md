@@ -1,6 +1,6 @@
 # MomongaCode
 
-MomongaCode is an open-source terminal coding agent engineered to work reliably on local models—even inside tight `4K–16K` context windows—and run faster and cheaper on hosted models. It auto-detects Ollama, LM Studio, and Phollama, trims context bloat with an AST code graph and deferred tools, catches broken repository contracts automatically with evolving CodeGraph oracles, and runs inside an operating-system sandbox. The command is `momonga`.
+MomongaCode is an open-source coding agent for your terminal and browser, engineered to work reliably on local models—even inside tight `4K–16K` context windows—and run faster and cheaper on hosted models. It auto-detects Ollama, LM Studio, and Phollama, hands live sessions off between the terminal UI, desktop browser, and mobile over LAN (`momonga --webui`, `/webui --lan`), trims context bloat with an AST code graph and deferred tools, catches broken repository contracts automatically with evolving CodeGraph oracles, and runs inside an operating-system sandbox. The command is `momonga`.
 
 
 ## 1. Installation
@@ -180,7 +180,7 @@ MomongaCode separates everyday terminal responses from high-stakes technical doc
 
 ## 3. Getting Started
 
-Run `momonga` to open an interactive session and connect a model with `/login` and `/model`, or configure one from the command line using one of the three options below. Any command that needs the background daemon starts it automatically; check its state with `momonga daemon status`.
+Run `momonga --webui` to open the embedded browser Web UI (or `momonga` for the terminal UI) and connect a model from the model menu, `/login`, or `/model`—or configure one from the command line using one of the three options below. Any command that needs the background daemon starts it automatically; check its state with `momonga daemon status`.
 
 ### A model server on this computer
 
@@ -259,16 +259,24 @@ When a service you reach with an API key answers HTTP 429 and states a wait long
 
 ### The first prompt
 
-Open the interactive session in your repository:
+Launch the browser Web UI in your repository:
 
 ```sh
 cd your-repository
-momonga
+momonga --webui
 ```
 
-Type a request at the prompt and press Enter. A line that starts with `/` is a command to the session instead: typing `/` lists the commands that match what you have typed, `/help` lists every command and key, `/model` switches the model, `/mode` changes the permission mode, `/clear` starts a new session, and `/exit` leaves. [Interactive session](#interactive-session) describes the commands you will use most, and [the reference](reference.md#slash-commands) lists them all.
+Pass `--lan` to print a QR code and continue from a phone or tablet over local Wi-Fi:
 
-To run one prompt without the terminal UI, for example from a script:
+```sh
+momonga --webui --lan
+```
+
+To work in the terminal UI instead, run `momonga` directly—you can hand the same live session off to your browser at any time with `/webui` (or `/webui --lan`).
+
+Type a request at the prompt and press Enter. A line that starts with `/` is a command to the session instead: typing `/` lists the commands that match what you have typed, `/help` lists every command and key, `/model` switches the model, `/mode` changes the permission mode, `/clear` starts a new session, and `/exit` leaves. [Interactive session](#interactive-session) describes the commands you will use most, [Browser Web UI](#browser-web-ui) covers the browser interface, and [the reference](reference.md#slash-commands) lists them all.
+
+To run one prompt from a script without an interactive UI:
 
 ```sh
 momonga -p "explain what this repository does"
@@ -281,6 +289,7 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 ### Interface, models & tools
 
 - **Terminal UI and headless mode.** Work interactively in the terminal and control the session with slash commands (see [Interactive session](#interactive-session)), or script runs with `-p`/`--print` and `--output-format text|json|stream-json`.
+- **Browser Web UI.** Launch a local browser interface directly with `momonga --webui` or hand off a live terminal UI session with `/webui` (`--lan` adds an offline QR code for phones and tablets), keeping prompts, approvals, diffs, and tools synced across screens (see [Browser Web UI](#browser-web-ui)).
 - **Terminal pane.** `/terminal` opens a real terminal in the lower half of the fullscreen terminal UI, running your `$SHELL` in the session's folder; `ctrl+x t` moves the keys between it and the input, and `/terminal close` ends it (see [Terminal pane](#terminal-pane)).
 - **Local and hosted models.** Auto-detect Ollama, LM Studio, and Phollama (`momonga models detect`), run managed local servers (such as Apple's `fm`), or connect OpenAI chat-completions, Open Responses, Anthropic, and Gemini APIs and subscriptions. Every model is referenced by the name its server reports. Switch models in the session with `/model`, configure `models.fallback` to fail over when a server cannot answer, and run `/gateway probe <model>` (or `momonga gateway probe <model>`) to measure and cache a model's capabilities.
 - **Small-window and CodeGraph efficiency.** Core editing tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`, `Bash`) remain available even at a `4096`-token window, optional tools defer behind `LoadTools`, `CodeGraph` (`/context graph`) maps L0 symbol skeletons without full-file reads, `/inspect` (`Ctrl+X i`) shows live token and prompt-cache diffs, and `/advisor` escalates hard questions to a stronger model on demand.
@@ -344,6 +353,7 @@ The commands you will use most:
 | `/compact [instructions]` | Run compaction on the session now; the text after the command is what the summary should focus on. |
 | `/copy` | Copy the selected text, or choose a code block or the full last answer from a picker (in fullscreen mode with mouse enabled, each code block also has a clickable `[Copy]` button). |
 | `/terminal` | Open or focus the terminal pane, a real shell in the session's folder; `/terminal close` ends it (see [Terminal pane](#terminal-pane)). |
+| `/webui [--lan]` | Start the embedded browser Web UI bound to the live session (`--lan` prints an offline QR code for phones and tablets); `/webui status` and `/webui stop` inspect or stop it (see [Browser Web UI](#browser-web-ui)). |
 | `/exit` | Leave; a run that is working continues in the daemon. |
 
 **Model and behaviour**
@@ -427,8 +437,9 @@ Run `/webui` inside an active terminal UI session to start the embedded browser 
 
 - **From an active terminal UI session.** `/webui [--lan] [--port <port>] [--no-browser]` starts the local HTTP server bound to the live session so prompts, approvals, tool outputs, diffs, and session switches stay synchronized between the terminal UI and browser. `/webui status` prints the active URLs and connected browser count; `/webui stop` shuts down the server without closing the terminal UI.
 - **Standalone from the shell.** `momonga --webui [--lan] [--webui-port <port>] [--no-browser]` opens the Web UI directly in your browser without requiring a terminal UI, and accepts session flags such as `--model`, `--permission-mode`, `--effort`, `--resume`, `--continue`, `--mandate`, and an initial `[prompt]`.
-- **LAN access for phones and tablets.** Pass `--lan` (`momonga --webui --lan` or `/webui --lan`) to listen on `0.0.0.0`, print the reachable LAN IPv4 addresses and an offline terminal QR code, and scan it from a phone or iPad (or open the LAN/QR modal inside the Web UI).
-- **Full feature parity.** The Web UI includes streaming Markdown replies, syntax-highlighted code blocks, collapsible reasoning, image paste/upload, inline diffs, tool approval and MCP elicitation cards, interactive `/login`, `/model`, and wizard overlays, `/inspect`, `CodeGraph`, `/oracle`, settings across layers, memories, governing rules, MCP/skills/agents, multi-session management, and the embedded terminal.
+- **LAN access for phones and tablets.** Pass `--lan` (`momonga --webui --lan` or `/webui --lan`) to listen on `0.0.0.0`, print the reachable LAN IPv4 addresses and an offline terminal QR code, or toggle LAN access live from the Web UI's LAN/QR modal to scan from a phone or tablet.
+- **Full TUI parity.** The Web UI matches the terminal UI across desktop and mobile: streaming Markdown replies with copy buttons, collapsible tool cards and reasoning, inline diffs, interactive `AskUserQuestion` cards (single- and multi-select with custom answers), inline prompt suggestion ghost text, a two-pane model dropdown, mode and effort controls, queue and steer delivery while a run is active, subagent switching, subscription sign-in waiting flows, `/inspect`, `CodeGraph`, `/oracle`, layered settings, memories, rules, MCP/skills/agents, Git branch and context usage indicators, and the embedded terminal.
+- **Mobile & IME usability.** Includes a slide-out sidebar drawer with a collapsible Tools section and bounded Agents list, scroll-to-bottom navigation, full-width left-aligned approval buttons on narrow viewports, and IME composition handling so Enter confirms composition before sending.
 - **Security.** By default the server binds only to `127.0.0.1`. It requires a random 256-bit token verified in constant time (exchanged for an `HttpOnly`, `SameSite=Strict` session cookie), rejects mismatched `Host` headers (DNS-rebinding defense) and cross-origin mutations, escapes raw HTML in Markdown, and enforces a strict Content Security Policy.
 
 ### Resuming a session
