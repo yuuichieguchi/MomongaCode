@@ -22,18 +22,36 @@ Both installers verify release checksums against an embedded Ed25519 public key 
 
 ## Quickstart
 
-Start `momonga` in any folder and connect a local server (Ollama, LM Studio, or Apple's `fm`) with `/model`—or sign in with `/login` for a subscription account (`Use Google Antigravity` via `agy` / `momonga acp`, ChatGPT, Grok, or Claude Code) or an API key (see [Getting Started](https://momongacode.com/docs/getting-started)). Run `/webui` (or `/webui --lan` for a phone/tablet QR code) to hand the same live session off to your browser, or open the browser Web UI directly with `momonga --webui` (`--lan`). Then try prompts in either the browser or terminal UI:
+Launch the browser Web UI in any folder:
 
-- **Hand off live between terminal, desktop browser, and mobile (`/webui --lan`):**
-  Start a session in `momonga`, run `/webui --lan` to continue in your browser with synced prompts, approvals, diffs, and interactive choices, and scan the QR code to approve tools or finish runs from your phone or tablet.
+```sh
+momonga --webui
+```
+
+To continue on a phone or tablet over local Wi-Fi (prints a QR code):
+
+```sh
+momonga --webui --lan
+```
+
+Prefer the terminal UI? Start `momonga` directly and run `/webui` (or `/webui --lan`) anytime to hand off the same live session to your browser.
+
+Connect a local server (Ollama, LM Studio, or Apple's `fm`) from the model menu or `/model`, or sign in with `/login` for a subscription account (`Use Google Antigravity` via `agy` / `momonga acp`, ChatGPT, Grok, or Claude Code) or an API key (see [Getting Started](https://momongacode.com/docs/getting-started)).
+
+Try these once connected:
+
 - **Map a codebase without blowing your context window (`CodeGraph`):**
   > Map this repository's architecture with CodeGraph first without reading every file, then explain the main entry points.
-- **See every token and cache hit live (`/inspect`):**
-  Open the Inspector panel in the Web UI (or press `Ctrl+X i` / run `/inspect` in the TUI) right after a turn to see the exact prompt prefix, token breakdown, and cache hits.
+- **Inspect tokens and cache hits live (`/inspect`):**
+  Open the **Inspector** panel in the Web UI (or press `Ctrl+X i` / run `/inspect` in the TUI).
 - **Stay local by default, escalate only when stuck (`/advisor` & `/model`):**
-  Run everyday edits free on a local model, escalate stalled debugging with `/advisor --from-stall` (auto-attaching compressed failures, touched files, and L0 outlines), or switch models mid-session from the Web UI model menu or `/model`.
+  Escalate stalled debugging with `/advisor --from-stall`, or switch models mid-session from the Web UI model menu or `/model`.
 
-You can also run a one-shot prompt from the shell with `momonga -p "explain what this repository does"`.
+For a one-shot prompt from the shell:
+
+```sh
+momonga -p "explain what this repository does"
+```
 
 ## Why MomongaCode?
 
