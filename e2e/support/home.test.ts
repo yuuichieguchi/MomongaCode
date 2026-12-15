@@ -172,6 +172,26 @@ describe('registerE2eCleanup and disposeAll', () => {
     expect([...order].sort()).toEqual(['first', 'second', 'third']);
     await expect(disposeAll(passed('runs every cleanup'))).resolves.toBeUndefined();
   });
+
+  it('runs beforeStop cleanups before stopping home processes, and remaining cleanups after', async (context) => {
+    const created = await createE2eHome();
+    const supervisor = spawnTracked(context, '/usr/bin/tail', ['-f', '/dev/null'], { stdio: 'ignore' });
+    const pgid = supervisor.pid as number;
+    await created.ledger.add(pgid, 'supervisor');
+    const order: string[] = [];
+    registerE2eCleanup(() => {
+      order.push(`before:${isProcessAlive(pgid)}`);
+    }, { beforeStop: true });
+    registerE2eCleanup(() => {
+      order.push(`after:${isProcessAlive(pgid)}`);
+    });
+
+    await disposeAll(passed('runs beforeStop before stopProcessesOf'));
+
+    expect(order).toEqual(['before:true', 'after:false']);
+    expect(isProcessAlive(pgid)).toBe(false);
+    expect(fs.existsSync(created.root)).toBe(false);
+  });
 });
 
 describe('the cleanup after an e2e test is also a detector', () => {

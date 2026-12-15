@@ -11,7 +11,7 @@ import { registerE2eCleanup } from './home.ts';
 import { requirePosixHost } from './posix-host.ts';
 import type { E2eHome } from './home.ts';
 import { trackStreamErrors } from './stream-errors.ts';
-import { E2E_RUN_COMPLETED_BOUND_MS, until, withinBound } from './wait.ts';
+import { E2E_KILLED_GONE_BOUND_MS, E2E_RUN_COMPLETED_BOUND_MS, until, withinBound } from './wait.ts';
 
 export const PYTHON_BINARY = '/usr/bin/python3';
 export const PTY_HOST = path.join(import.meta.dirname, 'pty-host.py');
@@ -353,11 +353,28 @@ export const spawnPty = async (home: E2eHome, args: readonly string[], env: Read
   const session = attachPtySession({ input: child.stdin, output: child.stdout, closed, terminal });
   const inputPipe = trackStreamErrors(child.stdin, 'the input pipe of the pty');
   registerE2eCleanup(async () => {
-    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) process.kill(-child.pid, 'SIGKILL');
-    await closed;
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      try {
+        process.kill(child.pid, 'SIGTERM');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      }
+      await withinBound(closed, E2E_KILLED_GONE_BOUND_MS, 'the pty host to stop its command').catch(async () => {
+        if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+          try {
+            process.kill(-child.pid, 'SIGKILL');
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+          }
+        }
+        await closed;
+      });
+    } else {
+      await closed;
+    }
     terminal.dispose();
     inputPipe.assertHealthy();
-  });
+  }, { beforeStop: true });
   if (child.pid !== undefined) hostPids.set(session, child.pid);
   return session;
 };

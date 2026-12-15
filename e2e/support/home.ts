@@ -38,9 +38,12 @@ export type E2eTestOutcome = { readonly test: string; readonly failed: boolean }
 
 export type E2eCleanup = () => void | Promise<void>;
 
+export type RegisterE2eCleanupOptions = { readonly beforeStop?: boolean };
+
 const ROOT_SUFFIX_PLACEHOLDER = 'xxxxxx';
 const PRIVATE_DIRECTORY_MODE = 0o700;
 
+const beforeStopCleanups: E2eCleanup[] = [];
 const cleanups: E2eCleanup[] = [];
 const homes: E2eHome[] = [];
 
@@ -110,8 +113,9 @@ export const createE2eHome = async (options: CreateE2eHomeOptions = {}): Promise
 
 export const markersOf = (home: Pick<E2eHome, 'paths'>, generation: number = FIRST_GENERATION): MomongaPaths['markers'] => scopeToGeneration(home.paths, generation).markers;
 
-export const registerE2eCleanup = (cleanup: E2eCleanup): void => {
-  cleanups.push(cleanup);
+export const registerE2eCleanup = (cleanup: E2eCleanup, options?: RegisterE2eCleanupOptions): void => {
+  if (options?.beforeStop === true) beforeStopCleanups.push(cleanup);
+  else cleanups.push(cleanup);
 };
 
 export type E2eStopBounds = { readonly supervisorAsked: number; readonly orphaned: number };
@@ -200,6 +204,7 @@ const survivingGroups = (disposing: readonly E2eHome[]): number[] =>
 
 export const disposeAll = async (outcome: E2eTestOutcome, bounds: E2eStopBounds = E2E_STOP_SETTLED_BOUNDS_MS): Promise<void> => {
   const disposing = homes.splice(0);
+  const beforeStop = beforeStopCleanups.splice(0);
   const callbacks = cleanups.splice(0);
   const failures: unknown[] = [];
   const attempt = async (step: () => void | Promise<void>): Promise<void> => {
@@ -210,6 +215,7 @@ export const disposeAll = async (outcome: E2eTestOutcome, bounds: E2eStopBounds 
     }
   };
   const work = async (): Promise<void> => {
+    for (const callback of beforeStop) await attempt(callback);
     await Promise.all(disposing.map((home) => attempt(async () => {
       failures.push(...(await stopProcessesOf(home, outcome, bounds)));
     })));
