@@ -281,6 +281,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     font-size: 13px;
     font-weight: 500;
     letter-spacing: -0.01em;
+    transform-origin: left center;
   }
   .browser-tab-dot {
     width: 8px;
@@ -308,91 +309,65 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     overflow: hidden;
     background: #0d1117;
   }
-  .handoff-layer {
+  .macos-dock {
     position: absolute;
-    inset: 0;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%) translateY(110px);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 18;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 18px 8px;
+    border-radius: 22px;
+    background: rgba(24, 29, 38, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  .dock-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+  }
+  .dock-icon {
+    width: 54px;
+    height: 54px;
+    border-radius: 14px;
     display: flex;
     align-items: center;
     justify-content: center;
-    opacity: 0;
-    pointer-events: none;
-    z-index: 16;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
   }
-  .handoff-card {
-    width: 780px;
-    padding: 40px 44px;
-    border-radius: 22px;
-    background: rgba(22, 27, 34, 0.96);
-    border: 1px solid #30363d;
-    box-shadow: 0 32px 90px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(127, 178, 201, 0.14);
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .handoff-badge {
-    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
-    font-size: 14px;
-    font-weight: 600;
-    color: #7fb2c9;
-    background: #0d1117;
-    border: 1px solid #30363d;
-    border-radius: 999px;
-    padding: 6px 15px;
-    margin-bottom: 24px;
-  }
-  .handoff-flow {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    margin-bottom: 22px;
-  }
-  .handoff-node {
-    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
-    font-size: 17px;
-    font-weight: 600;
-    padding: 10px 18px;
-    border-radius: 11px;
-    border: 1px solid #30363d;
-  }
-  .handoff-node-tui {
-    background: #1f1e2d;
-    color: #9ba6bc;
-    border-color: #353450;
-  }
-  .handoff-node-web {
-    background: rgba(127, 178, 201, 0.14);
-    color: #e6edf3;
-    border-color: #7fb2c9;
-    box-shadow: 0 0 24px rgba(127, 178, 201, 0.24);
-  }
-  .handoff-arrow {
+  .dock-icon-terminal {
+    background: linear-gradient(160deg, #2b2940, #171624);
+    border: 1px solid #444260;
+    color: #7cc4fa;
     font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
     font-size: 20px;
     font-weight: 700;
-    color: #7fb2c9;
   }
-  .handoff-title {
-    font-size: 48px;
-    font-weight: 700;
-    letter-spacing: -0.025em;
-    color: #f0f6fc;
-    margin-bottom: 12px;
+  .dock-icon-browser {
+    background: linear-gradient(155deg, #3b9eff, #2468d8 58%, #35a7bd);
+    border: 1px solid rgba(255, 255, 255, 0.25);
   }
-  .handoff-sub {
-    font-size: 21px;
-    line-height: 1.45;
-    color: #8b949e;
-    margin-bottom: 24px;
+  .dock-sep {
+    width: 1px;
+    height: 38px;
+    background: rgba(255, 255, 255, 0.14);
+    margin-bottom: 6px;
   }
-  .handoff-url {
-    font-family: "JetBrainsMono Nerd Font", "SF Mono", Menlo, monospace;
-    font-size: 17px;
-    font-weight: 500;
-    color: #7ec97e;
-    background: #0d1117;
-    border: 1px solid #30363d;
-    border-radius: 10px;
-    padding: 10px 16px;
+  .dock-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.85);
+    opacity: 0;
+  }
+  .dock-dot.active {
+    opacity: 1;
   }
   .titlebar {
     position: relative;
@@ -891,7 +866,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
             <span class="browser-nav-btn">›</span>
             <span class="browser-nav-btn">↻</span>
           </div>
-          <div class="browser-tab">
+          <div class="browser-tab" id="browser-tab">
             <span class="browser-tab-dot"></span>
             <span>MomongaCode</span>
           </div>
@@ -904,17 +879,22 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
         <img class="web-frame" id="web-img-b" alt="" />
       </div>
     </div>
-    <div class="handoff-layer" id="handoff-layer">
-      <div class="handoff-card" id="handoff-card">
-        <div class="handoff-badge" id="handoff-badge">2 · Web UI — Live Session Handoff</div>
-        <div class="handoff-flow">
-          <span class="handoff-node handoff-node-tui">&gt;_ Terminal TUI</span>
-          <span class="handoff-arrow" id="handoff-arrow">━━▶</span>
-          <span class="handoff-node handoff-node-web">Web UI</span>
+    <div class="macos-dock" id="macos-dock" aria-hidden="true">
+      <div class="dock-item dock-terminal">
+        <div class="dock-icon dock-icon-terminal"><span>&gt;_</span></div>
+        <span class="dock-dot active"></span>
+      </div>
+      <div class="dock-sep"></div>
+      <div class="dock-item dock-browser" id="dock-browser-item">
+        <div class="dock-icon dock-icon-browser" id="dock-browser-icon">
+          <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+            <circle cx="16" cy="16" r="12.5" stroke="#ffffff" stroke-width="1.8" opacity="0.92"/>
+            <polygon points="16,7 19.2,16 16,25 12.8,16" fill="#ffffff" opacity="0.95"/>
+            <polygon points="16,7 19.2,16 16,16" fill="#e05a5a"/>
+            <circle cx="16" cy="16" r="2" fill="#0d1117"/>
+          </svg>
         </div>
-        <div class="handoff-title">Opening in Browser</div>
-        <div class="handoff-sub">Same live session · interactive choices, pulsing waiting &amp; inline suggestions</div>
-        <div class="handoff-url" id="handoff-url">http://127.0.0.1:3742</div>
+        <span class="dock-dot" id="dock-browser-dot"></span>
       </div>
     </div>
     <div class="mobile-layer" id="mobile-layer">
@@ -960,13 +940,12 @@ const DATA = ${payloadJson};
 const stage = document.querySelector('.stage');
 const appWindow = document.getElementById('app-window');
 const browserWindow = document.getElementById('browser-window');
+const browserTab = document.getElementById('browser-tab');
 const browserUrlCenter = document.getElementById('browser-url-center');
 const browserTitlebarPill = document.getElementById('browser-titlebar-pill');
-const handoffLayer = document.getElementById('handoff-layer');
-const handoffCard = document.getElementById('handoff-card');
-const handoffBadge = document.getElementById('handoff-badge');
-const handoffArrow = document.getElementById('handoff-arrow');
-const handoffUrl = document.getElementById('handoff-url');
+const macosDock = document.getElementById('macos-dock');
+const dockBrowserIcon = document.getElementById('dock-browser-icon');
+const dockBrowserDot = document.getElementById('dock-browser-dot');
 const mobileLayer = document.getElementById('mobile-layer');
 const mobileCopy = document.getElementById('mobile-copy');
 const phoneFrame = document.getElementById('phone-frame');
@@ -1425,11 +1404,16 @@ const resetLayers = () => {
   appWindow.style.filter = 'none';
   browserWindow.style.opacity = '0';
   browserWindow.style.transform = 'none';
+  browserWindow.style.transformOrigin = '50% 50%';
   browserWindow.style.filter = 'none';
-  handoffLayer.style.opacity = '0';
-  handoffCard.style.opacity = '1';
-  handoffCard.style.transform = 'none';
-  handoffArrow.style.transform = 'none';
+  browserTab.style.opacity = '1';
+  browserTab.style.transform = 'none';
+  browserUrlCenter.style.opacity = '1';
+  macosDock.style.opacity = '0';
+  macosDock.style.transform = 'translateX(-50%) translateY(110px)';
+  dockBrowserIcon.style.transform = 'none';
+  dockBrowserIcon.style.boxShadow = '';
+  dockBrowserDot.style.opacity = '0';
   mobileLayer.style.opacity = '0';
   mobileLayer.style.transform = 'none';
   mobileCopy.style.opacity = '1';
@@ -1439,7 +1423,7 @@ const resetLayers = () => {
 };
 
 const transitionFramesFor = (outScene, inScene) => {
-  if (outScene && inScene && outScene.surface === 'terminal' && inScene.surface === 'webui-desktop') return 68;
+  if (outScene && inScene && outScene.surface === 'terminal' && inScene.surface === 'webui-desktop') return 54;
   if (outScene && inScene && inScene.surface === 'webui-mobile' && outScene.surface !== 'webui-mobile') return 24;
   if (outScene && !inScene && outScene.surface === 'webui-mobile') return 18;
   return DATA.xfadeFrames;
@@ -1560,39 +1544,54 @@ window.__renderFrame = async (frameIndex) => {
           titlebarPill.style.opacity = '1';
           titlebarPill.textContent = titlebarLabel(outScene.badge);
           updateBrowserChrome(inScene);
-          const hostLabel = formatHostUrl(inScene.displayUrl) || '127.0.0.1:3742';
-          handoffBadge.textContent = inScene.badge || '2 · Web UI — Live Session Handoff';
-          handoffUrl.textContent = 'http://' + hostLabel;
-          if (progress <= 0.34) {
-            const local = progress / 0.34;
-            const t = easeOutCubic(local);
-            appWindow.style.opacity = String(1 - 0.78 * t);
-            appWindow.style.transform = 'translateX(' + (-110 * t).toFixed(2) + 'px) scale(' + (1 - 0.16 * t).toFixed(4) + ')';
-            appWindow.style.filter = 'blur(' + (4.5 * t).toFixed(2) + 'px)';
-            handoffLayer.style.opacity = String(t);
-            const cScale = 0.90 + 0.10 * easeOutBackSoft(local);
-            handoffCard.style.transform = 'translateY(' + (28 * (1 - t)).toFixed(2) + 'px) scale(' + cScale.toFixed(4) + ')';
+          browserWindow.style.transformOrigin = '52.2% 98.3%';
+          if (progress <= 0.22) {
+            const t = easeOutCubic(progress / 0.22);
+            macosDock.style.opacity = String(t);
+            macosDock.style.transform = 'translateX(-50%) translateY(' + (110 * (1 - t)).toFixed(2) + 'px)';
+            appWindow.style.transform = 'translateY(' + (-14 * t).toFixed(2) + 'px) scale(' + (1 - 0.03 * t).toFixed(4) + ')';
             browserWindow.style.opacity = '0';
-          } else if (progress <= 0.62) {
-            const mid = (progress - 0.34) / 0.28;
-            appWindow.style.opacity = '0.22';
-            appWindow.style.transform = 'translateX(-110px) scale(0.84)';
-            appWindow.style.filter = 'blur(4.5px)';
-            handoffLayer.style.opacity = '1';
-            handoffCard.style.transform = 'none';
-            handoffArrow.style.transform = 'translateX(' + (6 * Math.sin(mid * Math.PI)).toFixed(2) + 'px)';
+          } else if (progress <= 0.46) {
+            const b = (progress - 0.22) / 0.24;
+            const hop = Math.abs(Math.sin(b * Math.PI * 1.5));
+            macosDock.style.opacity = '1';
+            macosDock.style.transform = 'translateX(-50%) translateY(0px)';
+            dockBrowserIcon.style.transform = 'translateY(' + (-24 * hop).toFixed(2) + 'px) scale(' + (1 + 0.08 * hop).toFixed(4) + ')';
+            dockBrowserIcon.style.boxShadow = '0 10px 28px rgba(86, 182, 194, ' + (0.45 * hop + 0.2).toFixed(2) + ')';
+            dockBrowserDot.style.opacity = String(clamp01(b * 2.5));
+            appWindow.style.transform = 'translateY(-14px) scale(0.97)';
             browserWindow.style.opacity = '0';
-          } else {
-            const u = (progress - 0.62) / 0.38;
+          } else if (progress <= 0.86) {
+            const u = (progress - 0.46) / 0.40;
             const eu = easeOutCubic(u);
-            appWindow.style.opacity = String(0.22 * (1 - eu));
-            appWindow.style.transform = 'translateX(-110px) scale(0.84)';
-            appWindow.style.filter = 'blur(4.5px)';
-            handoffLayer.style.opacity = String(clamp01(1 - u / 0.55));
-            handoffCard.style.transform = 'translateY(' + (-22 * eu).toFixed(2) + 'px) scale(' + (1 + 0.03 * eu).toFixed(4) + ')';
-            const popScale = 0.76 + 0.24 * easeOutBackSoft(u);
-            browserWindow.style.opacity = String(clamp01(u / 0.42));
-            browserWindow.style.transform = 'translateX(' + (72 * (1 - eu)).toFixed(2) + 'px) translateY(' + (68 * (1 - eu)).toFixed(2) + 'px) scale(' + popScale.toFixed(4) + ')';
+            const eb = easeOutBackSoft(u);
+            macosDock.style.opacity = '1';
+            macosDock.style.transform = 'translateX(-50%) translateY(0px)';
+            dockBrowserDot.style.opacity = '1';
+            dockBrowserIcon.style.transform = 'scale(' + (1 - 0.06 * Math.sin(u * Math.PI)).toFixed(4) + ')';
+            appWindow.style.opacity = String(1 - eu);
+            appWindow.style.transform = 'translateY(-14px) scale(' + (0.97 - 0.09 * eu).toFixed(4) + ')';
+            appWindow.style.filter = 'blur(' + (4 * eu).toFixed(2) + 'px)';
+            const scaleX = 0.08 + 0.92 * eb;
+            const scaleY = 0.06 + 0.94 * eb;
+            browserWindow.style.opacity = String(clamp01(u / 0.22));
+            browserWindow.style.transform = 'scale(' + scaleX.toFixed(4) + ', ' + scaleY.toFixed(4) + ')';
+            const tabP = clamp01((u - 0.30) / 0.45);
+            const et = easeOutBackSoft(tabP);
+            browserTab.style.opacity = String(clamp01(tabP * 2));
+            browserTab.style.transform = 'translateX(' + (-18 * (1 - easeOutCubic(tabP))).toFixed(2) + 'px) scaleX(' + (0.35 + 0.65 * et).toFixed(4) + ')';
+            browserUrlCenter.style.opacity = String(clamp01((u - 0.25) / 0.40));
+            webImgB.style.opacity = String(clamp01((u - 0.15) / 0.45));
+          } else {
+            const d = easeOutCubic((progress - 0.86) / 0.14);
+            appWindow.style.opacity = '0';
+            browserWindow.style.opacity = '1';
+            browserWindow.style.transform = 'none';
+            browserTab.style.opacity = '1';
+            browserTab.style.transform = 'none';
+            browserUrlCenter.style.opacity = '1';
+            macosDock.style.opacity = String(1 - d);
+            macosDock.style.transform = 'translateX(-50%) translateY(' + (110 * d).toFixed(2) + 'px)';
           }
           clearView();
           return;
