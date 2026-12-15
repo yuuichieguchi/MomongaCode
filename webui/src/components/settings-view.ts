@@ -49,8 +49,9 @@ export const renderSettingsView = async (
       metaRows !== undefined && metaRows.length > 0
         ? metaRows
             .map((meta) => {
-              const effVal = valueMap.get(meta.key);
+              const effVal = 'value' in meta && meta.value !== undefined ? meta.value : valueMap.get(meta.key);
               const valJson = effVal === undefined ? '' : JSON.stringify(effVal);
+              const sourceNote = meta.source ? ` · ${escapeHtml(meta.source)}` : '';
               const rpNote =
                 meta.readPoint === 'start'
                   ? ' <span class="badge">next session</span>'
@@ -69,7 +70,7 @@ export const renderSettingsView = async (
                 <tr class="setting-row" data-section="${escapeHtml(meta.section)}">
                   <td>
                     <div style="font-weight:500;">${escapeHtml(meta.label)}${rpNote}</div>
-                    <div class="mono" style="font-size:11px;color:var(--text-muted);">${escapeHtml(meta.section)} · ${escapeHtml(meta.key)}</div>
+                    <div class="mono" style="font-size:11px;color:var(--text-muted);">${escapeHtml(meta.section)} · ${escapeHtml(meta.key)}${sourceNote}</div>
                   </td>
                   <td>
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">

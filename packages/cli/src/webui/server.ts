@@ -23,7 +23,7 @@ import { describeFailure } from '../failure.ts';
 import type { CliPorts } from '../ports.ts';
 import type { MemoryFilter } from '../client/runtime-client.ts';
 import type { TuiBackend } from '../tui/backend.ts';
-import { SETTING_ROWS, SETTING_SECTIONS, settingLeaves } from '../tui/settings-screen.tsx';
+import { SETTING_ROWS, SETTING_SECTIONS, currentOf, settingLeaves } from '../tui/settings-screen.tsx';
 import { renderQrSvg, renderQrTerminal } from './qr.ts';
 import {
   SECURITY_HEADERS,
@@ -737,6 +737,7 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         backend.settings(),
         backend.projectMandate?.().catch(() => undefined) ?? Promise.resolve(undefined),
       ]);
+      const hasSnapshotShape = isRecord(snapshot) && Array.isArray(snapshot.layers) && isRecord(snapshot.defaults);
       const rows: WebUiSettingRowMeta[] = settingLeaves(SETTINGS_SCHEMA).map((leaf) => {
         const meta = SETTING_ROWS[leaf.key];
         const rawEnums = Array.isArray(leaf.schema['enum'])
@@ -745,12 +746,15 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
             ? (leaf.schema['items']['enum'] as readonly unknown[]).map(String)
             : undefined;
         const description = typeof leaf.schema['description'] === 'string' ? leaf.schema['description'] : undefined;
+        const effective = hasSnapshotShape ? currentOf(snapshot, leaf.path) : undefined;
         return {
           key: leaf.key,
           label: meta?.label ?? leaf.key,
           section: meta?.section ?? 'Display',
           readPoint: settingReadPointOf(leaf.key, SETTING_READ_POINTS),
           kind: leaf.kind,
+          ...(effective === undefined || effective.value === undefined ? {} : { value: effective.value }),
+          ...(effective === undefined ? {} : { source: effective.source }),
           ...(rawEnums === undefined ? {} : { enumValues: rawEnums }),
           ...(description === undefined ? {} : { description }),
         };

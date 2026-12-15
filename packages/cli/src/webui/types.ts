@@ -249,6 +249,8 @@ export type WebUiSettingRowMeta = {
   readonly section: string;
   readonly readPoint: string;
   readonly kind: string;
+  readonly value?: unknown;
+  readonly source?: string;
   readonly enumValues?: readonly string[];
   readonly description?: string;
 };

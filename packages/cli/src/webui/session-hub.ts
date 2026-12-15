@@ -52,6 +52,7 @@ import { acceptedEffortsOf, declaredReasoning } from '../tui/effort.ts';
 import { readBranch } from '../tui/git-head.ts';
 import { createKeyBindings, fixedKeyBindings } from '../tui/keys/store.ts';
 import type { KeyBindings } from '../tui/keys/store.ts';
+import { currentOf } from '../tui/settings-screen.tsx';
 import { DEFAULT_KEY_TABLE } from '../tui/keys/table.ts';
 import { createFoundServers } from '../tui/models/context.ts';
 import { runModelsHub } from '../tui/models/hub.ts';
@@ -792,19 +793,21 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
 
   const refreshDisplaySettings = async (): Promise<void> => {
     const snap = await backend.settings?.().catch(() => undefined);
-    if (!isRecord(snap)) return;
-    const settingsObj = isRecord(snap['settings']) ? snap['settings'] : isRecord(snap['effective']) ? snap['effective'] : snap;
-    const tui = isRecord(settingsObj['tui']) ? settingsObj['tui'] : undefined;
-    if (tui === undefined) return;
-    if (typeof tui['theme'] === 'string' && isThemeId(tui['theme'])) currentTheme = tui['theme'];
-    if (tui['notify'] === 'off' || tui['notify'] === 'bel' || tui['notify'] === 'osc9') notifyMode = tui['notify'];
-    if (typeof tui['screenReader'] === 'boolean' || typeof tui['reducedMotion'] === 'boolean') {
+    if (snap === undefined || !Array.isArray(snap.layers) || !isRecord(snap.defaults)) return;
+    const themeVal = currentOf(snap, ['tui', 'theme']).value;
+    if (typeof themeVal === 'string' && isThemeId(themeVal)) currentTheme = themeVal;
+    const notifyVal = currentOf(snap, ['tui', 'notify']).value;
+    if (notifyVal === 'auto' || notifyVal === 'bell' || notifyVal === 'off') notifyMode = notifyVal;
+    const srVal = currentOf(snap, ['tui', 'screenReader']).value;
+    const rmVal = currentOf(snap, ['tui', 'reducedMotion']).value;
+    if (typeof srVal === 'boolean' || typeof rmVal === 'boolean') {
       a11yState = {
-        screenReader: typeof tui['screenReader'] === 'boolean' ? tui['screenReader'] : a11yState.screenReader,
-        reducedMotion: typeof tui['reducedMotion'] === 'boolean' ? tui['reducedMotion'] : a11yState.reducedMotion,
+        screenReader: typeof srVal === 'boolean' ? srVal : a11yState.screenReader,
+        reducedMotion: typeof rmVal === 'boolean' ? rmVal : a11yState.reducedMotion,
       };
     }
-    if (typeof tui['promptSuggestions'] === 'boolean') promptSuggestionsEnabled = tui['promptSuggestions'];
+    const psVal = currentOf(snap, ['tui', 'promptSuggestions']).value;
+    if (typeof psVal === 'boolean') promptSuggestionsEnabled = psVal;
   };
 
   const replayCurrentSession = async (): Promise<void> => {
@@ -883,7 +886,7 @@ export const createWebUiSessionHub = (options: WebUiSessionHubOptions): WebUiSes
             scheduleSnapshot();
           },
           agentState: (fact) => {
-            if (sessionView !== undefined) {
+            if (sessionView !== undefined && sessionView.agent !== undefined) {
               sessionView = { ...sessionView, agent: agentViewWithFact(sessionView.agent, fact) };
               flushSnapshotNow();
             }
