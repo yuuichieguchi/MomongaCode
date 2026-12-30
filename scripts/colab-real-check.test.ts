@@ -284,10 +284,11 @@ describe('colab-real-check argument parsing and helpers', () => {
         const settingsPath = path.join(ws.home, '.momonga', 'settings.json');
         expect(fs.existsSync(settingsPath)).toBe(true);
         const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as {
-          models: { connections: Array<{ adapter: string; baseUrl: string }> };
+          models: { connections: Array<{ adapter: string; baseUrl: string; models: Array<{ capabilities: { maxOutputTokens: number } }> }> };
         };
         expect(settings.models.connections[0]?.adapter).toBe('ollama');
         expect(settings.models.connections[0]?.baseUrl).toBe('http://127.0.0.1:19000');
+        expect(settings.models.connections[0]?.models[0]?.capabilities.maxOutputTokens).toBe(8_192);
       } finally {
         await ws.cleanup();
       }

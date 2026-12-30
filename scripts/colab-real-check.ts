@@ -455,7 +455,7 @@ const buildCheckSettings = (options: { localPort: number; model: string; platfor
         models: [
           {
             id: options.model,
-            capabilities: { contextWindow: 32_768, maxOutputTokens: 2_048 },
+            capabilities: { contextWindow: 32_768, maxOutputTokens: 8_192 },
           },
         ],
       },
@@ -520,11 +520,13 @@ const runNodeCommand = async (
     return { code: 0, signal: null, stdout, stderr };
   } catch (error) {
     const failure = error as { code?: number | string | null; signal?: NodeJS.Signals | null; stdout?: string; stderr?: string; message?: string };
+    const rawStderr = failure.stderr ?? failure.message ?? '';
+    const stderr = rawStderr === '' && failure.signal ? `killed by ${failure.signal}` : rawStderr;
     return {
       code: typeof failure.code === 'number' ? failure.code : 1,
       signal: failure.signal ?? null,
       stdout: failure.stdout ?? '',
-      stderr: failure.stderr ?? failure.message ?? '',
+      stderr,
     };
   }
 };
