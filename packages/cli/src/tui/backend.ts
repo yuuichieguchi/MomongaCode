@@ -7,7 +7,7 @@ import type { NetworkCheck, NetworkView } from './commands/network.ts';
 import type { FileCandidates } from '@momonga/foundation';
 import type { GitHeadPorts } from './git-head.ts';
 import { isOpaqueEvent } from '@momonga/protocol';
-import type { AdvisorConsultRequest, AdvisorConsultResponse, CodeGraphRequest, CodeGraphResponse, OracleCheckRequest, OracleCheckResponse, OracleEvolveRequest, OracleEvolveResponse, OracleListResponse, OracleMutateRequest, OracleMutateResponse, OutputStyle, ReasoningEffort, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, TrustItemsView, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
+import type { AdvisorConsultRequest, AdvisorConsultResponse, AppProofRequest, AppProofResponse, CodeGraphRequest, CodeGraphResponse, OracleCheckRequest, OracleCheckResponse, OracleEvolveRequest, OracleEvolveResponse, OracleListResponse, OracleMutateRequest, OracleMutateResponse, OutputStyle, ReasoningEffort, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, TrustItemsView, WorkspaceChangesResponse, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
 import type { ActiveSessionView, AddRuleRequest, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, ElicitationAnswerRecord, GatewayHealth, GoverningFactView, ImageAttachment, InboxDelivery, InspectorContextExcludeRequest, InspectorMemoryControlRequest, InspectorMemoryRetrievalTrace, InspectorSnapshot, Mandate, MemoryJudgementView, MemoryView, MomongaModelEntry, MomongaModelList, PeerMessageDecision, PeerMessageState, PeerMessageView, PermissionMode, RuleAddResponse, SendSessionMessageResult, SessionInboundPolicy, SkillsResponse, UserShellRecord, McpServerView, ToolResultPage, AgentsResponse } from '@momonga/protocol';
 import { createFromTemplate } from './file-templates.ts';
 import type { CreatedFile, TemplateKind } from './file-templates.ts';
@@ -252,6 +252,8 @@ export type TuiBackend = {
   evolveOracles?(request: Omit<OracleEvolveRequest, 'cwd'>, signal?: AbortSignal): Promise<OracleEvolveResponse>;
   checkOracles?(request: Omit<OracleCheckRequest, 'cwd'>, signal?: AbortSignal): Promise<OracleCheckResponse>;
   mutateOracle?(request: Omit<OracleMutateRequest, 'cwd'>, signal?: AbortSignal): Promise<OracleMutateResponse>;
+  runAppProof?(request: Omit<AppProofRequest, 'cwd'>, signal?: AbortSignal): Promise<AppProofResponse>;
+  workspaceChanges?(signal?: AbortSignal): Promise<WorkspaceChangesResponse>;
   initInstruction(): Promise<string>;
   close(): Promise<void>;
 };
@@ -717,6 +719,8 @@ export const createTuiBackend = (
     evolveOracles: (request, signal) => runtime().evolveOracles({ cwd: ports.cwd, ...request }, signal),
     checkOracles: (request, signal) => runtime().checkOracles({ cwd: ports.cwd, ...request }, signal),
     mutateOracle: (request, signal) => runtime().mutateOracle({ cwd: ports.cwd, ...request }, signal),
+    runAppProof: (request, signal) => runtime().runAppProof({ cwd: ports.cwd, ...request }, signal),
+    workspaceChanges: (signal) => runtime().workspaceChanges({ cwd: ports.cwd }, signal),
     close: async () => {
       closing.abort();
       clipboard.stop();

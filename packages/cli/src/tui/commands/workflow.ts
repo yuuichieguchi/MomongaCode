@@ -8,7 +8,7 @@ import type { SlashCommand, SlashContext } from '../slash.ts';
 import { runShellCommand } from './shell-commands.ts';
 
 export const UNDO_USAGE = 'usage: /undo [turns] [--scope both|files|messages] [--dry-run]';
-export const FORK_USAGE = 'usage: /fork [--from-run <run-id>] [--keep-turns <n>] [--no-summary] [--name <label>] [--stay] [--dry-run]';
+export const FORK_USAGE = 'usage: /fork [tree | switch <session-id>] | [--from-run <run-id>] [--keep-turns <n>] [--restore-files] [--no-summary] [--name <label>] [--stay] [--dry-run]';
 export const ADVISOR_USAGE = 'usage: /advisor [--from-stall] [--sovereign] [--dry-run] [--context <text>] [--file <path>] [question]';
 
 export const undoCommand: SlashCommand = {
@@ -88,13 +88,105 @@ export const undoCommand: SlashCommand = {
   },
 };
 
-export const forkCommand: SlashCommand = {
-  name: 'fork',
-  usage: '[--from-run <run-id>] [--keep-turns <n>] [--no-summary] [--name <label>] [--stay] [--dry-run]',
-  description: 'branch this session from an earlier turn with an optional condensed summary of dropped exploratory turns',
+export const REDO_USAGE = 'usage: /redo [--dry-run]';
+
+export const redoCommand: SlashCommand = {
+  name: 'redo',
+  usage: '[--dry-run]',
+  description: 'reapply the most recent undone turn and restore its workspace edits and session',
+  standalone: true,
   run: async (args, context) => {
     if (context.sessions.current() === undefined) {
       context.info(NEEDS_SESSION_NOTE);
+      return;
+    }
+    if (context.refusedWhileRunning()) return;
+    if (context.backend.undoSession === undefined) {
+      context.info('Redo is unavailable in this session.');
+      return;
+    }
+    const parsed = commandWords(args);
+    if (parsed.kind === 'refused') {
+      context.info(`/redo was not run: ${parsed.reason}`);
+      return;
+    }
+    let dryRun = false;
+    for (const word of parsed.words) {
+      if (word === '--dry-run') dryRun = true;
+      else {
+        context.info(REDO_USAGE);
+        return;
+      }
+    }
+    try {
+      const res = await context.wait('redoing undone turn', (signal) =>
+        context.backend.undoSession!({ redo: true, dryRun }, signal),
+      );
+      context.info(formatUndoResponse(res));
+      if (!dryRun && res.newSessionId !== null) {
+        await context.sessions.resume(res.newSessionId);
+      }
+    } catch (error) {
+      context.info(`/redo failed: ${describeFailure(error)}`);
+    }
+  },
+};
+
+export const forkCommand: SlashCommand = {
+  name: 'fork',
+  usage: '[tree | switch <session-id> | --from-run <run-id>] [--keep-turns <n>] [--no-summary] [--name <label>] [--stay] [--dry-run]',
+  description: 'branch this session from an earlier turn, view the parent-child branch tree, or switch branches',
+  subcommands: [
+    { name: 'tree', description: 'show the parent-child session branch tree in this folder' },
+    { name: 'switch', usage: '<session-id>', description: 'resume another session branch by id' },
+  ],
+  run: async (args, context) => {
+    if (context.sessions.current() === undefined) {
+      context.info(NEEDS_SESSION_NOTE);
+      return;
+    }
+    const trimmedArgs = args.trim();
+    if (trimmedArgs.startsWith('switch ')) {
+      const targetId = trimmedArgs.slice('switch '.length).trim();
+      if (targetId === '') {
+        context.info('usage: /fork switch <session-id>');
+        return;
+      }
+      await context.sessions.resume(targetId);
+      context.info(`Switched to branch session ${targetId}.`);
+      return;
+    }
+    if (trimmedArgs === 'tree') {
+      const activeId = context.sessions.current();
+      if (context.backend.workspaceChanges !== undefined) {
+        const changes = await context.background('loading session branch tree', (signal) =>
+          context.backend.workspaceChanges!(signal),
+        );
+        const tree = changes.branchTree ?? [];
+        if (tree.length > 0) {
+          const lines = [`Session branch tree (${tree.length}):`];
+          for (const node of tree) {
+            const indent = node.depth === 0 ? '' : `${'  '.repeat(node.depth - 1)}└─ `;
+            const active = node.sessionId === activeId ? ' *' : '';
+            const turnTag = node.forkedAtTurn === null ? '' : ` [turn ${node.forkedAtTurn}]`;
+            lines.push(`${indent}${node.label}${turnTag} (${node.kind}, ${node.sessionId})${active}`);
+          }
+          context.info(lines.join('\n'));
+          return;
+        }
+      }
+      const all = await context.backend.sessions();
+      if (all.length === 0) {
+        context.info('No sessions recorded in this folder yet.');
+        return;
+      }
+      const lines = [`Session branches (${all.length}):`];
+      for (const s of all) {
+        const marker = s.id === activeId ? '* ' : '  ';
+        const label = s.firstPrompt.trim() !== '' ? s.firstPrompt.trim().slice(0, 60) : s.id;
+        lines.push(`${marker}${label}  (${s.id}, ${s.runs} turn(s))`);
+      }
+      context.info(lines.join('\n'));
       return;
     }
     if (context.refusedWhileRunning()) return;
@@ -110,6 +202,7 @@ export const forkCommand: SlashCommand = {
     let fromRunId: string | undefined;
     let keepTurns: number | undefined;
     let summarizeDropped = true;
+    let restoreFiles = false;
     let name: string | undefined;
     let stay = false;
     let dryRun = false;
@@ -119,6 +212,7 @@ export const forkCommand: SlashCommand = {
       const word = words[idx]!;
       if (word === '--dry-run') dryRun = true;
       else if (word === '--stay') stay = true;
+      else if (word === '--restore-files') restoreFiles = true;
       else if (word === '--no-summary') summarizeDropped = false;
       else if (word === '--from-run') {
         fromRunId = words[idx + 1];
@@ -156,6 +250,7 @@ export const forkCommand: SlashCommand = {
             ...(fromRunId === undefined ? {} : { fromRunId }),
             ...(keepTurns === undefined ? {} : { keepTurns }),
             summarizeDropped,
+            ...(restoreFiles ? { restoreFiles: true } : {}),
             ...(name === undefined ? {} : { name }),
             dryRun,
           },
@@ -175,17 +270,45 @@ export const forkCommand: SlashCommand = {
 export const worktreeSlashCommand: SlashCommand = {
   name: 'worktree',
   needsSession: false,
-  usage: '[list [--no-pr] [--json] | create <name> [--base <ref>] | remove <path> [--force] | prune]',
-  description: 'list, create, remove or prune git worktrees with session and pull request status',
+  usage: '[list [--no-pr] [--json] | compare | create <name> [--base <ref>] | run <name> <prompt> | apply <path-or-branch> [--dry-run] | remove <path> [--force] | prune]',
+  description: 'list, compare (diff, blast radius, AppProof), create, run parallel lane, apply, remove or prune git worktrees',
   standalone: true,
   subcommands: [
     { name: 'list', usage: '[--no-pr] [--json]', description: 'list git worktrees with dirty state, active sessions and open pull requests' },
+    { name: 'compare', description: 'compare parallel worktree lanes by diff stats, Blast radius callers, and AppProof status' },
     { name: 'create', usage: '<name> [--base <ref>] [--json]', description: 'create a managed git worktree under .momonga/worktrees' },
+    { name: 'run', usage: '<name> <prompt>', description: 'create or reuse an isolated worktree lane and dispatch a background agent run' },
+    { name: 'apply', usage: '<path-or-branch> [--dry-run]', description: 'conflict-check and merge a lane branch into the primary worktree' },
     { name: 'remove', usage: '<path> [--force] [--json]', description: 'remove a git worktree by path, slug or branch' },
     { name: 'prune', usage: '[--json]', description: 'prune stale git worktree metadata' },
   ],
   run: async (args, context) => {
-    if (args.trim() === '' && context.backend.manageWorktree !== undefined) {
+    const trimmed = args.trim();
+    if (trimmed.startsWith('run ') && context.backend.manageWorktree !== undefined) {
+      const rest = trimmed.slice('run '.length).trim();
+      const firstSpace = rest.indexOf(' ');
+      if (firstSpace <= 0) {
+        context.info('usage: /worktree run <name> <prompt>');
+        return;
+      }
+      const laneName = rest.slice(0, firstSpace).trim();
+      const prompt = rest.slice(firstSpace + 1).trim();
+      if (laneName === '' || prompt === '') {
+        context.info('usage: /worktree run <name> <prompt>');
+        return;
+      }
+      try {
+        const res = await context.wait('dispatching parallel lane run', (signal) =>
+          context.backend.manageWorktree!({ action: 'run', name: laneName, prompt, includePullRequests: false }, signal),
+        );
+        context.info(formatWorktreeResponse(res));
+        return;
+      } catch (error) {
+        context.info(`/worktree run failed: ${describeFailure(error)}`);
+        return;
+      }
+    }
+    if (trimmed === '' && context.backend.manageWorktree !== undefined) {
       try {
         const res = await context.wait('inspecting git worktrees', (signal) =>
           context.backend.manageWorktree!({ action: 'list', includePullRequests: true }, signal),
@@ -194,6 +317,41 @@ export const worktreeSlashCommand: SlashCommand = {
         return;
       } catch (error) {
         context.info(`/worktree failed: ${describeFailure(error)}`);
+        return;
+      }
+    }
+    if (trimmed === 'compare' && context.backend.manageWorktree !== undefined) {
+      try {
+        const res = await context.wait('comparing worktree lanes', (signal) =>
+          context.backend.manageWorktree!({ action: 'compare', includePullRequests: true }, signal),
+        );
+        context.info(formatWorktreeResponse(res));
+        return;
+      } catch (error) {
+        context.info(`/worktree compare failed: ${describeFailure(error)}`);
+        return;
+      }
+    }
+    if (trimmed.startsWith('apply ') && context.backend.manageWorktree !== undefined) {
+      const parsed = commandWords(trimmed.slice('apply '.length));
+      if (parsed.kind === 'refused') {
+        context.info(`/worktree apply was not run: ${parsed.reason}`);
+        return;
+      }
+      const dryRun = parsed.words.includes('--dry-run');
+      const target = parsed.words.find((w) => w !== '--dry-run');
+      if (target === undefined || target === '') {
+        context.info('usage: /worktree apply <path-or-branch> [--dry-run]');
+        return;
+      }
+      try {
+        const res = await context.wait(dryRun ? 'checking lane merge conflicts' : 'applying lane branch', (signal) =>
+          context.backend.manageWorktree!({ action: 'apply', path: target, dryRun, includePullRequests: false }, signal),
+        );
+        context.info(formatWorktreeResponse(res));
+        return;
+      } catch (error) {
+        context.info(`/worktree apply failed: ${describeFailure(error)}`);
         return;
       }
     }

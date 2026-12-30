@@ -87,7 +87,9 @@ type RequestSchemaName =
   | 'OracleListRequest'
   | 'OracleEvolveRequest'
   | 'OracleCheckRequest'
-  | 'OracleMutateRequest';
+  | 'OracleMutateRequest'
+  | 'AppProofRequest'
+  | 'WorkspaceChangesRequest';
 
 const requestValidator = (schema: JsonSchema): ProductValidator<unknown> => defineProductSchema(`run-api/${runApiSchemaName(schema)}`, schema);
 
@@ -133,6 +135,8 @@ const validators: Record<RequestSchemaName, ProductValidator<unknown>> = {
   OracleEvolveRequest: requestValidator(RUN_API_SCHEMAS.OracleEvolveRequest),
   OracleCheckRequest: requestValidator(RUN_API_SCHEMAS.OracleCheckRequest),
   OracleMutateRequest: requestValidator(RUN_API_SCHEMAS.OracleMutateRequest),
+  AppProofRequest: requestValidator(RUN_API_SCHEMAS.AppProofRequest),
+  WorkspaceChangesRequest: requestValidator(RUN_API_SCHEMAS.WorkspaceChangesRequest),
 };
 
 export const JSON_MEDIA_TYPES = ['application/json'] as const;

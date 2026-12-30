@@ -292,6 +292,18 @@ describe('the diff of an applied change, in place (7.3)', () => {
     expect(rows[1]?.text).toBe('  ⎿ • Edited src/a.ts (+1 -0)');
     for (const row of rows) expect(/[\u0000-\u001f\u007f-\u009f‪-‮]/u.test(row.text)).toBe(false);
   });
+
+  it('shows live Blast radius lines directly below the diff when Edit output carries them', () => {
+    const withBlast = `${EDIT_OUTPUT}\n\nBlast radius (computeTotal (modified)):\n- Referencing callers: packages/web/app.js\n- missing newly required property 'currency'`;
+    const entry = toolOf([edit, completed(withBlast, { hunks: [{ oldStart: 1, newStart: 1, lines: ['+export function computeTotal(x) {}'] }], added: 1, removed: 0 })]);
+    const shown = texts(rowsOfEntry(entry, 96));
+    expect(shown).toContain('    Blast radius (computeTotal (modified)):');
+    expect(shown).toContain('    - Referencing callers: packages/web/app.js');
+    expect(shown).toContain("    - missing newly required property 'currency'");
+    const pager = createPager(entryViewLines(entry), 96);
+    pager.fill(Number.POSITIVE_INFINITY);
+    expect(pager.rows.some((r) => r.text.includes('Blast radius (computeTotal (modified)):'))).toBe(true);
+  });
 });
 
 describe('folding tool events', () => {

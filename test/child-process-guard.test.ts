@@ -517,3 +517,91 @@ describe('test sources launch children only through the facade', () => {
     expect(offenders).toEqual([]);
   });
 });
+
+const CHROME_KEYCHAIN_REFUSAL = /\(x\) it launches Chrome\/Chromium .* without /;
+
+const decoyChrome = (name: string): Decoy => {
+  const dir = tempDir();
+  const marker = path.join(dir, 'ran');
+  const program = path.join(dir, name);
+  fs.writeFileSync(program, `#!/bin/sh\n: > '${marker}'\n`, { mode: 0o755 });
+  return { dir, program, marker };
+};
+
+describe('the worker guard refuses Chrome/Chromium launches without keychain isolation flags (x)', () => {
+  it.each([
+    ['google-chrome missing all flags', 'google-chrome', []],
+    ['Google Chrome missing --use-mock-keychain', 'Google Chrome', ['--password-store=basic', '--user-data-dir=/tmp/p']],
+    ['chromium missing --password-store=basic', 'chromium', ['--use-mock-keychain', '--user-data-dir=/tmp/p']],
+    ['google-chrome missing --user-data-dir=', 'google-chrome', ['--use-mock-keychain', '--password-store=basic']],
+    ['google-chrome empty --user-data-dir=', 'google-chrome', ['--use-mock-keychain', '--password-store=basic', '--user-data-dir=']],
+  ])('refuses before exec: %s', (_case, name, flags) => {
+    const decoy = decoyChrome(name);
+    try {
+      let refusal: unknown;
+      try {
+        spawn(decoy.program, flags, { env: { PATH: MINIMAL_CHILD_PATH } });
+      } catch (error) {
+        refusal = error;
+      }
+      expect(String(refusal)).toMatch(CHROME_KEYCHAIN_REFUSAL);
+      expect(fs.existsSync(decoy.marker)).toBe(false);
+    } finally {
+      fs.rmSync(decoy.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses before exec via execSync, sh -c, and symlink', () => {
+    const decoy = decoyChrome('chromium');
+    try {
+      const link = path.join(decoy.dir, 'browser-bin');
+      fs.symlinkSync(decoy.program, link);
+
+      for (const run of [
+        () => execSync(`'${decoy.program}' --headless=new`, { env: { PATH: MINIMAL_CHILD_PATH } }),
+        () => nodeChildProcess.spawnSync('sh', ['-c', `'${decoy.program}' --headless=new`], { env: { PATH: MINIMAL_CHILD_PATH } }),
+        () => spawn(link, ['--headless=new'], { env: { PATH: MINIMAL_CHILD_PATH } }),
+      ]) {
+        let refusal: unknown;
+        try {
+          run();
+        } catch (error) {
+          refusal = error;
+        }
+        expect(String(refusal)).toMatch(CHROME_KEYCHAIN_REFUSAL);
+        expect(fs.existsSync(decoy.marker)).toBe(false);
+      }
+    } finally {
+      fs.rmSync(decoy.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a nonexistent Chrome path when isolation flags are absent', () => {
+    expect(
+      launchRefusal('spawn', [
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        ['--headless=new'],
+        { env: { PATH: MINIMAL_CHILD_PATH } },
+      ]),
+    ).toMatch(CHROME_KEYCHAIN_REFUSAL);
+  });
+
+  it('allows decoy google-chrome when all keychain isolation flags are present', () => {
+    const decoy = decoyChrome('google-chrome');
+    try {
+      const res = nodeChildProcess.spawnSync(
+        decoy.program,
+        ['--headless=new', '--use-mock-keychain', '--password-store=basic', `--user-data-dir=${decoy.dir}`],
+        { env: { PATH: MINIMAL_CHILD_PATH } },
+      );
+      expect(res.status).toBe(0);
+      expect(fs.existsSync(decoy.marker)).toBe(true);
+    } finally {
+      fs.rmSync(decoy.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not false-positive on normal commit messages mentioning chrome', () => {
+    expect(launchRefusal('spawn', ['git', ['commit', '-m', 'isolate chrome keychain'], { env: { PATH: MINIMAL_CHILD_PATH } }])).toBeUndefined();
+  });
+});

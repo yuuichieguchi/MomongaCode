@@ -52,6 +52,7 @@ import type { RuntimeStore, Session } from '@momonga/store';
 import { createDiagnosticsTools } from '@momonga/tools';
 import type {
   AdvisorConsultInput,
+  AppProofInput,
   CodeGraphInput,
   CostInspectInput,
   DiagnosticsToolPort,
@@ -904,6 +905,10 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
                 wt.dirty ? 'dirty' : 'clean',
                 ...(wt.managed ? ['managed'] : []),
                 ...(wt.activeSessionIds.length > 0 ? [`sessions:${wt.activeSessionIds.length}`] : []),
+                ...(wt.activeRunStatus ? [`run:${wt.activeRunStatus}`] : []),
+                ...(wt.changedFilesCount !== undefined ? [`${wt.changedFilesCount} files (+${wt.addedLines ?? 0} -${wt.removedLines ?? 0})`] : []),
+                ...(wt.referencingCallersCount !== undefined ? [`blast:${wt.referencingCallersCount} caller(s)`] : []),
+                ...(wt.proofPassed !== undefined && wt.proofPassed !== null ? [`proof:${wt.proofPassed ? 'PASS' : 'FAIL'}`] : []),
                 ...(wt.pr !== undefined && wt.pr !== null ? [`PR #${wt.pr.number} (${wt.pr.state})`] : []),
               ];
               lines.push(`  - ${wt.path} [${flags.join(', ')}]`);
@@ -1155,6 +1160,59 @@ export const createDiagnosticsPort = (options: DiagnosticsPortOptions): Diagnost
               lines.push(`- (${violation.ruleId}) ${violation.message}${affected}`);
             }
             return { ok: res.passed, output: lines.join('\n') };
+          } catch (error) {
+            return { ok: false, output: error instanceof Error ? error.message : String(error) };
+          }
+        },
+
+        appProof: async (input: AppProofInput, signal: AbortSignal): Promise<DiagnosticsToolResult> => {
+          if (options.workflow === undefined) {
+            return { ok: false, output: 'AppProof is not available in this runtime.' };
+          }
+          try {
+            const res = await options.workflow.runAppProof(
+              {
+                cwd: session.cwd,
+                ...(input.action === undefined ? {} : { action: input.action }),
+                ...(input.label === undefined ? {} : { label: input.label }),
+                ...(input.url === undefined ? {} : { url: input.url }),
+                ...(input.htmlFile === undefined ? {} : { htmlFile: input.htmlFile }),
+                ...(input.steps === undefined ? {} : { steps: input.steps }),
+                ...(input.viewport === undefined ? {} : { viewport: input.viewport }),
+                ...(input.proofId === undefined ? {} : { proofId: input.proofId }),
+                ...(input.lane === undefined ? {} : { lane: input.lane }),
+                ...(input.out === undefined ? {} : { out: input.out }),
+                ...(input.dryRun === undefined ? {} : { dryRun: input.dryRun }),
+              },
+              signal,
+            );
+            const lines = [res.summary];
+            if (res.proof !== undefined) {
+              if (res.proof.frames.length > 0) {
+                lines.push(`Frames: ${res.proof.frames.map((f) => `[${f.index}] ${f.label}`).join(', ')}`);
+              }
+              for (const err of res.proof.pageErrors) lines.push(`- [page error] ${err}`);
+              for (const err of res.proof.consoleErrors) lines.push(`- [console error] ${err}`);
+              for (const err of res.proof.networkFailures) lines.push(`- [network] ${err}`);
+              for (const a of res.proof.assertions) {
+                lines.push(`- [${a.passed ? 'PASS' : 'FAIL'}] assertText "${a.text}"${a.passed ? '' : ` (got: ${a.actualSample ?? ''})`}`);
+              }
+            }
+            if (res.changes !== undefined) {
+              for (const file of res.changes.files) {
+                const br = file.blastRadius;
+                const brNote =
+                  br === undefined
+                    ? ''
+                    : ` | blast: ${br.referencingCallers.length} caller(s), ${br.violations.length} violation(s)`;
+                lines.push(`- ${file.status} ${file.path} (+${file.addedLines} -${file.removedLines})${brNote}`);
+              }
+            }
+            return {
+              ok: res.passed,
+              output: lines.join('\n'),
+              ...(res.writtenPath === undefined ? {} : { files: [{ path: res.writtenPath, access: 'write' as const }], mutated: true as const }),
+            };
           } catch (error) {
             return { ok: false, output: error instanceof Error ? error.message : String(error) };
           }

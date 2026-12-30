@@ -34,6 +34,7 @@ import {
   MINIMAL_CHILD_PATH,
   createHostExec,
   isRecord,
+  parseOutsideJson,
   sha256Hex,
   waitUntil,
   writeFileAtomically,
@@ -60,7 +61,17 @@ import {
 import type {
   AdvisorConsultRequest,
   AdvisorConsultResponse,
+  AppProofRecordView,
+  AppProofRequest,
+  AppProofResponse,
   CallTiming,
+  CodeGraphOracleViolationView,
+  WorkspaceAutoSkillView,
+  WorkspaceBranchNodeView,
+  WorkspaceChangedFileView,
+  WorkspaceChangesRequest,
+  WorkspaceChangesResponse,
+  WorkspaceFileStatus,
   CodeGraphRequest,
   CodeGraphResponse,
   CreateResponseBody,
@@ -118,6 +129,16 @@ import type { RunServiceDefaults } from './app.ts';
 import { ApiError, conflict, invalidRequest, notFound, serviceUnavailable } from './errors.ts';
 import type { RunNotifier } from './notifier.ts';
 import type { SuggestionGateway } from './suggestion-routes.ts';
+import {
+  APP_PROOF_DEFAULT_HEIGHT,
+  APP_PROOF_DEFAULT_WIDTH,
+  APP_PROOF_MAX_HISTORY,
+  buildProofRecord,
+  renderStandaloneProofHtml,
+  resolveAllowedProofUrl,
+  runHeadlessChromeAppProof,
+} from './app-proof.ts';
+import type { AppProofRunner } from './app-proof.ts';
 import { elapsedMsSince } from './timers.ts';
 import type { ServiceTimers } from './timers.ts';
 
@@ -160,6 +181,7 @@ export type WorkflowServiceOptions = {
   readonly execCommand?: ReturnType<typeof createHostExec>;
   readonly lspSymbolsOf?: (cwd: string, filePath: string, text: string, signal: AbortSignal) => Promise<readonly ExternalLspSymbol[]>;
   readonly sovereignVerifier?: SovereignDeclassifyVerifier;
+  readonly appProofRunner?: AppProofRunner;
 };
 
 export type WorkflowService = {
@@ -177,6 +199,8 @@ export type WorkflowService = {
   evolveOracles(request: OracleEvolveRequest, signal: AbortSignal): Promise<OracleEvolveResponse>;
   checkOracles(request: OracleCheckRequest, signal: AbortSignal): Promise<OracleCheckResponse>;
   mutateOracle(request: OracleMutateRequest, signal: AbortSignal): Promise<OracleMutateResponse>;
+  runAppProof(request: AppProofRequest, signal: AbortSignal): Promise<AppProofResponse>;
+  workspaceChanges(request: WorkspaceChangesRequest, signal: AbortSignal): Promise<WorkspaceChangesResponse>;
   inspectPostWriteBlastRadius(input: PostWriteBlastRadiusInput): Promise<string>;
   checkStopGateOracles(
     input: {
@@ -220,6 +244,7 @@ const CODE_GRAPH_LSP_ENRICH_CAP = 25;
 const CODE_GRAPH_WALK_FOLDER_LEVELS = 12;
 const WORKSPACE_FILE_CACHE_MAX = 8_000;
 const WORKSPACE_READ_BATCH_SIZE = 64;
+const WORKSPACE_CHANGES_DIFF_MAX_BYTES = 16_384;
 const CODE_GRAPH_SKIPPED_DIRS: ReadonlySet<string> = new Set([
   '.git',
   'node_modules',
@@ -430,6 +455,96 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
   const execHost = options.execCommand ?? createHostExec(options.env ?? { PATH: MINIMAL_CHILD_PATH });
   let fallbackSovereignVerifier: SovereignDeclassifyVerifier | undefined;
   const oracleWarmups = new Map<string, Promise<void>>();
+  const activeRecordsModel = (
+    root: string,
+    records: ReturnType<RuntimeStore['listActiveSessionRecords']>,
+  ): string | undefined => {
+    const match = records.find((r) => path.resolve(r.session.cwd) === path.resolve(root) && typeof r.session.model === 'string' && r.session.model !== '');
+    if (match !== undefined) return match.session.model;
+    const anyWithModel = records.find((r) => typeof r.session.model === 'string' && r.session.model !== '');
+    return anyWithModel?.session.model;
+  };
+
+  const proofHistory = new Map<string, AppProofRecordView[]>();
+  const priorStopGateViolationsByRunId = new Map<string, CodeGraphOracleViolationView[]>();
+  type ForkLineageRecord = {
+    readonly sessionId: string;
+    readonly parentSessionId: string | null;
+    readonly forkedAtTurn: number | null;
+    readonly kind: 'root' | 'fork' | 'undo';
+    readonly label: string;
+    readonly createdAt: string;
+  };
+  const readForkLineage = async (cwd: string): Promise<ForkLineageRecord[]> => {
+    const lineagePath = path.join(cwd, '.momonga', 'fork-lineage.json');
+    const raw = await files.readTextFile(lineagePath).catch(() => null);
+    if (raw === null) return [];
+    try {
+      const parsed = parseOutsideJson(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((item): item is ForkLineageRecord => isRecord(item) && typeof item['sessionId'] === 'string');
+    } catch {
+      return [];
+    }
+  };
+  const recordForkLineage = async (cwd: string, entries: readonly ForkLineageRecord[]): Promise<void> => {
+    const existing = await readForkLineage(cwd);
+    const byId = new Map<string, ForkLineageRecord>();
+    for (const item of existing) byId.set(item.sessionId, item);
+    for (const item of entries) byId.set(item.sessionId, item);
+    const ordered = [...byId.values()].slice(-200);
+    const lineagePath = path.join(cwd, '.momonga', 'fork-lineage.json');
+    await files.mkdir(path.dirname(lineagePath));
+    await writeFileAtomically(files, random, lineagePath, `${JSON.stringify(ordered, null, 2)}\n`, { mode: 0o644, lock });
+  };
+  const buildBranchTree = (records: readonly ForkLineageRecord[]): WorkspaceBranchNodeView[] => {
+    const byId = new Map<string, ForkLineageRecord>();
+    const children = new Map<string | null, ForkLineageRecord[]>();
+    for (const rec of records) byId.set(rec.sessionId, rec);
+    for (const rec of records) {
+      const parentKey = rec.parentSessionId !== null && byId.has(rec.parentSessionId) ? rec.parentSessionId : null;
+      const list = children.get(parentKey) ?? [];
+      list.push(rec);
+      children.set(parentKey, list);
+    }
+    const out: WorkspaceBranchNodeView[] = [];
+    const visited = new Set<string>();
+    const visit = (parentKey: string | null, depth: number): void => {
+      for (const node of children.get(parentKey) ?? []) {
+        if (visited.has(node.sessionId)) continue;
+        visited.add(node.sessionId);
+        out.push({
+          sessionId: node.sessionId,
+          parentSessionId: node.parentSessionId,
+          forkedAtTurn: node.forkedAtTurn,
+          kind: node.kind,
+          label: node.label,
+          createdAt: node.createdAt,
+          depth,
+        });
+        visit(node.sessionId, depth + 1);
+      }
+    };
+    visit(null, 0);
+    return out;
+  };
+  type RedoFileSnapshot = {
+    readonly absPath: string;
+    readonly rel: string;
+    readonly preUndoBytes: Uint8Array;
+    readonly postUndoSha256: string | null;
+  };
+  type RedoSnapshot = {
+    readonly scope: SessionUndoRequest['scope'] extends infer _ ? 'messages' | 'files' | 'both' : never;
+    readonly turns: number;
+    readonly targetRunIds: string[];
+    readonly preservedRunsCount: number;
+    readonly sourceSessionId: string;
+    readonly rewoundSessionId: string | null;
+    readonly files: RedoFileSnapshot[];
+  };
+  const redoStackByCwd = new Map<string, RedoSnapshot[]>();
+  const REDO_STACK_MAX = 20;
   const workspaceFileCache = new Map<
     string,
     { readonly mtimeMs: number; readonly size: number; readonly sha256: string; readonly content: string }
@@ -515,8 +630,9 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     stepsByFile: ReadonlyMap<string, readonly MutatedFileStep[]>,
     dryRun: boolean,
     signal: AbortSignal,
-  ): Promise<UndoRevertedFile[]> => {
+  ): Promise<{ results: UndoRevertedFile[]; redoFiles: RedoFileSnapshot[] }> => {
     const results: UndoRevertedFile[] = [];
+    const redoFiles: RedoFileSnapshot[] = [];
     for (const [filePath, steps] of stepsByFile) {
       if (!isPathWithin(cwd, filePath)) continue;
       const rel = path.relative(cwd, filePath);
@@ -538,6 +654,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       if (firstStep.createdFile && !existsInHead) {
         if (!dryRun) {
           await files.rm(filePath).catch(() => undefined);
+          redoFiles.push({ absPath: filePath, rel, preUndoBytes: diskBytes, postUndoSha256: null });
         }
         results.push({ path: rel, action: 'removed' });
         continue;
@@ -560,6 +677,12 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       if (allHunksReversible && restoredText !== undefined) {
         if (!dryRun) {
           await writeFileAtomically(files, random, filePath, restoredText, { mode: 0o644, lock });
+          redoFiles.push({
+            absPath: filePath,
+            rel,
+            preUndoBytes: diskBytes,
+            postUndoSha256: sha256Hex(Buffer.from(restoredText, 'utf8')),
+          });
         }
         results.push({ path: rel, action: 'restored' });
         continue;
@@ -570,6 +693,12 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         if (gitShow !== undefined && gitShow.exitCode === 0) {
           if (!dryRun) {
             await writeFileAtomically(files, random, filePath, gitShow.stdout, { mode: 0o644, lock });
+            redoFiles.push({
+              absPath: filePath,
+              rel,
+              preUndoBytes: diskBytes,
+              postUndoSha256: sha256Hex(Buffer.from(gitShow.stdout, 'utf8')),
+            });
           }
           results.push({ path: rel, action: 'restored', reason: 'restored from git HEAD' });
           continue;
@@ -578,7 +707,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
 
       results.push({ path: rel, action: 'skipped', reason: 'no reversible diff hunk or git HEAD baseline' });
     }
-    return results;
+    return { results, redoFiles };
   };
 
   const revertMutatedFilesOfRuns = async (
@@ -587,7 +716,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     dryRun: boolean,
     signal: AbortSignal,
     afterSeq = 0,
-  ): Promise<UndoRevertedFile[]> => {
+  ): Promise<{ results: UndoRevertedFile[]; redoFiles: RedoFileSnapshot[] }> => {
     const stepsByFile = collectMutatedSteps(targetRuns, afterSeq);
     return revertMutatedSteps(cwd, stepsByFile, dryRun, signal);
   };
@@ -597,9 +726,67 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     if (store.userShell.runActive(session.id)) {
       throw conflict('run_active', 'A run of this session is active; wait for it to finish or cancel it before undoing.');
     }
+    const dryRun = request.dryRun === true;
+    if (request.redo === true) {
+      const stack = redoStackByCwd.get(session.cwd) ?? [];
+      const snapshot = dryRun ? stack.at(-1) : stack.pop();
+      if (snapshot === undefined) {
+        return {
+          dryRun,
+          scope: request.scope ?? 'both',
+          turns: 0,
+          targetRunIds: [],
+          preservedRunsCount: 0,
+          revertedFiles: [],
+          newSessionId: null,
+          summary: 'Nothing to redo in this folder.',
+        };
+      }
+      const restoredFiles: UndoRevertedFile[] = [];
+      if (snapshot.scope === 'files' || snapshot.scope === 'both') {
+        for (const entry of snapshot.files) {
+          if (!isPathWithin(session.cwd, entry.absPath)) continue;
+          const diskBytes = await files.readFile(entry.absPath).catch(() => undefined);
+          if (entry.postUndoSha256 === null) {
+            if (diskBytes !== undefined) {
+              restoredFiles.push({ path: entry.rel, action: 'skipped', reason: 'file was recreated after undo' });
+              continue;
+            }
+          } else if (diskBytes === undefined || sha256Hex(diskBytes) !== entry.postUndoSha256) {
+            restoredFiles.push({ path: entry.rel, action: 'skipped', reason: 'modified after undo' });
+            continue;
+          }
+          if (!dryRun) {
+            await files.mkdir(path.dirname(entry.absPath));
+            await writeFileAtomically(files, random, entry.absPath, Buffer.from(entry.preUndoBytes).toString('utf8'), { mode: 0o644, lock });
+          }
+          restoredFiles.push({ path: entry.rel, action: 'restored' });
+        }
+      }
+      const redoSessionId =
+        snapshot.scope === 'messages' || snapshot.scope === 'both' ? snapshot.sourceSessionId : null;
+      const restoredCount = restoredFiles.filter((f) => f.action === 'restored').length;
+      const skippedCount = restoredFiles.filter((f) => f.action === 'skipped').length;
+      return {
+        dryRun,
+        scope: snapshot.scope,
+        turns: snapshot.turns,
+        targetRunIds: snapshot.targetRunIds,
+        preservedRunsCount: snapshot.preservedRunsCount,
+        revertedFiles: restoredFiles,
+        newSessionId: dryRun ? null : redoSessionId,
+        summary: [
+          `${dryRun ? '[dry-run] Would redo' : 'Redid'} ${snapshot.turns} turn(s) (scope=${snapshot.scope}).`,
+          ...(snapshot.scope === 'messages'
+            ? []
+            : [`Workspace files: ${restoredCount} restored${skippedCount > 0 ? `, ${skippedCount} skipped` : ''}.`]),
+          ...(dryRun || redoSessionId === null ? [] : [`Restored session: ${redoSessionId}.`]),
+        ].join(' '),
+      };
+    }
+
     const turns = request.turns ?? 1;
     const scope = request.scope ?? 'both';
-    const dryRun = request.dryRun === true;
     const allRuns = store.listRuns(session.id).filter((run) => readCompactPin(run.pins) === undefined);
     if (allRuns.length === 0) {
       return {
@@ -616,10 +803,59 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     const cutIndex = Math.max(0, allRuns.length - turns);
     const preservedRuns = allRuns.slice(0, cutIndex);
     const targetRuns = allRuns.slice(cutIndex);
-    const revertedFiles =
+    const revertDirtyTrackedFiles = async (
+      cwd: string,
+      dryRun: boolean,
+      sig: AbortSignal,
+    ): Promise<{ results: UndoRevertedFile[]; redoFiles: RedoFileSnapshot[] }> => {
+      const results: UndoRevertedFile[] = [];
+      const redoFiles: RedoFileSnapshot[] = [];
+      const statusRes = await execHost('git', ['-C', cwd, 'status', '--porcelain=v1'], { signal: sig }).catch(() => undefined);
+      if (statusRes === undefined || statusRes.exitCode !== 0 || statusRes.stdout.trim() === '') {
+        return { results, redoFiles };
+      }
+      for (const rawLine of statusRes.stdout.split('\n')) {
+        if (rawLine.length < 4) continue;
+        const xy = rawLine.slice(0, 2);
+        if (xy === '??') continue;
+        const rel = rawLine.slice(3).trim().split(' -> ').at(-1) ?? '';
+        if (rel === '' || rel.startsWith('.momonga/')) continue;
+        const absPath = path.resolve(cwd, rel);
+        if (!isPathWithin(cwd, absPath)) continue;
+        const gitShow = await execHost('git', ['-C', cwd, 'show', `HEAD:${rel.split(path.sep).join('/')}`], { signal: sig }).catch(() => undefined);
+        if (gitShow === undefined || gitShow.exitCode !== 0) continue;
+        const diskBytes = await files.readFile(absPath).catch(() => undefined);
+        if (!dryRun) {
+          await writeFileAtomically(files, random, absPath, gitShow.stdout, { mode: 0o644, lock });
+          if (diskBytes !== undefined) {
+            redoFiles.push({
+              absPath,
+              rel,
+              preUndoBytes: diskBytes,
+              postUndoSha256: sha256Hex(Buffer.from(gitShow.stdout, 'utf8')),
+            });
+          }
+        }
+        results.push({ path: rel, action: 'restored', reason: 'restored Bash-modified tracked file from git HEAD' });
+      }
+      return { results, redoFiles };
+    };
+
+    const runHadBashCall = (runs: readonly Run[]): boolean =>
+      runs.some((run) =>
+        store
+          .readRunEvents(run.id, 0, 2000)
+          .some((ev) => (ev.type === 'tool.call' && ev.name === 'Bash') || (ev.type === 'tool.completed' && 'output' in ev && false)),
+      );
+
+    let revertedOutcome =
       scope === 'files' || scope === 'both'
         ? await revertMutatedFilesOfRuns(session.cwd, targetRuns, dryRun, signal)
-        : [];
+        : { results: [] as UndoRevertedFile[], redoFiles: [] as RedoFileSnapshot[] };
+    if ((scope === 'files' || scope === 'both') && revertedOutcome.results.length === 0 && runHadBashCall(targetRuns)) {
+      revertedOutcome = await revertDirtyTrackedFiles(session.cwd, dryRun, signal);
+    }
+    const revertedFiles = revertedOutcome.results;
 
     let newSessionId: string | null = null;
     if (!dryRun && (scope === 'messages' || scope === 'both')) {
@@ -634,6 +870,42 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         store.sessionFacts.addPendingContext(rewound.id, { event: 'SessionStart', text: carried });
       }
       newSessionId = rewound.id;
+    }
+
+    if (!dryRun && (revertedOutcome.redoFiles.length > 0 || newSessionId !== null)) {
+      const existingStack = redoStackByCwd.get(session.cwd) ?? [];
+      existingStack.push({
+        scope,
+        turns: targetRuns.length,
+        targetRunIds: targetRuns.map((r) => r.id),
+        preservedRunsCount: preservedRuns.length,
+        sourceSessionId: session.id,
+        rewoundSessionId: newSessionId,
+        files: revertedOutcome.redoFiles,
+      });
+      if (existingStack.length > REDO_STACK_MAX) existingStack.shift();
+      redoStackByCwd.set(session.cwd, existingStack);
+    }
+    if (!dryRun && newSessionId !== null) {
+      const nowIso = new Date(clock.now()).toISOString();
+      await recordForkLineage(session.cwd, [
+        {
+          sessionId: session.id,
+          parentSessionId: null,
+          forkedAtTurn: null,
+          kind: 'root',
+          label: session.name ?? session.id,
+          createdAt: nowIso,
+        },
+        {
+          sessionId: newSessionId,
+          parentSessionId: session.id,
+          forkedAtTurn: preservedRuns.length,
+          kind: 'undo',
+          label: `undo-${preservedRuns.length}t`,
+          createdAt: nowIso,
+        },
+      ]).catch(() => undefined);
     }
 
     const restoredCount = revertedFiles.filter((f) => f.action === 'restored' || f.action === 'removed').length;
@@ -693,9 +965,52 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         store.sessionFacts.addPendingContext(forked.id, { event: 'SessionStart', text: carried });
       }
       forkedSessionId = forked.id;
+      const nowIso = new Date(clock.now()).toISOString();
+      await recordForkLineage(session.cwd, [
+        {
+          sessionId: session.id,
+          parentSessionId: null,
+          forkedAtTurn: null,
+          kind: 'root',
+          label: session.name ?? session.id,
+          createdAt: nowIso,
+        },
+        {
+          sessionId: forked.id,
+          parentSessionId: session.id,
+          forkedAtTurn: keptRuns.length,
+          kind: 'fork',
+          label: forkName.slice(0, 80),
+          createdAt: nowIso,
+        },
+      ]).catch(() => undefined);
     }
 
-    const summary = `${dryRun ? '[dry-run] Fork preview' : `Created forked session ${forkedSessionId}`}: kept ${keptRuns.length} turn(s), dropped ${droppedRuns.length} turn(s)${branchSummary !== null ? ' (with branch summary)' : ''}.`;
+    let revertedFiles: UndoRevertedFile[] | undefined;
+    if (request.restoreFiles === true && droppedRuns.length > 0) {
+      const revertedOutcome = await revertMutatedFilesOfRuns(session.cwd, droppedRuns, dryRun, signal);
+      revertedFiles = revertedOutcome.results;
+      if (!dryRun && revertedOutcome.redoFiles.length > 0) {
+        const existingStack = redoStackByCwd.get(session.cwd) ?? [];
+        existingStack.push({
+          scope: 'files',
+          turns: droppedRuns.length,
+          targetRunIds: droppedRuns.map((r) => r.id),
+          preservedRunsCount: keptRuns.length,
+          sourceSessionId: session.id,
+          rewoundSessionId: forkedSessionId,
+          files: revertedOutcome.redoFiles,
+        });
+        if (existingStack.length > REDO_STACK_MAX) existingStack.shift();
+        redoStackByCwd.set(session.cwd, existingStack);
+      }
+    }
+
+    const revertedNote =
+      revertedFiles !== undefined && revertedFiles.length > 0
+        ? `, reverted ${revertedFiles.filter((f) => f.action === 'restored' || f.action === 'removed').length} file(s)`
+        : '';
+    const summary = `${dryRun ? '[dry-run] Fork preview' : `Created forked session ${forkedSessionId}`}: kept ${keptRuns.length} turn(s), dropped ${droppedRuns.length} turn(s)${branchSummary !== null ? ' (with branch summary)' : ''}${revertedNote}.`;
     return {
       dryRun,
       sourceSessionId: session.id,
@@ -703,6 +1018,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       keptRunsCount: keptRuns.length,
       droppedRunsCount: droppedRuns.length,
       branchSummary,
+      ...(revertedFiles === undefined ? {} : { revertedFiles }),
       summary,
     };
   };
@@ -779,6 +1095,17 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       const activeSessionIds = activeRecords
         .filter((rec) => path.resolve(rec.session.cwd) === path.resolve(wt.path))
         .map((rec) => rec.session.id);
+      let activeRunStatus: string | null = null;
+      if (typeof store.listRuns === 'function') {
+        for (const sid of activeSessionIds) {
+          const runs = store.listRuns(sid);
+          const latestRun = runs[runs.length - 1];
+          if (latestRun !== undefined) {
+            activeRunStatus = latestRun.status;
+            if (latestRun.status === 'RUNNING' || latestRun.status === 'QUEUED') break;
+          }
+        }
+      }
       const pr = wt.branch !== null ? (prByBranch.get(wt.branch) ?? null) : null;
       entries.push({
         path: wt.path,
@@ -789,6 +1116,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         dirty,
         managed: isPathWithin(managedRoot, wt.path) && path.resolve(wt.path) !== path.resolve(managedRoot),
         activeSessionIds,
+        activeRunStatus,
         ...(includePullRequests ? { pr } : {}),
       });
     }
@@ -806,6 +1134,78 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         root,
         worktrees,
         summary: `${worktrees.length} worktree(s) in ${root}.`,
+      };
+    }
+
+    if (request.action === 'run') {
+      const rawName = (request.name ?? '').trim();
+      const prompt = (request.prompt ?? '').trim();
+      if (rawName === '' || !/^[A-Za-z0-9._/-]+$/.test(rawName) || rawName.includes('..') || rawName.startsWith('-')) {
+        throw invalidRequest('Invalid worktree lane name for run.', 'name');
+      }
+      if (prompt === '') {
+        throw invalidRequest('prompt is required for worktree action run.', 'prompt');
+      }
+      const slug = rawName.replace(/\//g, '-');
+      const targetDir = path.join(root, '.momonga', 'worktrees', slug);
+      const branchName = rawName.includes('/') ? rawName : `momonga/${rawName}`;
+      const existingEntries = await listWorktreeEntries(root, false, signal);
+      const existingLane = existingEntries.find((wt) => path.resolve(wt.path) === path.resolve(targetDir) || wt.branch === branchName);
+      if (existingLane === undefined) {
+        await files.mkdir(path.dirname(targetDir));
+        const baseRef = request.baseRef?.trim() || 'HEAD';
+        const checkBranch = await execHost('git', ['-C', root, 'show-ref', '--verify', '--quiet', `refs/heads/${branchName}`], { signal });
+        const addArgs =
+          checkBranch.exitCode === 0
+            ? ['-C', root, 'worktree', 'add', targetDir, branchName]
+            : ['-C', root, 'worktree', 'add', '-b', branchName, targetDir, baseRef];
+        const addRes = await execHost('git', addArgs, { signal });
+        if (addRes.exitCode !== 0) {
+          throw invalidRequest(`git worktree add failed: ${addRes.stderr.trim() || addRes.stdout.trim()}`, 'name');
+        }
+      }
+      const lanePath = existingLane?.path ?? targetDir;
+      let laneSessionId: string | undefined;
+      let laneRunId: string | undefined;
+      const existingModel =
+        activeRecordsModel(root, store.listActiveSessionRecords(notifier.watchedSessionIds())) ??
+        'default';
+      if (typeof store.createSession === 'function') {
+        const laneSession = store.createSession({
+          cwd: lanePath,
+          env: {},
+          permissionMode: 'acceptEdits',
+          model: existingModel,
+          name: `lane:${rawName}`.slice(0, 80),
+          bypassAllowed: false,
+          additionalDirectories: [],
+          mcpServers: {},
+        });
+        laneSessionId = laneSession.id;
+        if (typeof store.createRunAndEnqueue === 'function') {
+          const enqueued = await store.createRunAndEnqueue(laneSession.id, {
+            input: prompt,
+            timeoutMs: options.defaults.runTimeoutMs,
+            limits: options.defaults.limits,
+            pins: {},
+            history: 'inherit',
+          });
+          if (enqueued.kind === 'created') {
+            laneRunId = enqueued.run.id;
+          }
+        } else if (store.sessionFacts !== undefined) {
+          store.sessionFacts.addPendingContext(laneSession.id, { event: 'SessionStart', text: prompt });
+        }
+      }
+      const worktrees = await listWorktreeEntries(root, includePr, signal);
+      return {
+        action: 'run',
+        root,
+        createdPath: lanePath,
+        ...(laneSessionId === undefined ? {} : { laneSessionId }),
+        ...(laneRunId === undefined ? {} : { laneRunId }),
+        worktrees,
+        summary: `Dispatched parallel lane ${branchName}${laneRunId === undefined ? '' : ` (run ${laneRunId})`} at ${lanePath}.`,
       };
     }
 
@@ -868,6 +1268,156 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         removedPath: matched.path,
         worktrees,
         summary: `Removed worktree ${matched.path}.`,
+      };
+    }
+
+    if (request.action === 'compare') {
+      const worktrees = await listWorktreeEntries(root, includePr, signal);
+      const enriched: WorktreeEntryView[] = [];
+      for (const wt of worktrees) {
+        if (wt.bare) {
+          enriched.push(wt);
+          continue;
+        }
+        const statusRes = await execHost('git', ['-C', wt.path, 'status', '--porcelain=v1'], { signal }).catch(() => undefined);
+        const changedPaths =
+          statusRes !== undefined && statusRes.exitCode === 0 && statusRes.stdout.trim() !== ''
+            ? statusRes.stdout
+                .split('\n')
+                .filter((line) => line.length >= 4)
+                .map((line) => {
+                  const rawPath = line.slice(3).trim();
+                  const arrowIdx = rawPath.indexOf(' -> ');
+                  return normalizeGraphPath(arrowIdx >= 0 ? rawPath.slice(arrowIdx + 4) : rawPath);
+                })
+                .filter((p) => p !== '' && !p.startsWith('.momonga/'))
+            : [];
+        const isRoot = path.resolve(wt.path) === path.resolve(root);
+        const diffTargetArgs =
+          !isRoot && wt.branch !== null
+            ? ['-C', root, 'diff', '--unified=2', `HEAD...${wt.branch}`]
+            : ['-C', wt.path, 'diff', '--unified=2', 'HEAD'];
+        const diffRes = await execHost('git', diffTargetArgs, { signal }).catch(() => undefined);
+        const rawDiff = diffRes !== undefined && diffRes.exitCode === 0 ? diffRes.stdout : '';
+        const { addedLines, removedLines } = countDiffStats(rawDiff);
+        const wtFilesRes = !isRoot && wt.branch !== null
+          ? await execHost('git', ['-C', root, 'diff', '--name-only', `HEAD...${wt.branch}`], { signal }).catch(() => undefined)
+          : undefined;
+        const branchPaths =
+          wtFilesRes !== undefined && wtFilesRes.exitCode === 0 && wtFilesRes.stdout.trim() !== ''
+            ? wtFilesRes.stdout
+                .split('\n')
+                .map((p) => p.trim())
+                .filter((p) => p !== '')
+                .map((p) => normalizeGraphPath(p))
+                .filter((p) => p !== '' && p !== '.' && !p.startsWith('.momonga/'))
+            : [];
+        const uniqueChanged = [...new Set([...changedPaths, ...branchPaths])];
+        let referencingCallersCount = 0;
+        if (uniqueChanged.length > 0) {
+          const laneFiles = await collectWorkspaceSourceMap(wt.path, ORACLE_WORKSPACE_MAX_FILES, signal).catch(() => ({} as Record<string, string>));
+          const baselineRoot = !isRoot && wt.branch !== null ? root : wt.path;
+          const callers = new Set<string>();
+          for (const relPath of uniqueChanged.slice(0, 12)) {
+            if (detectCodeGraphLanguage(relPath) === undefined) continue;
+            const postContent = laneFiles[relPath] ?? null;
+            if (postContent === null) continue;
+            const showRes = await execHost('git', ['-C', baselineRoot, 'show', `HEAD:${relPath}`], { signal }).catch(() => undefined);
+            const preContent = showRes !== undefined && showRes.exitCode === 0 ? showRes.stdout : null;
+            const br = await inspectSingleFileBlastRadius({
+              relPath,
+              preContent,
+              postContent,
+              loadWorkspaceAndRules: async () => ({ workspaceFiles: laneFiles, activeRules: [] }),
+            }).catch(() => null);
+            for (const c of br?.referencingCallers ?? []) callers.add(c);
+          }
+          referencingCallersCount = callers.size;
+        }
+        const wtProof = proofsFor(wt.path)[0];
+        enriched.push({
+          ...wt,
+          changedFilesCount: uniqueChanged.length,
+          addedLines,
+          removedLines,
+          referencingCallersCount,
+          proofPassed: wtProof === undefined ? null : wtProof.passed,
+          proofSummary: wtProof === undefined ? null : wtProof.summary,
+          diffPreview: truncateDiff(rawDiff).slice(0, 4000),
+        });
+      }
+      return {
+        action: 'compare',
+        root,
+        worktrees: enriched,
+        summary: `Compared ${enriched.length} worktree lane(s) in ${root}.`,
+      };
+    }
+
+    if (request.action === 'apply') {
+      const rawTarget = (request.path ?? request.name ?? '').trim();
+      if (rawTarget === '') throw invalidRequest('Worktree path, slug, or branch is required for apply.', 'path');
+      const existingEntries = await listWorktreeEntries(root, false, signal);
+      const candidateManaged = path.join(root, '.momonga', 'worktrees', rawTarget);
+      const matched =
+        existingEntries.find((wt) => path.resolve(wt.path) === path.resolve(cwd, rawTarget)) ??
+        existingEntries.find((wt) => path.resolve(wt.path) === path.resolve(candidateManaged)) ??
+        existingEntries.find((wt) => wt.branch === rawTarget || wt.branch === `momonga/${rawTarget}`);
+      if (matched === undefined || matched.branch === null) {
+        throw notFound(`Worktree branch matching ${JSON.stringify(rawTarget)} was not found.`);
+      }
+      if (path.resolve(matched.path) === path.resolve(root)) {
+        throw invalidRequest('Refusing to apply the primary repository worktree onto itself.', 'path');
+      }
+      const dryRun = request.dryRun === true;
+      const mergeTree = await execHost('git', ['-C', root, 'merge-tree', '--write-tree', '--name-only', 'HEAD', matched.branch], { signal }).catch(() => undefined);
+      if (mergeTree !== undefined && mergeTree.exitCode !== 0) {
+        const conflictedFiles = mergeTree.stdout
+          .split('\n')
+          .slice(1)
+          .map((line) => line.trim())
+          .filter((line) => line !== '' && !line.startsWith('Auto-merging ') && !line.startsWith('CONFLICT'));
+        if (dryRun) {
+          return {
+            action: 'apply',
+            root,
+            dryRun: true,
+            appliedBranch: matched.branch,
+            conflictedFiles,
+            worktrees: existingEntries,
+            summary: `[dry-run] Merging ${matched.branch} would conflict on ${conflictedFiles.length} file(s).`,
+          };
+        }
+        throw new ApiError({ status: 409, type: 'conflict', code: 'worktree_conflict', message: `Cannot apply ${matched.branch}: merge conflict on ${conflictedFiles.join(', ') || 'working files'}.` });
+      }
+      if (dryRun) {
+        return {
+          action: 'apply',
+          root,
+          dryRun: true,
+          appliedBranch: matched.branch,
+          conflictedFiles: [],
+          worktrees: existingEntries,
+          summary: `[dry-run] Branch ${matched.branch} merges cleanly into HEAD.`,
+        };
+      }
+      const rootStatus = await execHost('git', ['-C', root, 'status', '--porcelain'], { signal });
+      if (rootStatus.exitCode === 0 && rootStatus.stdout.trim() !== '') {
+        throw new ApiError({ status: 409, type: 'conflict', code: 'root_dirty', message: 'Primary worktree has uncommitted changes; commit or undo before applying a lane branch.' });
+      }
+      const mergeRes = await execHost('git', ['-C', root, 'merge', '--no-edit', matched.branch], { signal });
+      if (mergeRes.exitCode !== 0) {
+        await execHost('git', ['-C', root, 'merge', '--abort'], { signal }).catch(() => undefined);
+        throw new ApiError({ status: 409, type: 'conflict', code: 'worktree_conflict', message: `Merge of ${matched.branch} failed and was aborted: ${mergeRes.stderr.trim() || mergeRes.stdout.trim()}` });
+      }
+      const updated = await listWorktreeEntries(root, includePr, signal);
+      return {
+        action: 'apply',
+        root,
+        appliedBranch: matched.branch,
+        conflictedFiles: [],
+        worktrees: updated,
+        summary: `Applied branch ${matched.branch} cleanly into ${root}.`,
       };
     }
 
@@ -2427,10 +2977,37 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     return warmup;
   };
 
+  const matchingAutoSkillGuards = async (
+    cwd: string,
+    needles: readonly string[],
+  ): Promise<WorkspaceAutoSkillView[]> => {
+    const cleanNeedles = needles.filter((n) => n !== '');
+    if (cleanNeedles.length === 0) return [];
+    const autoSkills = await listAutoSkills(cwd).catch(() => [] as WorkspaceAutoSkillView[]);
+    const matched: WorkspaceAutoSkillView[] = [];
+    for (const skill of autoSkills) {
+      const absSkill = path.resolve(cwd, skill.path);
+      const body = await files.readTextFile(absSkill).catch(() => '');
+      if (cleanNeedles.some((needle) => body.includes(needle))) {
+        matched.push(skill);
+      }
+    }
+    return matched.slice(0, 3);
+  };
+
   const inspectPostWriteBlastRadius: WorkflowService['inspectPostWriteBlastRadius'] = async (input) => {
     if (!isPathWithin(input.cwd, input.filePath)) return '';
     const relPath = normalizeGraphPath(path.relative(input.cwd, input.filePath));
-    if (relPath === '' || detectCodeGraphLanguage(relPath) === undefined) return '';
+    if (relPath === '') return '';
+
+    const formatStandaloneGuards = (skills: readonly WorkspaceAutoSkillView[]): string => {
+      if (skills.length === 0) return '';
+      return `\n\nAuto-skill guards:\n${skills.map((s) => `- Auto-skill guard (${s.name}): ${s.triggerSummary}`).join('\n')}`;
+    };
+
+    if (detectCodeGraphLanguage(relPath) === undefined) {
+      return formatStandaloneGuards(await matchingAutoSkillGuards(input.cwd, [relPath]));
+    }
 
     return withTimeoutSignal(input.signal, POST_WRITE_BLAST_RADIUS_BOUND_MS, async (boundedSignal) => {
       let loadedWorkspace: Record<string, string> | undefined;
@@ -2451,7 +3028,9 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         },
       }).catch(() => null);
 
-      if (report === null) return '';
+      if (report === null) {
+        return formatStandaloneGuards(await matchingAutoSkillGuards(input.cwd, [relPath]));
+      }
 
       const currentFiles = loadedWorkspace === undefined ? {} : { ...loadedWorkspace, [report.relPath]: input.postContent };
       const lspErrors = await collectLspErrorsForPaths(
@@ -2482,6 +3061,10 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       }
       for (const errLine of lspErrors) {
         sections.push(`- [LSP error] ${errLine}`);
+      }
+      const relevantSkills = await matchingAutoSkillGuards(input.cwd, [report.relPath, ...report.referencingCallers.slice(0, 6)]);
+      for (const skill of relevantSkills) {
+        sections.push(`- Auto-skill guard (${skill.name}): ${skill.triggerSummary}`);
       }
       return sections.join('\n');
     });
@@ -2617,6 +3200,41 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     }
 
     if (violations.length === 0) {
+      const priorViolations = priorStopGateViolationsByRunId.get(input.runId);
+      if (priorViolations !== undefined && priorViolations.length > 0) {
+        priorStopGateViolationsByRunId.delete(input.runId);
+        const firstRule = priorViolations[0]!.ruleId;
+        const skillName = slugifySkillName(`gate-${firstRule}`);
+        const relSkillPath = `.momonga/skills/${skillName}/SKILL.md`;
+        const absSkillPath = path.resolve(cwd, relSkillPath);
+        if (isPathWithin(cwd, absSkillPath)) {
+          const affected = [...new Set(priorViolations.flatMap((v) => v.affectedPaths))];
+          const trigger = (priorViolations[0]!.message.split('\n')[0] ?? firstRule).slice(0, 140);
+          const desc = `Auto-learned Stage-1 gate guard for ${firstRule}: ${trigger}`.replace(/["\r\n]/g, ' ').slice(0, 140);
+          const content = [
+            '---',
+            `name: ${skillName}`,
+            `description: "${desc}"`,
+            '---',
+            '',
+            `# ${skillName}`,
+            '',
+            'Automatically crystallized by MomongaCode after recovering from a Stage-1 stop-gate failure.',
+            '',
+            '## Trigger',
+            trigger,
+            '',
+            '## Impacted Files',
+            ...(affected.length > 0 ? affected.map((p) => `- File: \`${p}\``) : ['- None recorded']),
+            '',
+            '## Required Verification',
+            '- Verify contracts, types, and impacted tests before finishing.',
+            '',
+          ].join('\n');
+          await files.mkdir(path.dirname(absSkillPath));
+          await writeFileAtomically(files, random, absSkillPath, content, { mode: 0o644, lock }).catch(() => undefined);
+        }
+      }
       return {
         kind: 'passed',
         activeRulesCount: effectiveRules.length,
@@ -2624,10 +3242,378 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       };
     }
 
+    priorStopGateViolationsByRunId.set(input.runId, [...violations]);
     if (input.priorRejections < input.maxRetries) {
       return { kind: 'rejected', violations, attempt, maxAttempts };
     }
     return { kind: 'exhausted', violations, attempt, maxAttempts };
+  };
+
+  const proofsFor = (cwd: string): AppProofRecordView[] => [...(proofHistory.get(cwd) ?? [])];
+
+  const recordProof = (cwd: string, proof: AppProofRecordView): void => {
+    const existing = proofHistory.get(cwd) ?? [];
+    proofHistory.set(cwd, [proof, ...existing.filter((item) => item.id !== proof.id)].slice(0, APP_PROOF_MAX_HISTORY));
+  };
+
+  const slugifySkillName = (raw: string): string => {
+    const base = raw
+      .toLowerCase()
+      .replace(/^file:\/\//, '')
+      .replace(/^https?:\/\//, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32);
+    return `auto-${base || 'proof-fix'}`;
+  };
+
+  const parseAutoSkillMetadata = (relPath: string, text: string): WorkspaceAutoSkillView | undefined => {
+    const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+    const fm = fmMatch?.[1] ?? '';
+    const nameMatch = /^name:\s*(.+)$/m.exec(fm);
+    const descMatch = /^description:\s*(.+)$/m.exec(fm);
+    const name = (nameMatch?.[1] ?? path.basename(path.dirname(relPath))).trim().replace(/^["']|["']$/g, '');
+    const description = (descMatch?.[1] ?? 'Auto-crystallized failure-to-fix verification skill').trim().replace(/^["']|["']$/g, '');
+    const triggerMatch = /^## Trigger\r?\n([^\r\n]+)/m.exec(text);
+    const triggerSummary = (triggerMatch?.[1] ?? description).trim().slice(0, 160);
+    if (name === '') return undefined;
+    return { name, description, path: relPath, triggerSummary };
+  };
+
+  const listAutoSkills = async (cwd: string): Promise<WorkspaceAutoSkillView[]> => {
+    const skillsDir = path.join(cwd, '.momonga', 'skills');
+    const entries = await files.readdir(skillsDir).catch(() => [] as string[]);
+    const results: WorkspaceAutoSkillView[] = [];
+    for (const entry of entries.sort()) {
+      if (!entry.startsWith('auto-')) continue;
+      const skillFile = path.join(skillsDir, entry, 'SKILL.md');
+      const text = await files.readTextFile(skillFile).catch(() => null);
+      if (text === null) continue;
+      const relPath = normalizeGraphPath(path.relative(cwd, skillFile));
+      const parsed = parseAutoSkillMetadata(relPath, text);
+      if (parsed !== undefined) results.push(parsed);
+    }
+    return results;
+  };
+
+  const crystallizeAutoSkill = async (input: {
+    readonly cwd: string;
+    readonly failedProof: AppProofRecordView;
+    readonly passedProof: AppProofRecordView;
+    readonly changedFiles: readonly WorkspaceChangedFileView[];
+  }): Promise<{ name: string; relPath: string } | undefined> => {
+    const slugSource = input.passedProof.label || input.passedProof.subjectUrl;
+    const skillName = slugifySkillName(slugSource);
+    const relPath = `.momonga/skills/${skillName}/SKILL.md`;
+    const absPath = path.resolve(input.cwd, relPath);
+    if (!isPathWithin(input.cwd, absPath)) return undefined;
+    const causes = [
+      ...input.failedProof.pageErrors.map((e) => `page error: ${e}`),
+      ...input.failedProof.consoleErrors.map((e) => `console error: ${e}`),
+      ...input.failedProof.networkFailures.map((e) => `network failure: ${e}`),
+      ...input.failedProof.assertions.filter((a) => !a.passed).map((a) => `assertion failed: ${a.text}`),
+    ];
+    const triggerLine = causes[0] ?? 'Runtime failure caught by AppProof';
+    const touchedFiles = input.changedFiles.map((f) => f.path);
+    const callerList = [...new Set(input.changedFiles.flatMap((f) => f.blastRadius?.referencingCallers ?? []))];
+    const description = `Auto-learned fix pattern for ${input.passedProof.label}: prevents ${triggerLine}`.replace(/["\r\n]/g, ' ').slice(0, 140);
+    const lines = [
+      '---',
+      `name: ${skillName}`,
+      `description: "${description}"`,
+      '---',
+      '',
+      `# ${skillName}`,
+      '',
+      'Automatically crystallized by MomongaCode after a verified AppProof failure-to-fix recovery.',
+      '',
+      '## Trigger',
+      triggerLine,
+      '',
+      '## Root Causes Caught',
+      ...(causes.length > 0 ? causes.map((c) => `- ${c}`) : ['- Runtime check failed prior to fix']),
+      '',
+      '## Impacted Files and Callers',
+      ...(touchedFiles.length > 0 ? touchedFiles.map((f) => `- File: \`${f}\``) : ['- None recorded against git HEAD']),
+      ...(callerList.length > 0 ? [`- Blast radius callers: ${callerList.map((c) => `\`${c}\``).join(', ')}`] : []),
+      '',
+      '## Required Verification',
+      `- Re-run \`AppProof\` against \`${input.passedProof.subjectUrl}\` and confirm 0 page errors, 0 console errors, and all assertions pass.`,
+      '',
+    ];
+    await files.mkdir(path.dirname(absPath));
+    await writeFileAtomically(files, random, absPath, lines.join('\n'), { mode: 0o644, lock });
+    return { name: skillName, relPath };
+  };
+
+  const countDiffStats = (diffText: string): { addedLines: number; removedLines: number } => {
+    let addedLines = 0;
+    let removedLines = 0;
+    for (const line of diffText.split('\n')) {
+      if (line.startsWith('+++') || line.startsWith('---')) continue;
+      if (line.startsWith('+')) addedLines += 1;
+      else if (line.startsWith('-')) removedLines += 1;
+    }
+    return { addedLines, removedLines };
+  };
+
+  const truncateDiff = (raw: string): string =>
+    Buffer.byteLength(raw, 'utf8') <= WORKSPACE_CHANGES_DIFF_MAX_BYTES
+      ? raw
+      : `${raw.slice(0, WORKSPACE_CHANGES_DIFF_MAX_BYTES)}\n... (diff truncated)`;
+
+  const untrackedDiffText = (relPath: string, content: string): string => {
+    const lines = content.replace(/\r?\n$/, '').split('\n');
+    const body = lines.map((line) => `+${line}`).join('\n');
+    return `--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}`;
+  };
+
+  const statusOfPorcelain = (xy: string): WorkspaceFileStatus => {
+    if (xy === '??') return 'untracked';
+    if (xy.includes('D')) return 'deleted';
+    if (xy.includes('A')) return 'added';
+    return 'modified';
+  };
+
+  const workspaceChanges: WorkflowService['workspaceChanges'] = async (request, signal) => {
+    const cwd = await requireDirectoryCwd(request.cwd);
+    const statusRes = await execHost('git', ['-C', cwd, 'status', '--porcelain=v1', '-uall'], { signal }).catch(() => undefined);
+    const filesList: WorkspaceChangedFileView[] = [];
+    if (statusRes !== undefined && statusRes.exitCode === 0 && statusRes.stdout.trim() !== '') {
+      const storeState = await readOracleStore(cwd);
+      const activeRules = storeState.rules.filter((r) => r.lifecycle === 'active');
+      const currentFiles = await collectWorkspaceSourceMap(cwd, ORACLE_WORKSPACE_MAX_FILES, signal).catch(() => ({} as Record<string, string>));
+      const headBaseline = await collectGitHeadBaselineMap(cwd, currentFiles, signal).catch(() => undefined);
+      const seenPaths = new Set<string>();
+      for (const rawLine of statusRes.stdout.split('\n')) {
+        if (rawLine.length < 4) continue;
+        const xy = rawLine.slice(0, 2);
+        const rawPath = rawLine.slice(3).trim();
+        const arrowIdx = rawPath.indexOf(' -> ');
+        const relPath = normalizeGraphPath(arrowIdx >= 0 ? rawPath.slice(arrowIdx + 4) : rawPath);
+        if (relPath === '' || relPath.startsWith('.momonga/') || seenPaths.has(relPath)) continue;
+        seenPaths.add(relPath);
+        const status = statusOfPorcelain(xy);
+        let diffText = '';
+        let postContent: string | null = null;
+        if (status === 'untracked') {
+          const absPath = path.resolve(cwd, relPath);
+          if (isPathWithin(cwd, absPath)) {
+            const raw = await files.readTextFile(absPath).catch(() => null);
+            if (raw !== null && !raw.includes('\u0000')) {
+              postContent = raw;
+              diffText = truncateDiff(untrackedDiffText(relPath, raw));
+            }
+          }
+        } else {
+          const diffRes = await execHost('git', ['-C', cwd, 'diff', 'HEAD', '--', relPath], { signal }).catch(() => undefined);
+          if (diffRes !== undefined && diffRes.exitCode === 0) {
+            diffText = truncateDiff(diffRes.stdout);
+          }
+          const absPath = path.resolve(cwd, relPath);
+          if (status !== 'deleted' && isPathWithin(cwd, absPath)) {
+            postContent = await files.readTextFile(absPath).catch(() => null);
+          }
+        }
+        const { addedLines, removedLines } = countDiffStats(diffText);
+        let blastRadius: WorkspaceChangedFileView['blastRadius'];
+        if (postContent !== null && detectCodeGraphLanguage(relPath) !== undefined) {
+          const preContent = headBaseline?.baselineFiles[relPath] ?? null;
+          const report = await inspectSingleFileBlastRadius({
+            relPath,
+            preContent,
+            postContent,
+            loadWorkspaceAndRules: async () => ({
+              workspaceFiles: currentFiles,
+              activeRules,
+            }),
+          }).catch(() => null);
+          if (report !== null) {
+            blastRadius = {
+              mutatedSymbols: [...new Set(report.mutatedExports.map((s) => `${s.symbolName} (${s.change})`))],
+              referencingCallers: [...report.referencingCallers],
+              coChangeTargets: [...report.coChangeTargets],
+              violations: report.staticViolations.map((v) => v.message),
+            };
+          }
+        }
+        filesList.push({
+          path: relPath,
+          status,
+          addedLines,
+          removedLines,
+          diffText,
+          ...(blastRadius === undefined ? {} : { blastRadius }),
+        });
+      }
+    }
+    const proofs = proofsFor(cwd);
+    const autoSkills = await listAutoSkills(cwd);
+    const branchTree = buildBranchTree(await readForkLineage(cwd));
+    const totalAdded = filesList.reduce((acc, f) => acc + f.addedLines, 0);
+    const totalRemoved = filesList.reduce((acc, f) => acc + f.removedLines, 0);
+    const summary =
+      filesList.length === 0
+        ? `No uncommitted file changes (${proofs.length} captured proof(s), ${autoSkills.length} auto-skill(s)).`
+        : `${filesList.length} changed file(s) (+${totalAdded} -${totalRemoved}), ${proofs.length} captured proof(s), ${autoSkills.length} auto-skill(s).`;
+    return { root: cwd, summary, files: filesList, proofs, autoSkills, branchTree };
+  };
+
+  const runAppProof: WorkflowService['runAppProof'] = async (request, signal) => {
+    const baseCwd = await requireDirectoryCwd(request.cwd);
+    let cwd = baseCwd;
+    if (request.lane !== undefined && request.lane.trim() !== '') {
+      const slug = request.lane.trim().replace(/^momonga\//, '').replace(/\//g, '-');
+      const lanesRoot = path.join(baseCwd, '.momonga', 'worktrees');
+      const candidate = path.resolve(lanesRoot, slug);
+      if (!isPathWithin(lanesRoot, candidate) || path.resolve(candidate) === path.resolve(lanesRoot)) {
+        throw invalidRequest(`Invalid worktree lane name: ${request.lane}`, 'lane');
+      }
+      cwd = await requireDirectoryCwd(candidate);
+    }
+    const action = request.action ?? 'capture';
+    if (action === 'list') {
+      const proofs = proofsFor(cwd);
+      return {
+        root: cwd,
+        passed: proofs.every((p) => p.passed),
+        summary: proofs.length === 0 ? 'No AppProof captures recorded yet for this folder.' : `${proofs.length} AppProof capture(s) recorded.`,
+        proofs,
+      };
+    }
+    if (action === 'get') {
+      const proofs = proofsFor(cwd);
+      const found = request.proofId ? proofs.find((p) => p.id === request.proofId) : proofs[0];
+      if (found === undefined) {
+        throw notFound(request.proofId ? `AppProof "${request.proofId}" was not found.` : 'No AppProof captures recorded yet for this folder.');
+      }
+      return {
+        root: cwd,
+        passed: found.passed,
+        summary: found.summary,
+        proof: found,
+        proofs,
+      };
+    }
+    if (action === 'changes') {
+      const changes = await workspaceChanges({ cwd }, signal);
+      return {
+        root: cwd,
+        passed: changes.proofs.every((p) => p.passed),
+        summary: changes.summary,
+        proofs: changes.proofs,
+        changes,
+      };
+    }
+    if (action === 'export') {
+      const proofs = proofsFor(cwd);
+      const found = request.proofId ? proofs.find((p) => p.id === request.proofId) : proofs[0];
+      if (found === undefined) {
+        throw notFound(request.proofId ? `AppProof "${request.proofId}" was not found.` : 'No AppProof captures recorded yet to export.');
+      }
+      const changes = await workspaceChanges({ cwd }, signal);
+      const html = renderStandaloneProofHtml({
+        proof: found,
+        files: changes.files,
+        ...(changes.autoSkills === undefined ? {} : { autoSkills: changes.autoSkills }),
+      });
+      const defaultRel = `.momonga/proofs/${found.id}.html`;
+      const outPath = path.resolve(cwd, request.out?.trim() || defaultRel);
+      if (!isPathWithin(cwd, outPath)) {
+        throw invalidRequest('out path must stay inside the project folder', 'out');
+      }
+      if (request.dryRun !== true) {
+        await files.mkdir(path.dirname(outPath));
+        await writeFileAtomically(files, random, outPath, html, { mode: 0o644, lock });
+      }
+      return {
+        root: cwd,
+        ...(request.dryRun === true ? { dryRun: true } : {}),
+        passed: found.passed,
+        summary:
+          request.dryRun === true
+            ? `[dry-run] Would export standalone HTML proof report to ${normalizeGraphPath(path.relative(cwd, outPath))}.`
+            : `Exported standalone HTML proof report to ${normalizeGraphPath(path.relative(cwd, outPath))}.`,
+        proof: found,
+        proofs,
+        writtenPath: outPath,
+      };
+    }
+
+    const subjectUrl = await resolveAllowedProofUrl({
+      cwd,
+      ...(request.url === undefined ? {} : { url: request.url }),
+      ...(request.htmlFile === undefined ? {} : { htmlFile: request.htmlFile }),
+    });
+    const steps = request.steps ?? [];
+    for (const step of steps) {
+      if (step.action === 'goto') {
+        await resolveAllowedProofUrl({ cwd, url: step.url });
+      }
+    }
+    const viewport = {
+      width: request.viewport?.width ?? APP_PROOF_DEFAULT_WIDTH,
+      height: request.viewport?.height ?? APP_PROOF_DEFAULT_HEIGHT,
+    };
+    const label = request.label?.trim() || request.htmlFile?.trim() || subjectUrl;
+    if (request.dryRun === true) {
+      return {
+        root: cwd,
+        dryRun: true,
+        passed: true,
+        summary: `[dry-run] AppProof validated target ${subjectUrl} with ${steps.length} step(s) at ${viewport.width}x${viewport.height}.`,
+        proofs: proofsFor(cwd),
+      };
+    }
+
+    const priorFailure = proofsFor(cwd).find((p) => !p.passed && p.subjectUrl === subjectUrl);
+    const runner = options.appProofRunner ?? runHeadlessChromeAppProof;
+    const result = await runner({ cwd, label, subjectUrl, steps, viewport, signal });
+    let proof = buildProofRecord({
+      label,
+      subjectUrl,
+      createdAt: new Date(clock.now()).toISOString(),
+      result,
+    });
+    if (proof.passed && priorFailure !== undefined) {
+      const currentChanges = await workspaceChanges({ cwd }, signal).catch(() => undefined);
+      const crystallized = await crystallizeAutoSkill({
+        cwd,
+        failedProof: priorFailure,
+        passedProof: proof,
+        changedFiles: currentChanges?.files ?? [],
+      }).catch(() => undefined);
+      if (crystallized !== undefined) {
+        proof = {
+          ...proof,
+          autoSkillName: crystallized.name,
+          autoSkillPath: crystallized.relPath,
+          summary: `${proof.summary} Crystallized skill: ${crystallized.name} (${crystallized.relPath}).`,
+          markdownSummary: `${proof.markdownSummary}\n- **Auto-Crystallized Skill**: \`${crystallized.name}\` (\`${crystallized.relPath}\`)`,
+        };
+      }
+    }
+    recordProof(cwd, proof);
+
+    let writtenPath: string | undefined;
+    if (request.out !== undefined && request.out.trim() !== '') {
+      const outPath = path.resolve(cwd, request.out.trim());
+      if (!isPathWithin(cwd, outPath)) {
+        throw invalidRequest('out path must stay inside the project folder', 'out');
+      }
+      await files.mkdir(path.dirname(outPath));
+      await writeFileAtomically(files, random, outPath, `${proof.markdownSummary}\n`, { mode: 0o644, lock });
+      writtenPath = outPath;
+    }
+
+    return {
+      root: cwd,
+      passed: proof.passed,
+      summary: proof.summary,
+      proof,
+      proofs: proofsFor(cwd),
+      ...(writtenPath === undefined ? {} : { writtenPath }),
+    };
   };
 
   return {
@@ -2645,6 +3631,8 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     evolveOracles,
     checkOracles,
     mutateOracle,
+    runAppProof,
+    workspaceChanges,
     inspectPostWriteBlastRadius,
     checkStopGateOracles,
   };

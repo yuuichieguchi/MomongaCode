@@ -1,5 +1,6 @@
 import type {
   AdvisorConsultRequest,
+  AppProofRequest,
   CodeGraphRequest,
   JobWatchRequest,
   McpReapRequest,
@@ -9,6 +10,7 @@ import type {
   OracleMutateRequest,
   SessionForkRequest,
   SessionUndoRequest,
+  WorkspaceChangesRequest,
   WorktreeActionRequest,
 } from '@momonga/protocol';
 import type { Handler, RouteRegistrar } from './app.ts';
@@ -168,6 +170,27 @@ export const registerWorkflowRoutes = (route: RouteRegistrar, deps: WorkflowRout
     return json(await workflow.mutateOracle({ ...body, cwd }, signal));
   };
 
+  const runAppProof: Handler = async (context) => {
+    refuseWhileRetiring();
+    const body = validateBody<AppProofRequest>(
+      'AppProofRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    const cwd = await canonicalProject(body.cwd, 'cwd', signal);
+    return json(await workflow.runAppProof({ ...body, cwd }, signal));
+  };
+
+  const workspaceChanges: Handler = async (context) => {
+    const body = validateBody<WorkspaceChangesRequest>(
+      'WorkspaceChangesRequest',
+      await readJson(context.req.raw, JSON_MEDIA_TYPES, maxBodyBytes),
+    );
+    const signal = AbortSignal.any([context.req.raw.signal, closeSignal]);
+    const cwd = await canonicalProject(body.cwd, 'cwd', signal);
+    return json(await workflow.workspaceChanges({ cwd }, signal));
+  };
+
   route('/v1/sessions/:id/undo', { POST: undoSession }, { person: ['POST'] });
   route('/v1/sessions/:id/fork', { POST: forkSession }, { person: ['POST'] });
   route('/v1/worktrees', { GET: listWorktrees, POST: mutateWorktree }, { person: ['POST'] });
@@ -180,4 +203,6 @@ export const registerWorkflowRoutes = (route: RouteRegistrar, deps: WorkflowRout
   route('/v1/oracles/check', { POST: checkOracles });
   route('/v1/oracles/evolve', { POST: evolveOracles }, { person: ['POST'] });
   route('/v1/oracles/mutate', { POST: mutateOracle }, { person: ['POST'] });
+  route('/v1/proof/run', { POST: runAppProof });
+  route('/v1/proof/changes', { POST: workspaceChanges });
 };

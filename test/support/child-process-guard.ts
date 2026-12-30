@@ -246,6 +246,49 @@ const storeChoosingLaunch = (name: LauncherName, args: readonly unknown[]): stri
   return STORE_CHOOSING_LAUNCHES.find((launch) => startsWith(argv, launch) || startsWith(argv.slice(1), launch))?.join(' ');
 };
 
+const CHROME_BINARY_NAMES: ReadonlySet<string> = new Set([
+  'google chrome',
+  'chromium',
+  'google-chrome',
+  'google-chrome-stable',
+  'chromium-browser',
+]);
+
+const hasChromeBinaryName = (fileName: string): boolean => {
+  const lower = fileName.toLowerCase();
+  return CHROME_BINARY_NAMES.has(lower) || CHROME_BINARY_NAMES.has(lower.replace(/\.exe$/, ''));
+};
+
+const realChromeProgram = (command: string | undefined, env: ProcessEnv, cwd: unknown): string | undefined => {
+  if (command === undefined || command === '') return undefined;
+  const found = resolvedCommand(command, env, cwd);
+  if (found === undefined) return hasChromeBinaryName(path.basename(command)) ? command : undefined;
+  const real = startedFileOf(found);
+  if (hasChromeBinaryName(path.basename(real)) || hasChromeBinaryName(path.basename(found))) return real;
+  return undefined;
+};
+
+const chromeProgramAmong = ({ command, later }: LaunchWords, env: ProcessEnv, cwd: unknown): string | undefined => {
+  const started = realChromeProgram(command, env, cwd);
+  if (started !== undefined) return started;
+  for (const word of new Set(later)) {
+    const program = isPathLike(word) || hasChromeBinaryName(word) ? realChromeProgram(word, env, cwd) : undefined;
+    if (program !== undefined) return program;
+  }
+  return undefined;
+};
+
+const missingChromeIsolationFlags = (words: LaunchWords, args: readonly unknown[]): string[] => {
+  const allWords = [words.command ?? '', ...words.later, ...argvOf(args)];
+  const missing: string[] = [];
+  if (!allWords.includes('--use-mock-keychain')) missing.push('--use-mock-keychain');
+  if (!allWords.includes('--password-store=basic')) missing.push('--password-store=basic');
+  if (!allWords.some((word) => word.startsWith('--user-data-dir=') && word.length > '--user-data-dir='.length)) {
+    missing.push('--user-data-dir=<dir>');
+  }
+  return missing;
+};
+
 export const launchRefusal = (name: LauncherName, args: readonly unknown[]): string | undefined => {
   const options = optionsOf(args);
   const env = options.env ?? process.env;
@@ -271,6 +314,13 @@ export const launchRefusal = (name: LauncherName, args: readonly unknown[]): str
   if (browser !== undefined) return `refused to launch ${command}: (vi) its environment gives BROWSER=${browser}, outside the fake directory`;
   const inherited = options.env === undefined ? inheritedOpenerOutsideFakes() : undefined;
   if (inherited !== undefined) return `refused to launch ${command}: (vii) it inherits the environment of the test process, in which the product would open a URL with ${inherited}, outside the fake directory`;
+  const chromeProgram = chromeProgramAmong(words, env, options.cwd);
+  if (chromeProgram !== undefined) {
+    const missing = missingChromeIsolationFlags(words, args);
+    if (missing.length > 0) {
+      return `refused to launch ${command}: (x) it launches Chrome/Chromium ${chromeProgram} without ${missing.join(', ')}`;
+    }
+  }
   return undefined;
 };
 

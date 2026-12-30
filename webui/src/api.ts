@@ -60,7 +60,7 @@ export const api = {
   resumeSession: (id: string) => request<WebUiSnapshot>(`/api/sessions/${encodeURIComponent(id)}/resume`, { method: 'POST', body: '{}' }),
   renameSession: (id: string, name: string | null) =>
     request<WebUiSnapshot>(`/api/sessions/${encodeURIComponent(id)}/rename`, { method: 'POST', body: JSON.stringify({ name }) }),
-  undoSession: (scope: string) => request<unknown>('/api/sessions/undo', { method: 'POST', body: JSON.stringify({ scope }) }),
+  undoSession: (scope: string, redo = false) => request<unknown>('/api/sessions/undo', { method: 'POST', body: JSON.stringify(redo ? { scope, redo: true } : { scope }) }),
   forkSession: () => request<unknown>('/api/sessions/fork', { method: 'POST', body: '{}' }),
   models: () => request<Record<string, unknown>>('/api/models'),
   modelDropdown: () => request<WebUiModelDropdown>('/api/models/dropdown'),
@@ -86,6 +86,10 @@ export const api = {
   evolveOracles: (body: Record<string, unknown>) => request<Record<string, unknown>>('/api/oracles/evolve', { method: 'POST', body: JSON.stringify(body) }),
   mutateOracle: (ruleId: string, action: string) =>
     request<Record<string, unknown>>('/api/oracles/mutate', { method: 'POST', body: JSON.stringify({ ruleId, action }) }),
+  runAppProof: (body: Record<string, unknown>) => request<Record<string, unknown>>('/api/proof/run', { method: 'POST', body: JSON.stringify(body) }),
+  workspaceChanges: () => request<Record<string, unknown>>('/api/proof/changes'),
+  worktrees: () => request<Record<string, unknown>>('/api/worktrees'),
+  mutateWorktree: (body: Record<string, unknown>) => request<Record<string, unknown>>('/api/worktrees', { method: 'POST', body: JSON.stringify(body) }),
   settings: () =>
     request<{
       snapshot: Record<string, unknown>;

@@ -1,6 +1,9 @@
 import path from 'node:path';
 import {
   ADVISOR_CONSULT_TOOL_NAME,
+  APP_PROOF_ACTIONS,
+  APP_PROOF_STEP_ACTIONS,
+  APP_PROOF_TOOL_NAME,
   CODE_GRAPH_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
   MCP_INSPECT_TOOL_NAME,
@@ -20,7 +23,7 @@ import {
   WORKTREE_MANAGE_TOOL_NAME,
   isValidSkillName,
 } from '@momonga/protocol';
-import type { McpReapReason, PermissionMode, ToolFile, WorktreeAction } from '@momonga/protocol';
+import type { AppProofAction, AppProofStep, AppProofViewport, McpReapReason, PermissionMode, ToolFile, WorktreeAction } from '@momonga/protocol';
 import { ToolInputError, defineTool } from '../types.ts';
 import type { AnyTool } from '../types.ts';
 
@@ -86,7 +89,9 @@ export type WorktreeManageInput = {
   name?: string;
   baseRef?: string;
   path?: string;
+  prompt?: string;
   force?: boolean;
+  dryRun?: boolean;
   includePullRequests?: boolean;
 };
 
@@ -121,6 +126,19 @@ export type OracleCheckInput = {
   includeInactive?: boolean;
 };
 
+export type AppProofInput = {
+  action?: AppProofAction;
+  label?: string;
+  url?: string;
+  htmlFile?: string;
+  steps?: AppProofStep[];
+  viewport?: AppProofViewport;
+  proofId?: string;
+  lane?: string;
+  out?: string;
+  dryRun?: boolean;
+};
+
 export type SettingsManageInput = {
   action: 'get' | 'set' | 'unset';
   key?: string;
@@ -151,6 +169,7 @@ export type DiagnosticsToolPort = {
   advisorConsult(input: AdvisorConsultInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   codeGraph(input: CodeGraphInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   oracleCheck(input: OracleCheckInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
+  appProof(input: AppProofInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   settingsManage(input: SettingsManageInput, signal: AbortSignal): Promise<DiagnosticsToolResult>;
   settingsManagePreview?(input: SettingsManageInput, signal: AbortSignal): Promise<string | undefined>;
 };
@@ -582,24 +601,28 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     sideEffect: 'write',
     subjectKind: 'none',
     description:
-      'Lists, creates, removes, or prunes git worktrees for parallel isolated development, rolling up dirty state, active MomongaCode sessions, and open forge pull request status per branch. Listing worktrees is read-only; creating, removing, or pruning worktrees requires human approval.',
-    conciseDescription: 'Lists, creates, removes, or prunes git worktrees with session and pull request status.',
+      'Lists, creates, runs a task in an isolated lane (action run), compares (git diff, Blast radius callers, and AppProof status), applies (conflict-checked merge), removes, or prunes git worktrees for parallel isolated development. list and compare are read-only; create, run, apply, remove, and prune mutate state and require human approval (pass dryRun: true with apply to preview merge conflicts).',
+    conciseDescription: 'Manages git worktrees (list, create, run, compare, apply, remove, prune).',
     conciseParameterDescriptions: {
-      action: 'list, create, remove, or prune',
-      name: 'Worktree slug for create',
-      baseRef: 'Base git ref for create',
-      path: 'Worktree path to remove',
-      force: 'Force dirty worktree removal',
-      includePullRequests: 'Include open PR status',
+      action: 'list|create|run|compare|apply|remove|prune',
+      name: 'Lane slug',
+      baseRef: 'Base ref',
+      path: 'Path or branch',
+      prompt: 'Task prompt',
+      force: 'Force remove',
+      dryRun: 'Check conflicts only',
+      includePullRequests: 'Include PRs',
     },
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: [...WORKTREE_ACTIONS], description: 'Worktree operation to perform: list, create, remove, or prune' },
-        name: { type: 'string', minLength: 1, description: 'Branch or worktree slug when action is create (creates under .momonga/worktrees/<name>)' },
+        action: { type: 'string', enum: [...WORKTREE_ACTIONS], description: 'Worktree operation: list, create, run, compare, apply, remove, or prune' },
+        name: { type: 'string', minLength: 1, description: 'Branch or worktree slug when action is create or run (creates under .momonga/worktrees/<name>)' },
         baseRef: { type: 'string', minLength: 1, description: 'Optional base git ref or commit to branch from when action is create (default: HEAD)' },
-        path: { type: 'string', minLength: 1, description: 'Target worktree path or slug when action is remove' },
+        path: { type: 'string', minLength: 1, description: 'Target worktree path, slug, or branch when action is remove or apply' },
+        prompt: { type: 'string', minLength: 1, description: 'Task prompt to dispatch inside the isolated lane when action is run' },
         force: { type: 'boolean', description: 'Force removal of a worktree with uncommitted changes when action is remove' },
+        dryRun: { type: 'boolean', description: 'When true with action apply, check for merge conflicts without modifying HEAD' },
         includePullRequests: { type: 'boolean', description: 'Query configured forges for open pull request status on each worktree branch (default: true)' },
       },
       required: ['action'],
@@ -838,6 +861,90 @@ export const createDiagnosticsTools = ({ port }: DiagnosticsToolsOptions): AnyTo
     execute: async (input, ctx) => {
       const res = await port.oracleCheck(input, ctx.signal);
       return { status: res.ok ? 'completed' : 'failed', output: res.output };
+    },
+  }),
+
+  defineTool<AppProofInput>({
+    name: APP_PROOF_TOOL_NAME,
+    tier: 'optional',
+    deferByDefault: true,
+    kind: 'other',
+    sideEffect: 'write',
+    subjectKind: 'path',
+    description:
+      'Runs a headless Chrome runtime and visual proof-of-work verification against a loopback HTTP URL (127.0.0.1, localhost, ::1) or a workspace HTML file, capturing screenshots, DOM text assertions, console errors, uncaught page exceptions, and HTTP failures while blocking all external network requests. Use action "capture" (default) to execute steps and record visual proof, "list" to inspect recent proofs, "get" to view one proof, or "changes" to inspect uncommitted git diffs alongside cross-package Blast Radius summaries. Set dryRun: true to validate inputs without launching Chrome.',
+    conciseDescription: 'Runs headless Chrome proofs or lists diffs with Blast Radius.',
+    conciseParameterDescriptions: {
+      action: 'capture|list|get|changes|export',
+      label: 'Proof label',
+      url: 'Loopback or file URL',
+      htmlFile: 'HTML file path',
+      steps: 'Browser steps',
+      viewport: 'Viewport size',
+      proofId: 'Proof ID',
+      lane: 'Worktree lane',
+      out: 'Output path',
+      dryRun: 'Validate only',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: [...APP_PROOF_ACTIONS], description: 'capture (default), list, get, or changes' },
+        label: { type: 'string', description: 'Short label for this proof capture' },
+        url: { type: 'string', description: 'Loopback HTTP URL (127.0.0.1, localhost, ::1) or workspace file:// URL' },
+        htmlFile: { type: 'string', description: 'Relative HTML file path inside the project folder' },
+        steps: {
+          type: 'array',
+          description: 'Ordered interaction and assertion steps to run in headless Chrome',
+          items: {
+            type: 'object',
+            properties: {
+              action: { type: 'string', enum: [...APP_PROOF_STEP_ACTIONS] },
+              url: { type: 'string' },
+              selector: { type: 'string' },
+              text: { type: 'string' },
+              submit: { type: 'boolean' },
+            },
+            required: ['action'],
+            additionalProperties: false,
+          },
+        },
+        viewport: {
+          type: 'object',
+          description: 'Optional browser viewport width and height',
+          properties: {
+            width: { type: 'integer', minimum: 320, maximum: 2560 },
+            height: { type: 'integer', minimum: 240, maximum: 2000 },
+          },
+          additionalProperties: false,
+        },
+        proofId: { type: 'string', description: 'Proof ID to retrieve when action is get or export' },
+        lane: { type: 'string', minLength: 1, description: 'Optional managed worktree lane slug to verify and attach the proof to' },
+        out: { type: 'string', description: 'Optional relative path inside the project folder to write markdown summary or standalone HTML report' },
+        dryRun: { type: 'boolean', description: 'When true, validate target and steps without launching Chrome or writing files' },
+      },
+      additionalProperties: false,
+    },
+    timeoutMs: DIAGNOSTICS_TOOL_TIMEOUT_MS,
+    title: (input) => `AppProof ${input.action ?? 'capture'}${input.htmlFile ? ` ${input.htmlFile}` : input.url ? ` ${input.url}` : ''}`,
+    subject: (input, ctx) => {
+      const action = input.action ?? 'capture';
+      if (action === 'capture' && input.dryRun !== true && typeof input.out === 'string' && input.out.trim() !== '') {
+        return { kind: 'path', tool: APP_PROOF_TOOL_NAME, paths: [path.resolve(ctx.cwd, input.out.trim())], access: 'write' };
+      }
+      if (typeof input.htmlFile === 'string' && input.htmlFile.trim() !== '') {
+        return { kind: 'path', tool: APP_PROOF_TOOL_NAME, paths: [path.resolve(ctx.cwd, input.htmlFile.trim())], access: 'read' };
+      }
+      return { kind: 'path', tool: APP_PROOF_TOOL_NAME, paths: [], access: 'read' };
+    },
+    execute: async (input, ctx) => {
+      const res = await port.appProof(input, ctx.signal);
+      return {
+        status: res.ok ? 'completed' : 'failed',
+        output: res.output,
+        ...(res.files === undefined ? {} : { files: res.files }),
+        ...(res.mutated === undefined ? {} : { mutated: res.mutated }),
+      };
     },
   }),
 

@@ -1560,7 +1560,7 @@ export type UndoScope = (typeof UNDO_SCOPES)[number];
 export const UNDO_FILE_ACTIONS = ['restored', 'removed', 'skipped'] as const;
 export type UndoFileAction = (typeof UNDO_FILE_ACTIONS)[number];
 export type UndoRevertedFile = { path: string; action: UndoFileAction; reason?: string };
-export type SessionUndoRequest = { turns?: number; scope?: UndoScope; dryRun?: boolean };
+export type SessionUndoRequest = { turns?: number; scope?: UndoScope; dryRun?: boolean; redo?: boolean };
 export type SessionUndoResponse = {
   dryRun: boolean;
   scope: UndoScope;
@@ -1576,6 +1576,7 @@ export type SessionForkRequest = {
   fromRunId?: string;
   keepTurns?: number;
   summarizeDropped?: boolean;
+  restoreFiles?: boolean;
   name?: string;
   dryRun?: boolean;
 };
@@ -1586,10 +1587,11 @@ export type SessionForkResponse = {
   keptRunsCount: number;
   droppedRunsCount: number;
   branchSummary: string | null;
+  revertedFiles?: UndoRevertedFile[];
   summary: string;
 };
 
-export const WORKTREE_ACTIONS = ['list', 'create', 'remove', 'prune'] as const;
+export const WORKTREE_ACTIONS = ['list', 'create', 'remove', 'prune', 'compare', 'apply', 'run'] as const;
 export type WorktreeAction = (typeof WORKTREE_ACTIONS)[number];
 export type WorktreePullRequestView = { number: number; state: string; title: string; url: string; checks?: string };
 export type WorktreeEntryView = {
@@ -1602,20 +1604,35 @@ export type WorktreeEntryView = {
   managed: boolean;
   activeSessionIds: string[];
   pr?: WorktreePullRequestView | null;
+  changedFilesCount?: number;
+  addedLines?: number;
+  removedLines?: number;
+  referencingCallersCount?: number;
+  proofPassed?: boolean | null;
+  proofSummary?: string | null;
+  diffPreview?: string;
+  activeRunStatus?: string | null;
 };
 export type WorktreeActionRequest = {
   action: WorktreeAction;
   name?: string;
   baseRef?: string;
   path?: string;
+  prompt?: string;
   force?: boolean;
+  dryRun?: boolean;
   includePullRequests?: boolean;
 };
 export type WorktreeActionResponse = {
   action: WorktreeAction;
   root: string;
+  dryRun?: boolean;
   createdPath?: string;
   removedPath?: string;
+  appliedBranch?: string;
+  laneSessionId?: string;
+  laneRunId?: string;
+  conflictedFiles?: string[];
   prunedCount?: number;
   worktrees: WorktreeEntryView[];
   summary: string;
@@ -1827,6 +1844,136 @@ export type OracleMutateResponse = {
   storePath: string;
   rule: CodeGraphOracleRuleView;
   summary: string;
+};
+
+export const APP_PROOF_ACTIONS = ['capture', 'list', 'get', 'changes', 'export'] as const;
+export type AppProofAction = (typeof APP_PROOF_ACTIONS)[number];
+
+export const APP_PROOF_STEP_ACTIONS = ['goto', 'click', 'type', 'waitFor', 'assertText'] as const;
+export type AppProofStepAction = (typeof APP_PROOF_STEP_ACTIONS)[number];
+
+export const WORKSPACE_FILE_STATUSES = ['modified', 'added', 'deleted', 'untracked'] as const;
+export type WorkspaceFileStatus = (typeof WORKSPACE_FILE_STATUSES)[number];
+
+export type AppProofStep =
+  | { action: 'goto'; url: string }
+  | { action: 'click'; selector?: string; text?: string }
+  | { action: 'type'; selector: string; text: string; submit?: boolean }
+  | { action: 'waitFor'; selector?: string; text?: string }
+  | { action: 'assertText'; text: string; selector?: string };
+
+export type AppProofViewport = {
+  width?: number;
+  height?: number;
+};
+
+export type AppProofRequest = {
+  cwd: string;
+  action?: AppProofAction;
+  label?: string;
+  url?: string;
+  htmlFile?: string;
+  steps?: AppProofStep[];
+  viewport?: AppProofViewport;
+  proofId?: string;
+  lane?: string;
+  out?: string;
+  dryRun?: boolean;
+};
+
+export type AppProofFrameView = {
+  index: number;
+  label: string;
+  imageDataUrl: string;
+  title: string;
+  url: string;
+  width: number;
+  height: number;
+};
+
+export type AppProofAssertionView = {
+  text: string;
+  selector?: string;
+  passed: boolean;
+  actualSample?: string;
+};
+
+export type AppProofRecordView = {
+  id: string;
+  createdAt: string;
+  label: string;
+  subjectUrl: string;
+  passed: boolean;
+  durationMs: number;
+  summary: string;
+  consoleErrors: string[];
+  pageErrors: string[];
+  networkFailures: string[];
+  assertions: AppProofAssertionView[];
+  frames: AppProofFrameView[];
+  markdownSummary: string;
+  autoSkillName?: string;
+  autoSkillPath?: string;
+};
+
+export type WorkspaceAutoSkillView = {
+  name: string;
+  description: string;
+  path: string;
+  triggerSummary: string;
+};
+
+export const WORKSPACE_BRANCH_KINDS = ['root', 'fork', 'undo'] as const;
+export type WorkspaceBranchKind = (typeof WORKSPACE_BRANCH_KINDS)[number];
+
+export type WorkspaceBranchNodeView = {
+  sessionId: string;
+  parentSessionId: string | null;
+  forkedAtTurn: number | null;
+  kind: WorkspaceBranchKind;
+  label: string;
+  createdAt: string;
+  depth: number;
+};
+
+export type WorkspaceBlastRadiusView = {
+  mutatedSymbols: string[];
+  referencingCallers: string[];
+  coChangeTargets: string[];
+  violations: string[];
+};
+
+export type WorkspaceChangedFileView = {
+  path: string;
+  status: WorkspaceFileStatus;
+  addedLines: number;
+  removedLines: number;
+  diffText: string;
+  blastRadius?: WorkspaceBlastRadiusView;
+};
+
+export type WorkspaceChangesRequest = {
+  cwd: string;
+};
+
+export type WorkspaceChangesResponse = {
+  root: string;
+  summary: string;
+  files: WorkspaceChangedFileView[];
+  proofs: AppProofRecordView[];
+  autoSkills?: WorkspaceAutoSkillView[];
+  branchTree?: WorkspaceBranchNodeView[];
+};
+
+export type AppProofResponse = {
+  root: string;
+  dryRun?: boolean;
+  passed: boolean;
+  summary: string;
+  proof?: AppProofRecordView;
+  proofs?: AppProofRecordView[];
+  changes?: WorkspaceChangesResponse;
+  writtenPath?: string;
 };
 
 export type CodeGraphSymbolView = {
@@ -2284,6 +2431,118 @@ const codeGraphOracleViolationViewSchema = closed(
     affectedPaths: { type: 'array', items: string },
   },
   ['ruleId', 'kind', 'message', 'affectedPaths'],
+);
+
+const appProofStepSchema = closed(
+  {
+    action: enumOf(APP_PROOF_STEP_ACTIONS),
+    url: string,
+    selector: string,
+    text: string,
+    submit: boolean,
+  },
+  ['action'],
+);
+
+const appProofFrameViewSchema = closed(
+  {
+    index: nonNegativeInteger,
+    label: string,
+    imageDataUrl: string,
+    title: string,
+    url: string,
+    width: nonNegativeInteger,
+    height: nonNegativeInteger,
+  },
+  ['index', 'label', 'imageDataUrl', 'title', 'url', 'width', 'height'],
+);
+
+const appProofAssertionViewSchema = closed(
+  {
+    text: string,
+    selector: string,
+    passed: boolean,
+    actualSample: string,
+  },
+  ['text', 'passed'],
+);
+
+const appProofRecordViewSchema = closed(
+  {
+    id: string,
+    createdAt: string,
+    label: string,
+    subjectUrl: string,
+    passed: boolean,
+    durationMs: nonNegativeInteger,
+    summary: string,
+    consoleErrors: { type: 'array', items: string },
+    pageErrors: { type: 'array', items: string },
+    networkFailures: { type: 'array', items: string },
+    assertions: { type: 'array', items: appProofAssertionViewSchema },
+    frames: { type: 'array', items: appProofFrameViewSchema },
+    markdownSummary: string,
+    autoSkillName: string,
+    autoSkillPath: string,
+  },
+  ['id', 'createdAt', 'label', 'subjectUrl', 'passed', 'durationMs', 'summary', 'consoleErrors', 'pageErrors', 'networkFailures', 'assertions', 'frames', 'markdownSummary'],
+);
+
+const workspaceAutoSkillViewSchema = closed(
+  {
+    name: string,
+    description: string,
+    path: string,
+    triggerSummary: string,
+  },
+  ['name', 'description', 'path', 'triggerSummary'],
+);
+
+const workspaceBranchNodeViewSchema = closed(
+  {
+    sessionId: string,
+    parentSessionId: nullable(string),
+    forkedAtTurn: nullable(nonNegativeInteger),
+    kind: enumOf(WORKSPACE_BRANCH_KINDS),
+    label: string,
+    createdAt: string,
+    depth: nonNegativeInteger,
+  },
+  ['sessionId', 'parentSessionId', 'forkedAtTurn', 'kind', 'label', 'createdAt', 'depth'],
+);
+
+const workspaceBlastRadiusViewSchema = closed(
+  {
+    mutatedSymbols: { type: 'array', items: string },
+    referencingCallers: { type: 'array', items: string },
+    coChangeTargets: { type: 'array', items: string },
+    violations: { type: 'array', items: string },
+  },
+  ['mutatedSymbols', 'referencingCallers', 'coChangeTargets', 'violations'],
+);
+
+const workspaceChangedFileViewSchema = closed(
+  {
+    path: string,
+    status: enumOf(WORKSPACE_FILE_STATUSES),
+    addedLines: nonNegativeInteger,
+    removedLines: nonNegativeInteger,
+    diffText: string,
+    blastRadius: workspaceBlastRadiusViewSchema,
+  },
+  ['path', 'status', 'addedLines', 'removedLines', 'diffText'],
+);
+
+const workspaceChangesResponseBodySchema = closed(
+  {
+    root: string,
+    summary: string,
+    files: { type: 'array', items: workspaceChangedFileViewSchema },
+    proofs: { type: 'array', items: appProofRecordViewSchema },
+    autoSkills: { type: 'array', items: workspaceAutoSkillViewSchema },
+    branchTree: { type: 'array', items: workspaceBranchNodeViewSchema },
+  },
+  ['root', 'summary', 'files', 'proofs'],
 );
 
 export const RUN_API_SCHEMAS = {
@@ -3037,7 +3296,7 @@ export const RUN_API_SCHEMAS = {
     ),
   ),
   SessionUndoRequest: root(
-    closed({ turns: boundedInteger(1, 100), scope: enumOf(UNDO_SCOPES), dryRun: boolean }, []),
+    closed({ turns: boundedInteger(1, 100), scope: enumOf(UNDO_SCOPES), dryRun: boolean, redo: boolean }, []),
   ),
   SessionUndoResponse: root(
     closed(
@@ -3063,6 +3322,7 @@ export const RUN_API_SCHEMAS = {
         fromRunId: { type: 'string', minLength: 1 },
         keepTurns: nonNegativeInteger,
         summarizeDropped: boolean,
+        restoreFiles: boolean,
         name: { type: 'string', minLength: 1, maxLength: SESSION_NAME_MAX_CHARS },
         dryRun: boolean,
       },
@@ -3078,6 +3338,10 @@ export const RUN_API_SCHEMAS = {
         keptRunsCount: nonNegativeInteger,
         droppedRunsCount: nonNegativeInteger,
         branchSummary: nullable(string),
+        revertedFiles: {
+          type: 'array',
+          items: closed({ path: string, action: enumOf(UNDO_FILE_ACTIONS), reason: string }, ['path', 'action']),
+        },
         summary: string,
       },
       ['dryRun', 'sourceSessionId', 'forkedSessionId', 'keptRunsCount', 'droppedRunsCount', 'branchSummary', 'summary'],
@@ -3090,7 +3354,9 @@ export const RUN_API_SCHEMAS = {
         name: { type: 'string', minLength: 1 },
         baseRef: { type: 'string', minLength: 1 },
         path: { type: 'string', minLength: 1 },
+        prompt: { type: 'string', minLength: 1 },
         force: boolean,
+        dryRun: boolean,
         includePullRequests: boolean,
       },
       ['action'],
@@ -3101,8 +3367,13 @@ export const RUN_API_SCHEMAS = {
       {
         action: enumOf(WORKTREE_ACTIONS),
         root: string,
+        dryRun: boolean,
         createdPath: string,
         removedPath: string,
+        appliedBranch: string,
+        laneSessionId: string,
+        laneRunId: string,
+        conflictedFiles: { type: 'array', items: string },
         prunedCount: nonNegativeInteger,
         worktrees: {
           type: 'array',
@@ -3119,6 +3390,14 @@ export const RUN_API_SCHEMAS = {
               pr: nullable(
                 closed({ number: nonNegativeInteger, state: string, title: string, url: string, checks: string }, ['number', 'state', 'title', 'url']),
               ),
+              changedFilesCount: nonNegativeInteger,
+              addedLines: nonNegativeInteger,
+              removedLines: nonNegativeInteger,
+              referencingCallersCount: nonNegativeInteger,
+              proofPassed: nullable(boolean),
+              proofSummary: nullable(string),
+              diffPreview: string,
+              activeRunStatus: nullable(string),
             },
             ['path', 'branch', 'head', 'bare', 'detached', 'dirty', 'managed', 'activeSessionIds'],
           ),
@@ -3428,6 +3707,54 @@ export const RUN_API_SCHEMAS = {
       ['root', 'storePath', 'rule', 'summary'],
     ),
   ),
+  AppProofRequest: root(
+    closed(
+      {
+        cwd: { type: 'string', minLength: 1 },
+        action: enumOf(APP_PROOF_ACTIONS),
+        label: string,
+        url: string,
+        htmlFile: string,
+        steps: { type: 'array', items: appProofStepSchema },
+        viewport: closed(
+          {
+            width: boundedInteger(320, 2560),
+            height: boundedInteger(240, 2000),
+          },
+          [],
+        ),
+        proofId: string,
+        lane: { type: 'string', minLength: 1 },
+        out: string,
+        dryRun: boolean,
+      },
+      ['cwd'],
+    ),
+  ),
+  AppProofResponse: root(
+    closed(
+      {
+        root: string,
+        dryRun: boolean,
+        passed: boolean,
+        summary: string,
+        proof: appProofRecordViewSchema,
+        proofs: { type: 'array', items: appProofRecordViewSchema },
+        changes: workspaceChangesResponseBodySchema,
+        writtenPath: string,
+      },
+      ['root', 'passed', 'summary'],
+    ),
+  ),
+  WorkspaceChangesRequest: root(
+    closed(
+      {
+        cwd: { type: 'string', minLength: 1 },
+      },
+      ['cwd'],
+    ),
+  ),
+  WorkspaceChangesResponse: root(workspaceChangesResponseBodySchema),
   ...INSPECTOR_REQUEST_SCHEMAS,
   InspectorSnapshot: inspectorSnapshotSchema(memoryView, tokenAnatomy, summaryFidelity),
   InspectorMemorySearchResponse: inspectorMemorySearchResponseSchema(),

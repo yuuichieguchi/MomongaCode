@@ -360,6 +360,7 @@ export type {
 export { createDiagnosticsTools } from './diagnostics/index.ts';
 export type {
   AdvisorConsultInput,
+  AppProofInput,
   CodeGraphInput,
   CostInspectInput,
   DiagnosticsToolPort,

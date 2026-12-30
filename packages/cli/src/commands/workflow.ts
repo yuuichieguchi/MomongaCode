@@ -69,17 +69,26 @@ export const formatForkResponse = (res: SessionForkResponse): string => {
 
 export const formatWorktreeResponse = (res: WorktreeActionResponse): string => {
   const lines: string[] = [escapeTerminalLine(res.summary)];
+  if (res.conflictedFiles !== undefined && res.conflictedFiles.length > 0) {
+    lines.push(`  conflicts: ${res.conflictedFiles.map(escapeTerminalLine).join(', ')}`);
+  }
   for (const wt of res.worktrees) {
     const branchLabel = wt.branch ?? (wt.detached ? '(detached)' : '(bare)');
     const stateLabel = wt.dirty ? 'dirty' : 'clean';
     const managedLabel = wt.managed ? '  managed' : '';
     const sessionsLabel = wt.activeSessionIds.length > 0 ? `  sessions=${wt.activeSessionIds.join(',')}` : '';
+    const runLabel = wt.activeRunStatus ? `  run=${wt.activeRunStatus}` : '';
+    const diffLabel =
+      wt.changedFilesCount !== undefined ? `  files=${wt.changedFilesCount} (+${wt.addedLines ?? 0} -${wt.removedLines ?? 0})` : '';
+    const blastLabel = wt.referencingCallersCount !== undefined ? `  callers=${wt.referencingCallersCount}` : '';
+    const proofLabel =
+      wt.proofPassed !== undefined && wt.proofPassed !== null ? `  proof=${wt.proofPassed ? 'PASS' : 'FAIL'}` : '';
     const prLabel =
       wt.pr !== undefined && wt.pr !== null
         ? `  PR #${wt.pr.number} [${escapeTerminalLine(wt.pr.state)}] ${escapeTerminalLine(wt.pr.url)}`
         : '';
     lines.push(
-      `  ${escapeTerminalLine(wt.path)}  ${escapeTerminalLine(branchLabel)}  ${wt.head.slice(0, 8)}  ${stateLabel}${managedLabel}${sessionsLabel}${prLabel}`,
+      `  ${escapeTerminalLine(wt.path)}  ${escapeTerminalLine(branchLabel)}  ${wt.head.slice(0, 8)}  ${stateLabel}${managedLabel}${sessionsLabel}${runLabel}${diffLabel}${blastLabel}${proofLabel}${prLabel}`,
     );
   }
   return lines.join('\n');

@@ -1014,7 +1014,7 @@ export const recordDemoSession = async (
       scenario: 'tools-ok',
       socketPath: upstreamSocket,
       modelId: 'momonga-demo-model',
-      contextWindow: 32_768,
+      contextWindow: 128_000,
       latencyMs: 35,
       script: scriptOfReplies(plan.replies),
     });
@@ -1039,7 +1039,7 @@ export const recordDemoSession = async (
               {
                 id: 'momonga-demo-model',
                 capabilities: {
-                  contextWindow: 32_768,
+                  contextWindow: 128_000,
                   maxOutputTokens: 2_048,
                   reasoning: { control: 'reasoning_effort', lowest: 'low' },
                 },

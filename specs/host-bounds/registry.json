@@ -2459,6 +2459,69 @@
         ]
       },
       {
+        "name": "APP_PROOF_CDP_CALL_MS",
+        "file": "packages/runtime/src/service/app-proof.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "APP_PROOF_CHROME_READY_MS",
+        "file": "packages/runtime/src/service/app-proof.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "APP_PROOF_LOAD_SETTLE_MS",
+        "file": "packages/runtime/src/service/app-proof.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "APP_PROOF_LOAD_TIMEOUT_MS",
+        "file": "packages/runtime/src/service/app-proof.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "APP_PROOF_SAMPLE_MAX_CHARS",
+        "file": "packages/runtime/src/service/app-proof.ts",
+        "lacks": [
+          "row"
+        ]
+      },
+      {
+        "name": "APP_PROOF_STEP_SETTLE_MS",
+        "file": "packages/runtime/src/service/app-proof.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "APP_PROOF_WAIT_POLL_MS",
+        "file": "packages/runtime/src/service/app-proof.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "APP_PROOF_WAIT_TIMEOUT_MS",
+        "file": "packages/runtime/src/service/app-proof.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
         "name": "MAX_PAGE_BYTES",
         "file": "packages/runtime/src/service/event-stream.ts",
         "lacks": [
@@ -2508,6 +2571,13 @@
         "file": "packages/runtime/src/service/workflow-service.ts",
         "lacks": [
           "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "WORKSPACE_CHANGES_DIFF_MAX_BYTES",
+        "file": "packages/runtime/src/service/workflow-service.ts",
+        "lacks": [
           "row"
         ]
       },

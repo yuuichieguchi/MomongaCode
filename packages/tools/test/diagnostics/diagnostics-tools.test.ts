@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { withTempDir } from '@momonga/testkit';
 import {
   ADVISOR_CONSULT_TOOL_NAME,
+  APP_PROOF_TOOL_NAME,
   CODE_GRAPH_TOOL_NAME,
   COMPUTER_VERIFY_TOOL_NAME,
   COST_INSPECT_TOOL_NAME,
@@ -56,6 +57,7 @@ const makePort = (): DiagnosticsToolPort => ({
   advisorConsult: vi.fn(async (input) => ({ ok: true, output: `advisor:${input.question}` })),
   codeGraph: vi.fn(async (input) => ({ ok: true, output: `graph:${String(input.sinceHead ?? false)}` })),
   oracleCheck: vi.fn(async (input) => ({ ok: true, output: `oracle:${String(input.sinceHead ?? true)}` })),
+  appProof: vi.fn(async (input) => ({ ok: true, output: `proof:${input.action ?? 'capture'}` })),
   settingsManage: vi.fn(async (input) => ({ ok: true, output: `settings:${input.action}:${input.key ?? ''}`, ...(input.action === 'get' || input.dryRun === true ? {} : { mutated: true as const }) })),
   settingsManagePreview: vi.fn(async (input) => `preview:${input.key ?? ''}`),
 });
@@ -69,7 +71,7 @@ const stubContext = (cwd: string, extras: Partial<ToolContext> = {}): ToolContex
   }) as unknown as ToolContext;
 
 describe('createDiagnosticsTools', () => {
-  it('registers all 15 MomongaCode native diagnostic, workflow, and verification tools with expected sideEffect classifications', () => {
+  it('registers all 16 MomongaCode native diagnostic, workflow, and verification tools with expected sideEffect classifications', () => {
     const port = makePort();
     const tools = createDiagnosticsTools({ port });
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
@@ -89,8 +91,10 @@ describe('createDiagnosticsTools', () => {
       ADVISOR_CONSULT_TOOL_NAME,
       CODE_GRAPH_TOOL_NAME,
       ORACLE_CHECK_TOOL_NAME,
+      APP_PROOF_TOOL_NAME,
       SETTINGS_MANAGE_TOOL_NAME,
     ]);
+    expect(byName.get(APP_PROOF_TOOL_NAME)?.sideEffect).toBe('write');
     expect(byName.get(ORACLE_CHECK_TOOL_NAME)?.sideEffect).toBe('read_only');
     expect(byName.get(SESSION_FORK_TOOL_NAME)?.sideEffect).toBe('write');
     expect(byName.get(WORKTREE_MANAGE_TOOL_NAME)?.sideEffect).toBe('write');

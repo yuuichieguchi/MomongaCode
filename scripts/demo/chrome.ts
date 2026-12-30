@@ -105,6 +105,12 @@ export const launchHeadlessChromeCdp = async (options: {
     options.chrome,
     [
       '--headless=new',
+      '--use-mock-keychain',
+      '--password-store=basic',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-sync',
+      '--disable-extensions',
       '--disable-gpu',
       '--no-sandbox',
       '--disable-dev-shm-usage',
@@ -115,7 +121,14 @@ export const launchHeadlessChromeCdp = async (options: {
       `--user-data-dir=${options.profileDir}`,
       'about:blank',
     ],
-    { stdio: ['ignore', 'ignore', 'pipe'] },
+    {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      env: {
+        PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+        HOME: options.profileDir,
+        TMPDIR: options.profileDir,
+      },
+    },
   );
   child.stderr.setEncoding('utf8');
 

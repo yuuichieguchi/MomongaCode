@@ -98,6 +98,10 @@ const createStubDiagnosticsPort = (): { port: DiagnosticsPort; calls: string[] }
       calls.push(`OracleCheck:sinceHead=${String(input.sinceHead !== false)}`);
       return { ok: true, output: 'oracle summary' };
     },
+    appProof: async (input) => {
+      calls.push(`AppProof:${input.action ?? 'capture'}`);
+      return { ok: true, output: 'proof summary' };
+    },
     settingsManage: async () => ({ ok: true, output: 'settings summary' }),
   };
   return {

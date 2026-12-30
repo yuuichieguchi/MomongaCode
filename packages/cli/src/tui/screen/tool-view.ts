@@ -102,13 +102,39 @@ const diffRows = (diff: NonNullable<ToolEntry['diff']>, width: number, keys: Key
   return rows;
 };
 
+const POST_DIFF_PREVIEW_ROWS = 4;
+
+export const postDiffNotesOf = (output: string | undefined): readonly string[] => {
+  if (output === undefined || output === '') return [];
+  const blastIdx = output.indexOf('\n\nBlast radius (');
+  const lspIdx = output.indexOf('\n\nLSP diagnostics');
+  const candidates = [blastIdx, lspIdx].filter((idx) => idx >= 0);
+  if (candidates.length === 0) return [];
+  const start = Math.min(...candidates) + 2;
+  return output
+    .slice(start)
+    .split('\n')
+    .map((line) => line.replace(/\r$/, ''))
+    .filter((line) => line.trim() !== '');
+};
+
 export const toolBlockRows = (entry: ToolEntry, width: number, keys: KeyTable, options: { screenReader?: boolean; filled?: boolean } = {}): Row[] => {
   if (entry.denial !== undefined) return [];
   const screenReader = options.screenReader === true;
   const filled = options.filled === true;
   if (entry.diff !== undefined) {
     const [header, ...rest] = diffRows(entry.diff, width, keys, screenReader, filled);
-    return header === undefined ? rest : [linkedRow(header, entry.fileLinks ?? NO_FILE_LINKS), ...rest];
+    const out = header === undefined ? rest : [linkedRow(header, entry.fileLinks ?? NO_FILE_LINKS), ...rest];
+    const notes = postDiffNotesOf(entry.output);
+    if (notes.length > 0) {
+      const indent = screenReader ? BLOCK_INDENT : TOOL_TREE_REST;
+      for (const line of notes.slice(0, POST_DIFF_PREVIEW_ROWS)) {
+        out.push(cutRow({ prefix: indent, text: line }, width));
+      }
+      const hidden = notes.length - POST_DIFF_PREVIEW_ROWS;
+      if (hidden > 0) out.push(cutRow(dimLine(expandRowText(hidden, keys), indent), width));
+    }
+    return out;
   }
   return entry.tail === undefined ? [] : tailRows(entry.tail, width, keys, screenReader);
 };
@@ -149,14 +175,19 @@ export function* outputViewLines(output: string): Generator<ViewLine> {
   }
 }
 
-function* diffViewLines(diff: NonNullable<ToolEntry['diff']>): Generator<ViewLine> {
+function* diffViewLines(diff: NonNullable<ToolEntry['diff']>, output?: string): Generator<ViewLine> {
   yield { prefix: '', text: diffHeader(diff) };
   if (diff.hunks === undefined) return;
   yield* diffLines(diff.hunks);
   if (diff.omitted !== undefined) yield dimLine(omittedText(diff.omitted));
+  const notes = postDiffNotesOf(output);
+  if (notes.length > 0) {
+    yield { prefix: '', text: '' };
+    for (const line of notes) yield { prefix: '', text: line };
+  }
 }
 
-export const entryViewLines = (entry: ToolEntry): Iterator<ViewLine> => (entry.diff !== undefined ? diffViewLines(entry.diff) : outputViewLines(entry.output ?? ''));
+export const entryViewLines = (entry: ToolEntry): Iterator<ViewLine> => (entry.diff !== undefined ? diffViewLines(entry.diff, entry.output) : outputViewLines(entry.output ?? ''));
 
 export type StoredResultReader = (stored: StoredResult, offset: number) => Promise<ToolResultPage>;
 

@@ -22,6 +22,15 @@ const COPY_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="non
 const CHECK_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>`;
 const ARROW_DOWN_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5v9M4 9l4 4 4-4"/></svg>`;
 
+const extractBlastRadiusBlock = (output: string | undefined): string => {
+  if (output === undefined || output === '') return '';
+  const blastIdx = output.indexOf('\n\nBlast radius (');
+  const lspIdx = output.indexOf('\n\nLSP diagnostics');
+  const hits = [blastIdx, lspIdx].filter((idx) => idx >= 0);
+  if (hits.length === 0) return '';
+  return output.slice(Math.min(...hits) + 2).trim();
+};
+
 const renderEntry = (
   id: number,
   entry: TranscriptEntry,
@@ -64,8 +73,10 @@ const renderEntry = (
     case 'tool': {
       const extraText = entry.stored ? loadedToolOutputs.get(`${entry.stored.runId}:${entry.stored.callId}`) : undefined;
       const shownOutput = extraText ?? entry.output;
+      const blastBlock = entry.diff ? extractBlastRadiusBlock(shownOutput) : '';
+      const rawOutputToShow = entry.diff ? '' : (shownOutput ?? '');
       const hasMore = entry.stored !== undefined && ((entry.tail?.hidden ?? 0) > 0 || extraText !== undefined);
-      const hasBody = Boolean(entry.denial || entry.diff || (shownOutput !== undefined && shownOutput !== '') || (hasMore && entry.stored));
+      const hasBody = Boolean(entry.denial || entry.diff || blastBlock !== '' || rawOutputToShow !== '' || (hasMore && entry.stored));
       const isOpen = hasBody && (toolExpandedOverrides.get(entry.callId) ?? shouldToolStartExpanded(entry));
       const statusIcon =
         entry.status === 'running'
@@ -89,7 +100,8 @@ const renderEntry = (
               ? `<div class="tool-body">
                   ${entry.denial ? `<div style="color:var(--error);margin-top:4px;">Denied: ${escapeHtml(entry.denial.reason)}</div>` : ''}
                   ${entry.diff ? renderDiffHtml(entry.diff) : ''}
-                  ${shownOutput !== undefined && shownOutput !== '' ? `<pre class="tool-output">${escapeHtml(shownOutput)}</pre>` : ''}
+                  ${blastBlock !== '' ? `<pre class="blast-radius-callout mono">${escapeHtml(blastBlock)}</pre>` : ''}
+                  ${rawOutputToShow !== '' ? `<pre class="tool-output">${escapeHtml(rawOutputToShow)}</pre>` : ''}
                   ${hasMore && entry.stored ? `<button type="button" class="btn btn-sm load-more-tool" style="margin-top:6px;" data-run-id="${escapeHtml(entry.stored.runId)}" data-call-id="${escapeHtml(entry.stored.callId)}">Load full output</button>` : ''}
                 </div>`
               : ''

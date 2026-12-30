@@ -413,6 +413,8 @@ export const fakeRuntime = (): FakeRuntime => {
     evolveOracles: unexpected('evolveOracles'),
     checkOracles: unexpected('checkOracles'),
     mutateOracle: unexpected('mutateOracle'),
+    runAppProof: unexpected('runAppProof'),
+    workspaceChanges: unexpected('workspaceChanges'),
     editMemory: unexpected('editMemory'),
     inspector: unexpected('inspector'),
     inspectorExcludeContextItem: unexpected('inspectorExcludeContextItem'),

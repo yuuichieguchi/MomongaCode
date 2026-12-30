@@ -111,6 +111,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     }));
     return {
       badge: scene.spec.badge,
+      caption: scene.spec.caption,
       surface,
       displayUrl: scene.browser?.displayUrl ?? null,
       lanUrl: scene.browser?.lanUrl ?? null,
@@ -818,6 +819,28 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     pointer-events: none;
     z-index: 24;
   }
+  .caption-bar {
+    position: fixed;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    max-width: 1768px;
+    padding: 11px 30px;
+    border-radius: 12px;
+    background: rgba(20, 26, 42, 0.97);
+    border: 2px solid #7cc4fa;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.8);
+    color: #ffffff;
+    font-size: 26px;
+    line-height: 32px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    text-align: center;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 30;
+  }
 </style>
 </head>
 <body>
@@ -934,6 +957,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     <div class="pointer-ripple" id="pointer-ripple"></div>
     <div class="pointer" id="pointer"><svg width="15" height="26" viewBox="0 0 15 26"><path d="M0 0 L0 21.5 L5.2 16.6 L8.6 24.6 L12.2 23.1 L8.9 15.3 L15.6 15.3 Z" fill="#ffffff" stroke="#14131f" stroke-width="1.5" stroke-linejoin="round"/></svg></div>
   </div>
+  <div class="caption-bar" id="caption-bar"></div>
 
 <script>
 const DATA = ${payloadJson};
@@ -960,6 +984,7 @@ const pointerEl = document.getElementById('pointer');
 const rippleEl = document.getElementById('pointer-ripple');
 const touchDot = document.getElementById('touch-dot');
 const touchRipple = document.getElementById('touch-ripple');
+const captionBar = document.getElementById('caption-bar');
 const canvasA = document.getElementById('canvas-a');
 const canvasB = document.getElementById('canvas-b');
 const outroLayer = document.getElementById('outro-layer');
@@ -1495,6 +1520,13 @@ const setEvalOpacity = (value) => {
   if (evalLayer) evalLayer.style.opacity = String(value);
 };
 
+const setCaption = (text, alpha) => {
+  if (!captionBar) return;
+  const shown = typeof text === 'string' ? text : '';
+  if (captionBar.textContent !== shown) captionBar.textContent = shown;
+  captionBar.style.opacity = shown ? String(clamp01(alpha)) : '0';
+};
+
 const titlebarLabel = (badge) => (DATA.showVersion ? badge + '  ·  v' + DATA.version : badge);
 
 window.__renderFrame = async (frameIndex) => {
@@ -1510,6 +1542,7 @@ window.__renderFrame = async (frameIndex) => {
     setEvalOpacity(1);
     applyEvalReveal(1.5);
     outroLayer.style.opacity = String(alpha);
+    setCaption('', 0);
     titlebarPill.style.opacity = String(1 - alpha);
     titlebarPill.textContent = titlebarLabel(DATA.evalCard.badge);
     titlebarCenter.textContent = DATA.title;
@@ -1543,6 +1576,7 @@ window.__renderFrame = async (frameIndex) => {
           titlebarCenter.textContent = DATA.title;
           titlebarPill.style.opacity = '1';
           titlebarPill.textContent = titlebarLabel(outScene.badge);
+          setCaption(outScene.caption, 1 - alpha);
           updateBrowserChrome(inScene);
           browserWindow.style.transformOrigin = '52.2% 98.3%';
           if (progress <= 0.22) {
@@ -1628,6 +1662,7 @@ window.__renderFrame = async (frameIndex) => {
           phoneFrame.style.transform = 'translateY(' + phoneY.toFixed(2) + 'px) scale(' + phoneScale.toFixed(4) + ')';
           if (alpha < 0.5) applyView(outScene, outFrame);
           else applyView(inScene, 0);
+          setCaption(outScene.surface === 'webui-mobile' ? '' : outScene.caption, outScene.surface === 'webui-mobile' ? 0 : 1 - alpha);
           return;
         }
 
@@ -1646,6 +1681,7 @@ window.__renderFrame = async (frameIndex) => {
           titlebarPill.style.opacity = '1';
           titlebarPill.textContent = titlebarLabel(activeScene.badge);
         }
+        setCaption(alpha < 0.5 ? outScene.caption : inScene.caption, 1);
         if (alpha < 0.5) applyView(outScene, outFrame);
         else applyView(inScene, 0);
         return;
@@ -1665,6 +1701,7 @@ window.__renderFrame = async (frameIndex) => {
         else clearView();
         outroLayer.style.opacity = '0';
         setEvalOpacity(alpha);
+        setCaption(outScene.surface === 'webui-mobile' ? '' : outScene.caption, outScene.surface === 'webui-mobile' ? 0 : 1 - alpha);
         applyEvalReveal(alpha * 0.14);
         titlebarCenter.textContent = DATA.title;
         titlebarPill.style.opacity = '1';
@@ -1694,6 +1731,7 @@ window.__renderFrame = async (frameIndex) => {
         if (alpha < 0.5) applyView(outScene, outFrame);
         else clearView();
         outroLayer.style.opacity = '1';
+        setCaption('', 0);
         titlebarCenter.textContent = DATA.title;
         titlebarPill.style.opacity = '0';
         renderMascotCanvas(false);
@@ -1717,6 +1755,7 @@ window.__renderFrame = async (frameIndex) => {
       if (alpha < 0.5) applyView(outScene, outFrame);
       else clearView();
       outroLayer.style.opacity = String(alpha);
+      setCaption(outScene.caption, 1 - alpha);
       titlebarCenter.textContent = DATA.title;
       titlebarPill.style.opacity = String(1 - alpha);
       renderMascotCanvas(false);
@@ -1736,6 +1775,7 @@ window.__renderFrame = async (frameIndex) => {
     hideSlot('B');
     outroLayer.style.opacity = '0';
     setEvalOpacity(1);
+    setCaption('', 0);
     applyEvalReveal(0.14 + evalSec);
     titlebarCenter.textContent = DATA.title;
     titlebarPill.style.opacity = '1';
@@ -1783,6 +1823,7 @@ window.__renderFrame = async (frameIndex) => {
       if (snap && snap.url) await setImgSrc(mobileImg, snap.url);
       updateMobileChrome(scene);
       mobileLayer.style.opacity = '1';
+      setCaption('', 0);
       applyView(scene, localFrame);
       return;
     }
@@ -1793,6 +1834,7 @@ window.__renderFrame = async (frameIndex) => {
       hideSlot('A');
       await drawSlot('B', scene, localFrame, timeSec, 1);
       browserWindow.style.opacity = '1';
+      setCaption(scene.caption, 1);
       updateBrowserChrome(scene);
       applyView(scene, localFrame);
       return;
@@ -1801,6 +1843,7 @@ window.__renderFrame = async (frameIndex) => {
     resetLayers();
     await drawSlot('A', scene, localFrame, timeSec, 1);
     hideSlot('B');
+    setCaption(scene.caption, 1);
     applyView(scene, localFrame);
     titlebarCenter.textContent = DATA.title;
     titlebarPill.style.opacity = '1';
@@ -1814,6 +1857,7 @@ window.__renderFrame = async (frameIndex) => {
   hideSlot('A');
   hideSlot('B');
   setEvalOpacity(0);
+  setCaption('', 0);
   outroLayer.style.opacity = '1';
   titlebarCenter.textContent = DATA.title;
   titlebarPill.style.opacity = '0';
@@ -1862,6 +1906,12 @@ export const renderDemoArtifacts = async (
     chrome,
     [
       '--headless=new',
+      '--use-mock-keychain',
+      '--password-store=basic',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-sync',
+      '--disable-extensions',
       '--disable-gpu',
       '--no-sandbox',
       '--disable-dev-shm-usage',
@@ -1872,7 +1922,14 @@ export const renderDemoArtifacts = async (
       `--user-data-dir=${chromeProfile}`,
       'about:blank',
     ],
-    { stdio: ['ignore', 'ignore', 'pipe'] },
+    {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      env: {
+        PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+        HOME: chromeProfile,
+        TMPDIR: chromeProfile,
+      },
+    },
   );
   chromeChild.stderr.setEncoding('utf8');
 

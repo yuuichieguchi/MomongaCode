@@ -544,6 +544,7 @@ export const dryRun = async ({ plan, steps, perturbation, fillers }: DryRunInput
           const port: DiagnosticsToolPort = {
             traceAttest: unsupported,
             oracleCheck: unsupported,
+            appProof: unsupported,
             settingsManage: unsupported,
             skillEvolve: unsupported,
             policyVerify: unsupported,

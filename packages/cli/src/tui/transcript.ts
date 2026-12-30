@@ -163,7 +163,17 @@ export const setThoughtWindow = (store: TranscriptStore, window: number): void =
 
 export const hasHiddenLines = (entry: ToolEntry): boolean => {
   if (entry.denial !== undefined) return false;
-  if (entry.diff !== undefined) return entry.diff.hunks !== undefined && diffRowCount(entry.diff.hunks) > DIFF_PREVIEW_ROWS;
+  if (entry.diff !== undefined) {
+    if (entry.diff.hunks !== undefined && diffRowCount(entry.diff.hunks) > DIFF_PREVIEW_ROWS) return true;
+    const blastIdx = entry.output?.indexOf('\n\nBlast radius (') ?? -1;
+    const lspIdx = entry.output?.indexOf('\n\nLSP diagnostics') ?? -1;
+    const start = [blastIdx, lspIdx].filter((idx) => idx >= 0);
+    if (start.length > 0 && entry.output !== undefined) {
+      const lines = entry.output.slice(Math.min(...start) + 2).split('\n').filter((line) => line.trim() !== '');
+      return lines.length > 4;
+    }
+    return false;
+  }
   return entry.tail !== undefined && entry.tail.hidden > 0;
 };
 

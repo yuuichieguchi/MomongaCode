@@ -1,4 +1,4 @@
-import { CODE_GRAPH_TOOL_NAME, ORACLE_CHECK_TOOL_NAME } from '@momonga/protocol';
+import { APP_PROOF_TOOL_NAME, CODE_GRAPH_TOOL_NAME, ORACLE_CHECK_TOOL_NAME } from '@momonga/protocol';
 import { deferredSetOf } from '@momonga/memory';
 import type { Run, RuntimeStore, Session } from '@momonga/store';
 import type { ToolSet } from '@momonga/tools';
@@ -60,7 +60,7 @@ export const deferredPinFor = async (input: {
 
 export const LARGE_WINDOW_EAGER_CODE_INTEL_TOKENS = 65_536;
 
-const LARGE_WINDOW_EAGER_TOOLS: ReadonlySet<string> = new Set([CODE_GRAPH_TOOL_NAME, ORACLE_CHECK_TOOL_NAME]);
+const LARGE_WINDOW_EAGER_TOOLS: ReadonlySet<string> = new Set([CODE_GRAPH_TOOL_NAME, ORACLE_CHECK_TOOL_NAME, APP_PROOF_TOOL_NAME]);
 
 export const claimDeferredOf = (
   pinned: readonly string[] | undefined,

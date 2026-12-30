@@ -2,6 +2,7 @@ import { api, subscribeEvents, UnauthorizedError } from './api.ts';
 import { renderAuthScreen } from './components/auth-screen.ts';
 import { mountChatView } from './components/chat-view.ts';
 import type { ChatController } from './components/chat-view.ts';
+import { renderChangesProofView } from './components/changes-proof-view.ts';
 import { renderCodeGraphView } from './components/codegraph-view.ts';
 import { renderExtensionsView } from './components/extensions-view.ts';
 import { renderInspectView } from './components/inspect-view.ts';
@@ -49,6 +50,11 @@ const AGENT_ACTIVE_SVG = `<svg width="15" height="15" viewBox="0 0 16 16" aria-h
 const AGENT_INACTIVE_SVG = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.4L13.6 8L8 13.6L2.4 8Z"/></svg>`;
 
 const TOOLS_NAV: readonly { readonly id: WebUiPanel; readonly label: string; readonly icon: string }[] = [
+  {
+    id: 'proof',
+    label: 'Changes & Proof',
+    icon: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="12" height="9" rx="1.5"/><path d="M5 13.5h6M5.5 7.2l1.8 1.8 3.2-3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  },
   {
     id: 'inspect',
     label: 'Inspect',
@@ -184,6 +190,9 @@ const bootstrap = async (): Promise<void> => {
         </div>
         <div class="topbar-right">
           <span class="status-dot" id="conn-dot" title="Connected"></span>
+          <button type="button" class="topbar-pill topbar-proof-btn" id="topbar-proof-btn" title="Open Changes &amp; Visual Proof">
+            <span>Changes &amp; Proof</span>
+          </button>
           <div class="dropdown-anchor" id="model-anchor">
             <button type="button" class="topbar-pill" id="model-pill-btn" aria-haspopup="menu" aria-expanded="false" title="Switch or add model">
               <span id="model-pill-label"></span>
@@ -269,6 +278,10 @@ const bootstrap = async (): Promise<void> => {
     sidebarEl.classList.toggle('open', open);
     backdropEl.classList.toggle('open', open);
   });
+  appEl.querySelector('#topbar-proof-btn')?.addEventListener('click', () => {
+    toolsExpanded = true;
+    switchPanel('proof');
+  });
   backdropEl.addEventListener('click', closeSidebarMobile);
 
   const renderNav = (): void => {
@@ -348,6 +361,8 @@ const bootstrap = async (): Promise<void> => {
     if (panel === 'chat') {
       chatCtrl = mountChatView(mainAreaEl, toast);
       chatCtrl.update(snapshot);
+    } else if (panel === 'proof') {
+      void renderChangesProofView(mainAreaEl, toast);
     } else if (panel === 'inspect') {
       void renderInspectView(mainAreaEl, toast, tab);
     } else if (panel === 'codegraph') {

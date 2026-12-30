@@ -1,4 +1,4 @@
-export type WebUiPanel = 'chat' | 'inspect' | 'codegraph' | 'oracles' | 'models' | 'settings' | 'memory' | 'extensions' | 'terminal';
+export type WebUiPanel = 'chat' | 'proof' | 'inspect' | 'codegraph' | 'oracles' | 'models' | 'settings' | 'memory' | 'extensions' | 'terminal';
 export type ThemeId = 'auto' | 'dark' | 'light' | 'dark-colorblind' | 'light-colorblind';
 
 export type WebUiUserQuestion = {

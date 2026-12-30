@@ -974,6 +974,8 @@ describe('demo-video Web UI and mobile surfaces (v0.11.0)', () => {
       expect(html).toContain('id="web-img-a"');
       expect(html).toContain('id="mobile-layer"');
       expect(html).toContain('id="mobile-img"');
+      expect(html).toContain('id="caption-bar"');
+      expect(html.indexOf('id="caption-bar"')).toBeGreaterThan(html.indexOf('</div>\n  <div class="caption-bar"'));
       expect(html).toContain('id="touch-dot"');
       expect(html).toContain('http://192.168.1.25:4321/');
       expect(html).toContain('desk.png');
@@ -984,13 +986,16 @@ describe('demo-video Web UI and mobile surfaces (v0.11.0)', () => {
     });
   });
 
-  it('loads the shipped 0.12.0 version file with monorepo false-done scenes and eval card', () => {
+  it('loads the shipped 0.12.0 version file with live blast radius, AppProof, and Web UI Changes & Proof scenes', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..');
     const plan = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--version', '0.12.0']));
-    expect(plan.scenes.map((scene) => scene.id)).toEqual(['false-done-catch', 'live-inspect', 'webui-handoff']);
+    expect(plan.scenes.map((scene) => [scene.id, scene.surface ?? 'terminal'])).toEqual([
+      ['blast-and-live-proof', 'terminal'],
+      ['webui-switch', 'terminal'],
+      ['changes-proof-review', 'webui-desktop'],
+    ]);
     const firstSceneSteps = plan.scenes[0]?.steps ?? [];
     const typedPrompt = firstSceneSteps.find((step) => step.do === 'type');
-    expect(typedPrompt && typedPrompt.do === 'type' ? typedPrompt.text : '').toContain('with CodeGraph');
-    expect(plan.evalCard?.rows).toHaveLength(3);
+    expect(typedPrompt && typedPrompt.do === 'type' ? typedPrompt.text : '').toContain('with AppProof');
   });
 });

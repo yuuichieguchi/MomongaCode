@@ -3,6 +3,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { SETTINGS_SCHEMA, SETTING_READ_POINTS, settingReadPointOf } from '@momonga/config';
 import type { SettingsLayer, SettingsOperation } from '@momonga/config';
 import type {
+  AppProofRequest,
   CodeGraphRequest,
   ElicitationAnswerRecord,
   ImageAttachment,
@@ -728,6 +729,42 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       }
       const body = await readJsonBody(req);
       sendJson(res, 200, await backend.mutateOracle(body as Omit<OracleMutateRequest, 'cwd'>));
+      return;
+    }
+
+    // Visual Proof & Workspace Changes
+    if (method === 'POST' && pathname === '/api/proof/run') {
+      if (backend.runAppProof === undefined) {
+        sendJson(res, 501, { error: 'AppProof is not available.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await backend.runAppProof(body as Omit<AppProofRequest, 'cwd'>));
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/proof/changes') {
+      if (backend.workspaceChanges === undefined) {
+        sendJson(res, 501, { error: 'Workspace changes view is not available.' });
+        return;
+      }
+      sendJson(res, 200, await backend.workspaceChanges());
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/worktrees') {
+      if (backend.manageWorktree === undefined) {
+        sendJson(res, 501, { error: 'Worktree management is not available.' });
+        return;
+      }
+      sendJson(res, 200, await backend.manageWorktree({ action: 'compare', includePullRequests: false }));
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/worktrees') {
+      if (backend.manageWorktree === undefined) {
+        sendJson(res, 501, { error: 'Worktree management is not available.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await backend.manageWorktree(body as import('@momonga/protocol').WorktreeActionRequest));
       return;
     }
 
