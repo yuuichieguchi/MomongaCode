@@ -400,6 +400,12 @@ export const buildRemoteBootstrapScript = (options: { readonly model: string; re
     '    print(f"[momonga-colab] pulling {MODEL_NAME}...", flush=True)',
     '    subprocess.run(["ollama", "pull", MODEL_NAME], check=True)',
     '',
+    'print(f"[momonga-colab] warming up {MODEL_NAME}...", flush=True)',
+    'warmup_body = json.dumps({"model": MODEL_NAME, "messages": [{"role": "user", "content": "hi"}], "stream": False, "think": False, "options": {"num_ctx": 32768, "num_predict": 1}}).encode("utf-8")',
+    'warmup_req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=warmup_body, headers={"content-type": "application/json"}, method="POST")',
+    'with urllib.request.urlopen(warmup_req, timeout=240) as warmup_resp:',
+    '    warmup_resp.read()',
+    '',
     'print("MOMONGA_COLAB_READY:" + json.dumps({"ready": True, "model": MODEL_NAME}), flush=True)',
   ].join('\n');
 };
@@ -892,7 +898,7 @@ export const runColabRealCheck = async (argv: readonly string[], deps: ColabChec
       deps.out(`[check:colab] bootstrapping Ollama + model "${options.model}" and arming VM watchdog...\n`);
       const bootstrapped = await deps.runCommand(
         colabBin,
-        ['--auth', options.auth, 'exec', '-s', options.session, '--timeout', '180', '-f', bootstrapFile],
+        ['--auth', options.auth, 'exec', '-s', options.session, '--timeout', '300', '-f', bootstrapFile],
         { timeoutMs: Math.min(REMOTE_EXEC_TIMEOUT_MS, remainingMs()) },
       );
       if (aborted) return EXIT_INTERRUPTED;

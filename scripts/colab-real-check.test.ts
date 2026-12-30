@@ -264,6 +264,8 @@ describe('colab-real-check argument parsing and helpers', () => {
     expect(script).toContain('MODEL_NAME = "qwen3-coder:30b"');
     expect(script).toContain('OLLAMA_CONTEXT_LENGTH');
     expect(script).toContain('32768');
+    expect(script).toContain('warming up');
+    expect(script).toContain('/api/chat');
     expect(script).toContain('start_new_session=True');
     expect(script).toContain('os.kill(kernel_pid, sig)');
   });
