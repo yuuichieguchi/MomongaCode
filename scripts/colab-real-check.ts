@@ -382,6 +382,8 @@ export const buildRemoteBootstrapScript = (options: { readonly model: string; re
     '    print("[momonga-colab] starting ollama serve...", flush=True)',
     '    env = os.environ.copy()',
     `    env["OLLAMA_HOST"] = "127.0.0.1:${REMOTE_OLLAMA_PORT}"`,
+    '    env["OLLAMA_CONTEXT_LENGTH"] = "32768"',
+    '    env["OLLAMA_KEEP_ALIVE"] = "30m"',
     '    with open("/tmp/momonga-ollama.log", "a") as ollama_log:',
     '        subprocess.Popen(["ollama", "serve"], env=env, start_new_session=True, stdout=ollama_log, stderr=ollama_log)',
     '    deadline = time.monotonic() + 60',
@@ -447,9 +449,9 @@ const buildCheckSettings = (options: { localPort: number; model: string; platfor
     start: `colab/${options.model}`,
     connections: [
       {
-        adapter: 'chat-completions',
+        adapter: 'ollama',
         provider: 'colab',
-        baseUrl: `http://127.0.0.1:${options.localPort}/v1`,
+        baseUrl: `http://127.0.0.1:${options.localPort}`,
         models: [
           {
             id: options.model,
@@ -908,7 +910,7 @@ export const runColabRealCheck = async (argv: readonly string[], deps: ColabChec
       deps.out(`[check:colab] opening ephemeral SSH tunnel on 127.0.0.1:${localPort}...\n`);
       tunnelProcess = deps.spawnProcess(sshBin, sshArgs, { env: deps.env });
 
-      await deps.waitForHttp(`http://127.0.0.1:${localPort}/v1/models`, {
+      await deps.waitForHttp(`http://127.0.0.1:${localPort}/api/tags`, {
         timeoutMs: Math.min(TUNNEL_READY_TIMEOUT_MS, remainingMs()),
         isAborted: () => aborted,
         tunnelExited: tunnelProcess.exited,

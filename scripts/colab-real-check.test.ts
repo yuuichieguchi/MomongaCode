@@ -262,6 +262,8 @@ describe('colab-real-check argument parsing and helpers', () => {
     const script = buildRemoteBootstrapScript({ model: 'qwen3-coder:30b', maxMinutes: 12 });
     expect(script).toContain('HARD_TTL_SECONDS = 720');
     expect(script).toContain('MODEL_NAME = "qwen3-coder:30b"');
+    expect(script).toContain('OLLAMA_CONTEXT_LENGTH');
+    expect(script).toContain('32768');
     expect(script).toContain('start_new_session=True');
     expect(script).toContain('os.kill(kernel_pid, sig)');
   });
@@ -279,7 +281,13 @@ describe('colab-real-check argument parsing and helpers', () => {
       try {
         const socketPath = path.join(ws.home, '.momonga', 'run', 'g1', 'supervisor.sock');
         expect(Buffer.byteLength(socketPath)).toBeLessThan(90);
-        expect(fs.existsSync(path.join(ws.home, '.momonga', 'settings.json'))).toBe(true);
+        const settingsPath = path.join(ws.home, '.momonga', 'settings.json');
+        expect(fs.existsSync(settingsPath)).toBe(true);
+        const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as {
+          models: { connections: Array<{ adapter: string; baseUrl: string }> };
+        };
+        expect(settings.models.connections[0]?.adapter).toBe('ollama');
+        expect(settings.models.connections[0]?.baseUrl).toBe('http://127.0.0.1:19000');
       } finally {
         await ws.cleanup();
       }
