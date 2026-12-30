@@ -485,4 +485,191 @@ describe('worker stopGate non-destructive false-done prevention', () => {
     expect(env.run(run.id).status).toBe('COMPLETED');
     expect(called).toBe(false);
   });
+
+  it('catches 2-hop barrel options-object required key on Edit and stopGate without wiping valid edits', async () => {
+    const env = await makeEnv({ mode: 'bypassPermissions' });
+    const exec = createHostExec({
+      PATH: MINIMAL_CHILD_PATH,
+      HOME: env.home,
+      GIT_AUTHOR_NAME: 'Worker Tester',
+      GIT_AUTHOR_EMAIL: 'worker@example.com',
+      GIT_COMMITTER_NAME: 'Worker Tester',
+      GIT_COMMITTER_EMAIL: 'worker@example.com',
+    });
+    const signal = new AbortController().signal;
+    await exec('git', ['-C', env.project, 'init', '-b', 'main'], { signal });
+    await commitRepo(
+      env.project,
+      exec,
+      {
+        'package.json': '{\n  "name": "acme-mono",\n  "type": "module"\n}\n',
+        'packages/core/src/tax.js': 'export function computeTotal({ subtotal, rate }) {\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}\n',
+        'packages/core/src/index.js': "export { computeTotal } from './tax.js';\n",
+        'packages/orders/src/receipt.js': "import { computeTotal } from '@acme/core';\nexport function formatReceipt(subtotal, rate) {\n  return `total=${computeTotal({ subtotal, rate })}`;\n}\n",
+      },
+      'c1: init monorepo barrel options',
+    );
+
+    const taxPath = path.join(env.project, 'packages/core/src/tax.js');
+    const receiptPath = path.join(env.project, 'packages/orders/src/receipt.js');
+
+    env.gateway.script.push(
+      callsStep([
+        { callId: 'r1', name: 'Read', args: { file_path: taxPath } },
+        { callId: 'r2', name: 'Read', args: { file_path: receiptPath } },
+      ]),
+      callsStep([
+        {
+          callId: 'e1',
+          name: 'Edit',
+          args: {
+            file_path: taxPath,
+            old_string: 'export function computeTotal({ subtotal, rate }) {',
+            new_string: 'export function computeTotal({ subtotal, rate, currency }) {\n  if (!currency) throw new Error("currency required");',
+          },
+        },
+      ]),
+      textStep('Updated computeTotal options.'),
+      callsStep([
+        {
+          callId: 'e2',
+          name: 'Edit',
+          args: {
+            file_path: receiptPath,
+            old_string: 'computeTotal({ subtotal, rate })',
+            new_string: "computeTotal({ subtotal, rate, currency: 'USD' })",
+          },
+        },
+      ]),
+      textStep('Updated receipt caller.'),
+    );
+
+    const workflow = workflowCreateHelper(env, exec);
+    const run = await env.enqueue('Require currency option');
+    const worker = env.worker('w-barrel-options', {
+      toolList: withRealFileTools(env),
+      tools: nodeToolsOverride(),
+      codeGraphOracle: {
+        inspectPostWrite: (input) => workflow.inspectPostWriteBlastRadius(input),
+        checkStopGate: (input, sig) => workflow.checkStopGateOracles(input, sig),
+      },
+    });
+    await env.runOnce(worker);
+
+    expect(env.run(run.id).status, JSON.stringify(env.run(run.id).error)).toBe('COMPLETED');
+    const e1Done = env.ofType(run.id, 'tool.completed').find((e) => e.output.includes('tax.js'));
+    expect(e1Done?.output).toContain('packages/orders/src/receipt.js');
+    expect(e1Done?.output).toContain("missing newly required property 'currency'");
+    const notices = env.ofType(run.id, 'notice');
+    expect(notices.some((n) => n.code === 'codegraph_oracle_rejected')).toBe(true);
+    expect(notices.some((n) => n.code === 'false_done_prevented')).toBe(true);
+  }, 20_000);
+
+  it('runs zero-config tsc --noEmit gate on modified TypeScript files when no LSP server is configured', async () => {
+    const env = await makeEnv({ mode: 'bypassPermissions' });
+    const exec = createHostExec({
+      PATH: MINIMAL_CHILD_PATH,
+      HOME: env.home,
+      GIT_AUTHOR_NAME: 'Worker Tester',
+      GIT_AUTHOR_EMAIL: 'worker@example.com',
+      GIT_COMMITTER_NAME: 'Worker Tester',
+      GIT_COMMITTER_EMAIL: 'worker@example.com',
+    });
+    const signal = new AbortController().signal;
+    await exec('git', ['-C', env.project, 'init', '-b', 'main'], { signal });
+    await commitRepo(
+      env.project,
+      exec,
+      {
+        'package.json': '{\n  "name": "ts-gate-repo",\n  "type": "module"\n}\n',
+        'tsconfig.json': JSON.stringify(
+          {
+            compilerOptions: {
+              target: 'ES2022',
+              module: 'NodeNext',
+              moduleResolution: 'NodeNext',
+              allowImportingTsExtensions: true,
+              noEmit: true,
+              strict: true,
+              skipLibCheck: true,
+              types: [],
+            },
+            include: ['src/**/*.ts'],
+          },
+          null,
+          2,
+        ),
+        'src/math.ts': 'export function add(a: number, b: number): number {\n  return a + b;\n}\n',
+        'src/app.ts': "import { add } from './math.ts';\nexport const sum: number = add(1, 2);\n",
+      },
+      'c1: init ts repo',
+    );
+
+    const binDir = path.join(env.project, 'node_modules', '.bin');
+    fs.mkdirSync(binDir, { recursive: true });
+    const realTsc = path.resolve(process.cwd(), 'node_modules', '.bin', 'tsc');
+    fs.symlinkSync(realTsc, path.join(binDir, 'tsc'));
+
+    const workflow = workflowCreateHelper(env, exec);
+    const mathPath = path.join(env.project, 'src/math.ts');
+
+    env.gateway.script.push(
+      callsStep([{ callId: 'r1', name: 'Read', args: { file_path: mathPath } }]),
+      // Return type changed from number -> string (arity unchanged, breaks src/app.ts!)
+      callsStep([
+        {
+          callId: 'e1',
+          name: 'Edit',
+          args: {
+            file_path: mathPath,
+            old_string: 'export function add(a: number, b: number): number {\n  return a + b;\n}',
+            new_string: 'export function add(a: number, b: number): string {\n  return String(a + b);\n}',
+          },
+        },
+      ]),
+      textStep('Changed add return type.'),
+      // Incremental fix restores number return type
+      callsStep([
+        {
+          callId: 'e2',
+          name: 'Edit',
+          args: {
+            file_path: mathPath,
+            old_string: 'export function add(a: number, b: number): string {\n  return String(a + b);\n}',
+            new_string: 'export function add(a: number, b: number): number {\n  return a + b;\n}',
+          },
+        },
+      ]),
+      textStep('Restored add return type.'),
+    );
+
+    const run = await env.enqueue('Update add return type');
+    const worker = env.worker('w-tsc-gate', {
+      toolList: withRealFileTools(env),
+      tools: nodeToolsOverride(),
+      codeGraphOracle: {
+        inspectPostWrite: (input) => workflow.inspectPostWriteBlastRadius(input),
+        checkStopGate: (input, sig) => workflow.checkStopGateOracles(input, sig),
+      },
+    });
+    await env.runOnce(worker);
+
+    expect(env.run(run.id).status, JSON.stringify(env.run(run.id).error)).toBe('COMPLETED');
+    const notices = env.ofType(run.id, 'notice');
+    expect(notices.some((n) => n.code === 'codegraph_oracle_rejected' && n.message.includes('[TypeScript check failed]'))).toBe(true);
+    expect(notices.some((n) => n.code === 'false_done_prevented')).toBe(true);
+  }, 25_000);
 });
+
+const workflowCreateHelper = (env: Env, exec: ReturnType<typeof createHostExec>) =>
+  createWorkflowService({
+    store: env.store,
+    clock: env.clock,
+    timers: createFakeTimers(env.clock),
+    files: nodeFileSystem,
+    random: systemRandom,
+    lock: testKernelLock(),
+    notifier: createRunNotifier(),
+    execCommand: exec,
+    defaults: { runTimeoutMs: 60_000, limits: { maxSteps: 20, maxTotalTokens: 100_000, approvalTtlMs: 30_000, loopThreshold: 4 } },
+  });

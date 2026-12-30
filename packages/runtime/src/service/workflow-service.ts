@@ -4,6 +4,8 @@ import {
   DEFAULT_CODE_GRAPH_MAX_FILES,
   DEFAULT_ORACLE_MAX_COMMITS,
   MAX_CODE_GRAPH_FILE_BYTES,
+  ORACLE_HISTORY_MAX_FILES,
+  ORACLE_WORKSPACE_MAX_FILES,
   SUPPORTED_CODE_GRAPH_LANGUAGES,
   backtestAndPromoteOracles,
   buildHierarchicalCodeGraph,
@@ -20,6 +22,7 @@ import {
   normalizeGraphPath,
   outlineSourceFile,
   parseOracleStoreFile,
+  prioritizeProductionPaths,
   recordOracleOverride,
   restoreOracleRule,
   ruleToView,
@@ -215,6 +218,8 @@ const STOP_GATE_LSP_BOUND_MS = 4000;
 const CODE_GRAPH_MAX_FILES_CAP = 2000;
 const CODE_GRAPH_LSP_ENRICH_CAP = 25;
 const CODE_GRAPH_WALK_FOLDER_LEVELS = 12;
+const WORKSPACE_FILE_CACHE_MAX = 8_000;
+const WORKSPACE_READ_BATCH_SIZE = 64;
 const CODE_GRAPH_SKIPPED_DIRS: ReadonlySet<string> = new Set([
   '.git',
   'node_modules',
@@ -425,6 +430,34 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
   const execHost = options.execCommand ?? createHostExec(options.env ?? { PATH: MINIMAL_CHILD_PATH });
   let fallbackSovereignVerifier: SovereignDeclassifyVerifier | undefined;
   const oracleWarmups = new Map<string, Promise<void>>();
+  const workspaceFileCache = new Map<
+    string,
+    { readonly mtimeMs: number; readonly size: number; readonly sha256: string; readonly content: string }
+  >();
+
+  const readCachedWorkspaceFile = async (
+    absPath: string,
+  ): Promise<{ readonly content: string; readonly sha256: string } | undefined> => {
+    const stat = await files.stat(absPath).catch(() => undefined);
+    if (stat === undefined || !stat.isFile() || stat.size > MAX_CODE_GRAPH_FILE_BYTES) return undefined;
+    const cached = workspaceFileCache.get(absPath);
+    if (cached !== undefined && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      workspaceFileCache.delete(absPath);
+      workspaceFileCache.set(absPath, cached);
+      return { content: cached.content, sha256: cached.sha256 };
+    }
+    const content = await files.readTextFile(absPath).catch(() => undefined);
+    if (content === undefined || content.includes('\u0000')) return undefined;
+    const entry = { mtimeMs: stat.mtimeMs, size: stat.size, sha256: sha256Hex(content), content };
+    if (workspaceFileCache.has(absPath)) workspaceFileCache.delete(absPath);
+    workspaceFileCache.set(absPath, entry);
+    while (workspaceFileCache.size > WORKSPACE_FILE_CACHE_MAX) {
+      const oldest = workspaceFileCache.keys().next().value;
+      if (oldest === undefined) break;
+      workspaceFileCache.delete(oldest);
+    }
+    return { content: entry.content, sha256: entry.sha256 };
+  };
 
   const requireRootSession = (sessionId: string): Session => {
     const session = store.getSession(sessionId);
@@ -1754,23 +1787,30 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
 
     const sourceFiles: CodeGraphSourceFile[] = [];
     let lspEnrichedCount = 0;
-    for (const rel of filteredCandidates) {
+    for (let i = 0; i < filteredCandidates.length; i += WORKSPACE_READ_BATCH_SIZE) {
       signal.throwIfAborted();
-      const absPath = path.join(cwd, rel);
-      const stat = await files.stat(absPath).catch(() => undefined);
-      if (stat === undefined || !stat.isFile() || stat.size > MAX_CODE_GRAPH_FILE_BYTES) continue;
-      const content = await files.readTextFile(absPath).catch(() => undefined);
-      if (content === undefined || content.includes('\u0000')) continue;
-      let lspSymbols: readonly ExternalLspSymbol[] | undefined;
-      if (request.useLsp === true && options.lspSymbolsOf !== undefined && lspEnrichedCount < CODE_GRAPH_LSP_ENRICH_CAP) {
-        lspEnrichedCount += 1;
-        lspSymbols = await options.lspSymbolsOf(cwd, absPath, content, signal).catch(() => undefined);
+      const batch = filteredCandidates.slice(i, i + WORKSPACE_READ_BATCH_SIZE);
+      const reads = await Promise.all(
+        batch.map(async (rel) => {
+          const absPath = path.join(cwd, rel);
+          const read = await readCachedWorkspaceFile(absPath);
+          return read === undefined ? undefined : { rel, absPath, content: read.content, sha256: read.sha256 };
+        }),
+      );
+      for (const item of reads) {
+        if (item === undefined) continue;
+        let lspSymbols: readonly ExternalLspSymbol[] | undefined;
+        if (request.useLsp === true && options.lspSymbolsOf !== undefined && lspEnrichedCount < CODE_GRAPH_LSP_ENRICH_CAP) {
+          lspEnrichedCount += 1;
+          lspSymbols = await options.lspSymbolsOf(cwd, item.absPath, item.content, signal).catch(() => undefined);
+        }
+        sourceFiles.push({
+          path: item.rel,
+          content: item.content,
+          sha256: item.sha256,
+          ...(lspSymbols === undefined || lspSymbols.length === 0 ? {} : { lspSymbols }),
+        });
       }
-      sourceFiles.push({
-        path: rel,
-        content,
-        ...(lspSymbols === undefined || lspSymbols.length === 0 ? {} : { lspSymbols }),
-      });
     }
 
     if (normalizedFocus.length > 0 && sourceFiles.length === 0 && !hasDeletedFocusInHead) {
@@ -1930,17 +1970,27 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     cwd: string,
     maxFiles: number,
     signal: AbortSignal,
+    discoveredPaths?: readonly string[],
   ): Promise<Record<string, string>> => {
-    const discovered = await discoverWorkspaceFiles(cwd, maxFiles, signal);
+    const sourcePaths =
+      discoveredPaths ?? (await discoverWorkspaceFiles(cwd, maxFiles, signal)).sourcePaths;
+    const selected =
+      maxFiles >= DEFAULT_CODE_GRAPH_MAX_FILES
+        ? prioritizeProductionPaths(sourcePaths, maxFiles)
+        : [...sourcePaths].sort().slice(0, maxFiles);
     const out: Record<string, string> = {};
-    for (const rel of discovered.sourcePaths.slice(0, maxFiles)) {
+    for (let i = 0; i < selected.length; i += WORKSPACE_READ_BATCH_SIZE) {
       signal.throwIfAborted();
-      const absPath = path.join(cwd, rel);
-      const stat = await files.stat(absPath).catch(() => undefined);
-      if (stat === undefined || !stat.isFile() || stat.size > MAX_CODE_GRAPH_FILE_BYTES) continue;
-      const content = await files.readTextFile(absPath).catch(() => undefined);
-      if (content === undefined || content.includes('\u0000')) continue;
-      out[rel] = content;
+      const batch = selected.slice(i, i + WORKSPACE_READ_BATCH_SIZE);
+      const loaded = await Promise.all(
+        batch.map(async (rel) => {
+          const read = await readCachedWorkspaceFile(path.join(cwd, rel));
+          return read === undefined ? undefined : ([rel, read.content] as const);
+        }),
+      );
+      for (const pair of loaded) {
+        if (pair !== undefined) out[pair[0]] = pair[1];
+      }
     }
     return out;
   };
@@ -2049,10 +2099,8 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       const lsTree = await execHost('git', ['-C', cwd, 'ls-tree', '-r', treeTarget], { signal }).catch(() => undefined);
       if (lsTree === undefined || lsTree.exitCode !== 0) continue;
 
-      const commitFiles: Record<string, string> = {};
-      let fileCount = 0;
+      const rawEntries: { readonly relPath: string; readonly oid: string }[] = [];
       for (const rawLine of lsTree.stdout.split('\n')) {
-        if (fileCount >= maxFiles) break;
         const tabIdx = rawLine.indexOf('\t');
         if (tabIdx <= 0) continue;
         const meta = rawLine.slice(0, tabIdx).trim().split(/\s+/);
@@ -2062,7 +2110,17 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         if (type !== 'blob' || oid === undefined || relPath === '') continue;
         if (relPath.split('/').some((seg) => CODE_GRAPH_SKIPPED_DIRS.has(seg))) continue;
         if (detectCodeGraphLanguage(relPath) === undefined) continue;
-
+        rawEntries.push({ relPath, oid });
+      }
+      const oidByPath = new Map(rawEntries.map((e) => [e.relPath, e.oid]));
+      const selectedPaths = prioritizeProductionPaths(
+        rawEntries.map((e) => e.relPath),
+        maxFiles,
+      );
+      const commitFiles: Record<string, string> = {};
+      for (const relPath of selectedPaths) {
+        const oid = oidByPath.get(relPath);
+        if (oid === undefined) continue;
         let text = blobCache.get(oid);
         if (text === undefined) {
           const catRes = await execHost('git', ['-C', cwd, 'cat-file', '-p', oid], { signal }).catch(() => undefined);
@@ -2075,7 +2133,6 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
         }
         if (text !== null) {
           commitFiles[relPath] = text;
-          fileCount += 1;
         }
       }
       commits.push({ id: hash.slice(0, 12), message: hash.slice(0, 12), files: commitFiles });
@@ -2110,7 +2167,10 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
   const evolveOracles: WorkflowService['evolveOracles'] = async (request, signal) => {
     const cwd = await requireDirectoryCwd(request.cwd);
     const maxCommits = Math.min(100, Math.max(2, request.maxCommits ?? DEFAULT_ORACLE_MAX_COMMITS));
-    const maxFiles = Math.min(CODE_GRAPH_MAX_FILES_CAP, Math.max(1, request.maxFiles ?? DEFAULT_CODE_GRAPH_MAX_FILES));
+    const maxFiles =
+      request.maxFiles === undefined
+        ? ORACLE_HISTORY_MAX_FILES
+        : Math.min(CODE_GRAPH_MAX_FILES_CAP, Math.max(1, request.maxFiles));
     const dryRun = request.dryRun === true;
     const storePath = resolveOracleStorePath(cwd);
 
@@ -2154,7 +2214,10 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
 
   const checkOracles: WorkflowService['checkOracles'] = async (request, signal) => {
     const cwd = await requireDirectoryCwd(request.cwd);
-    const maxFiles = Math.min(CODE_GRAPH_MAX_FILES_CAP, Math.max(1, request.maxFiles ?? DEFAULT_CODE_GRAPH_MAX_FILES));
+    const maxFiles =
+      request.maxFiles === undefined
+        ? ORACLE_WORKSPACE_MAX_FILES
+        : Math.min(CODE_GRAPH_MAX_FILES_CAP, Math.max(1, request.maxFiles));
     const { rules } = await readOracleStore(cwd);
     const activeRulesCount = rules.filter((r) => r.lifecycle === 'active').length;
     const currentFiles = await collectWorkspaceSourceMap(cwd, maxFiles, signal);
@@ -2380,7 +2443,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
           if (!storeState.exists) {
             void triggerOracleWarmup(input.cwd);
           }
-          loadedWorkspace = await collectWorkspaceSourceMap(input.cwd, DEFAULT_CODE_GRAPH_MAX_FILES, boundedSignal);
+          loadedWorkspace = await collectWorkspaceSourceMap(input.cwd, ORACLE_WORKSPACE_MAX_FILES, boundedSignal);
           return {
             workspaceFiles: loadedWorkspace,
             activeRules: storeState.rules.filter((r) => r.lifecycle === 'active'),
@@ -2442,7 +2505,8 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       return { kind: 'skipped', reason: 'no_source_mutations' };
     }
 
-    const currentFiles = await collectWorkspaceSourceMap(cwd, DEFAULT_CODE_GRAPH_MAX_FILES, signal);
+    const discovered = await discoverWorkspaceFiles(cwd, ORACLE_WORKSPACE_MAX_FILES, signal);
+    const currentFiles = await collectWorkspaceSourceMap(cwd, ORACLE_WORKSPACE_MAX_FILES, signal, discovered.sourcePaths);
     const baselineFiles = await reconstructPreRunFiles(cwd, currentFiles, stepsByFile, signal);
     const report = evaluateOracles(effectiveRules, baselineFiles, currentFiles);
 
@@ -2456,20 +2520,13 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       });
     }
 
-    // Layer B: Check LSP error diagnostics across modified/added files and direct importers of mutated exports
+    // Layer B: Check LSP error diagnostics across modified/added files and transitively impacted callers
     if (input.lsp !== undefined) {
-      const moduleByPath = new Map(report.currentGraph.modules.map((mod) => [mod.path, mod]));
-      const mutatedExportModules = new Set(
-        report.delta.mutatedSymbols
-          .filter((sym) => sym.exported && (sym.change === 'signature_changed' || sym.change === 'removed' || sym.change === 'added'))
-          .map((sym) => normalizeGraphPath(sym.modulePath)),
-      );
-      const lspCandidates = new Set<string>([...report.delta.modifiedModules, ...report.delta.addedModules]);
-      for (const modPath of mutatedExportModules) {
-        for (const importer of moduleByPath.get(modPath)?.importers ?? []) {
-          lspCandidates.add(normalizeGraphPath(importer));
-        }
-      }
+      const lspCandidates = new Set<string>([
+        ...report.delta.modifiedModules,
+        ...report.delta.addedModules,
+        ...report.delta.impactedModules,
+      ]);
       const lspErrors = await withTimeoutSignal(signal, STOP_GATE_LSP_BOUND_MS, (lspSignal) =>
         collectLspErrorsForPaths(
           cwd,
@@ -2477,7 +2534,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
           currentFiles,
           input.lsp,
           lspSignal,
-          8,
+          12,
         ),
       );
       if (lspErrors.length > 0) {
@@ -2491,12 +2548,50 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
       }
     }
 
-    // Layer C: Zero-config impacted test discovery and execution when static/LSP checks pass
+    // Layer B2: Zero-config project TypeScript typecheck gate when TS files were modified
+    const touchedSourcePaths = [...new Set([...report.delta.modifiedModules, ...report.delta.addedModules])];
+    if (
+      violations.length === 0 &&
+      input.runImpactedTests !== undefined &&
+      touchedSourcePaths.some((p) => /\.(?:ts|tsx|mts|cts)$/.test(p)) &&
+      (await fileExists(path.join(cwd, 'tsconfig.json'))) &&
+      (await fileExists(path.join(cwd, 'node_modules', '.bin', 'tsc')))
+    ) {
+      const tscRes = await input.runImpactedTests({
+        command: 'node_modules/.bin/tsc --noEmit --pretty false',
+        testPaths: [],
+      });
+      if (tscRes === 'interrupted') {
+        throw signal.reason instanceof Error ? signal.reason : new Error('TypeScript check interrupted');
+      }
+      if (tscRes !== 'denied' && !tscRes.passed) {
+        const errorLines = tscRes.output
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => /:\s*error\s+TS\d+:/.test(line));
+        const onlyCompositeRefError =
+          errorLines.length > 0 && errorLines.every((line) => /error\s+TS6310:/.test(line));
+        if (!onlyCompositeRefError) {
+          const affected = new Set<string>();
+          for (const line of errorLines) {
+            const match = /^([^\s(:]+)\(\d+,\d+\):\s+error\s+TS\d+:/.exec(line);
+            if (match?.[1] !== undefined) affected.add(normalizeGraphPath(match[1]));
+          }
+          const snippet = (errorLines.length > 0 ? errorLines.slice(0, 12).join('\n') : tscRes.output).slice(0, 1500);
+          violations.push({
+            ruleId: 'typecheck:tsc',
+            kind: 'impact_verified',
+            message: `[TypeScript check failed] node_modules/.bin/tsc --noEmit --pretty false exited with ${tscRes.exitCode ?? 2}:\n${snippet}`,
+            affectedPaths: [...affected].sort(),
+          });
+        }
+      }
+    }
+
+    // Layer C: Zero-config impacted test discovery and execution when static/LSP/typecheck pass
     let impactedTestsPassed: string[] | undefined;
     if (violations.length === 0 && input.runImpactedTests !== undefined) {
-      const touchedSourcePaths = [...new Set([...report.delta.modifiedModules, ...report.delta.addedModules])];
       if (touchedSourcePaths.length > 0) {
-        const discovered = await discoverWorkspaceFiles(cwd, DEFAULT_CODE_GRAPH_MAX_FILES, signal);
         const impactedTests = discoverImpactedTestPaths(report.currentGraph, touchedSourcePaths, discovered.sourcePaths);
         const command = await resolveImpactedTestCommand(cwd, impactedTests);
         if (command !== undefined) {

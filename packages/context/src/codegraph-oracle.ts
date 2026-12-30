@@ -114,7 +114,7 @@ const twoSegmentSrcPrefix = (rawPath: string): string | undefined => {
   return undefined;
 };
 
-const isTestLikePath = (rawPath: string): boolean => {
+export const isTestLikePath = (rawPath: string): boolean => {
   const norm = normalizeGraphPath(rawPath);
   return (
     norm.startsWith('test/') ||
@@ -126,7 +126,55 @@ const isTestLikePath = (rawPath: string): boolean => {
   );
 };
 
+/** Partitions production source files before test files while preserving sorted deterministic order. */
+export const prioritizeProductionPaths = (paths: readonly string[], maxFiles: number): string[] => {
+  const prod: string[] = [];
+  const tests: string[] = [];
+  for (const raw of paths) {
+    const norm = normalizeGraphPath(raw);
+    if (norm === '') continue;
+    if (isTestLikePath(norm)) tests.push(norm);
+    else prod.push(norm);
+  }
+  prod.sort();
+  tests.sort();
+  if (prod.length >= maxFiles) return prod.slice(0, maxFiles);
+  return [...prod, ...tests.slice(0, maxFiles - prod.length)];
+};
+
+const isTypeBodyContractMutation = (sym: CodeGraphMutatedSymbolView): boolean =>
+  sym.exported &&
+  sym.change === 'body_changed' &&
+  (sym.kind === 'interface' || sym.kind === 'type' || sym.kind === 'struct' || sym.kind === 'trait');
+
+const isBlastRadiusMutation = (sym: CodeGraphMutatedSymbolView): boolean =>
+  isContractMutation(sym) || isTypeBodyContractMutation(sym);
+
+const archPrefixGroupOf = (rawPath: string): { readonly group: string; readonly prefix: string }[] => {
+  const parts = normalizeGraphPath(rawPath).split('/');
+  const out: { readonly group: string; readonly prefix: string }[] = [];
+  if (parts.length >= 3 && (parts[0] === 'src' || parts[0] === 'packages' || parts[0] === 'apps' || parts[0] === 'libs')) {
+    const seg = parts[1];
+    if (seg !== undefined && seg !== '') {
+      out.push({ group: `${parts[0]}/`, prefix: `${parts[0]}/${seg}/` });
+    }
+  }
+  if (
+    parts.length >= 5 &&
+    (parts[0] === 'packages' || parts[0] === 'apps' || parts[0] === 'libs') &&
+    parts[2] === 'src'
+  ) {
+    const pkg = parts[1];
+    const layer = parts[3];
+    if (pkg !== undefined && pkg !== '' && layer !== undefined && layer !== '') {
+      out.push({ group: `${parts[0]}/${pkg}/src/`, prefix: `${parts[0]}/${pkg}/src/${layer}/` });
+    }
+  }
+  return out;
+};
+
 const MAX_IMPACTED_TEST_FILES = 15;
+const BARREL_HOP_LIMIT = 8;
 
 const WORKSPACE_IMPACT_VERIFIED_RULE: ImpactVerifiedOracleRule = {
   id: 'impact_verified:workspace',
@@ -292,6 +340,21 @@ export const parseParamArity = (signature: string): ParamArityBounds | undefined
   return { minArgs, maxArgs };
 };
 
+const REGEX_PRECEDING_TOKENS = new Set(['', '(', '[', '{', ',', ';', ':', '=', '!', '&', '|', '?', '+', '-', '*', '%', '^', '~', '<', '>']);
+const REGEX_PRECEDING_KEYWORDS = /(?:^|[^A-Za-z0-9_$])(?:return|throw|case|typeof|void|delete|in|instanceof|of|await|yield|new|else|do)$/;
+
+const canStartRegexLiteral = (emitted: string): boolean => {
+  let end = emitted.length - 1;
+  while (end >= 0 && (emitted[end] === ' ' || emitted[end] === '\t' || emitted[end] === '\n' || emitted[end] === '\r')) {
+    end -= 1;
+  }
+  if (end < 0) return true;
+  const ch = emitted[end] ?? '';
+  if (REGEX_PRECEDING_TOKENS.has(ch)) return true;
+  const tail = emitted.slice(Math.max(0, end - 14), end + 1);
+  return REGEX_PRECEDING_KEYWORDS.test(tail);
+};
+
 const stripCommentsAndStringsForScan = (source: string): string => {
   let out = '';
   let quote: '"' | "'" | null = null;
@@ -353,6 +416,30 @@ const stripCommentsAndStringsForScan = (source: string): string => {
       }
       continue;
     }
+    if (ch === '/' && canStartRegexLiteral(out)) {
+      let j = i + 1;
+      let inCharClass = false;
+      let closed = false;
+      while (j < source.length && source[j] !== '\n') {
+        const rc = source[j] ?? '';
+        if (rc === '\\' && j + 1 < source.length && source[j + 1] !== '\n') {
+          j += 2;
+          continue;
+        }
+        if (rc === '[') inCharClass = true;
+        else if (rc === ']') inCharClass = false;
+        else if (rc === '/' && !inCharClass) {
+          closed = true;
+          break;
+        }
+        j += 1;
+      }
+      if (closed) {
+        out += ' '.repeat(j - i + 1);
+        i = j;
+        continue;
+      }
+    }
     if (ch === '"' || ch === "'") {
       quote = ch;
       out += ' ';
@@ -384,10 +471,665 @@ const stripCommentsAndStringsForScan = (source: string): string => {
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const findCallArgCounts = (source: string, symbolName: string): number[] => {
+const hasSymbolReference = (source: string, symbolName: string): boolean => {
+  const masked = stripCommentsAndStringsForScan(source);
+  const pattern = new RegExp(`\\b${escapeRegExp(symbolName)}\\b`);
+  return pattern.test(masked);
+};
+
+const stripImportExportHeadersForBodyScan = (masked: string): string =>
+  masked
+    .replace(/\bexport\s+(?:type\s+)?(?:\*|\{[^}]*\})\s+from\s*(?=\s|;|$)/g, (m) => ' '.repeat(m.length))
+    .replace(/\bexport\s+(?:type\s+)?\{[^}]*\}\s*(?:;|$)/gm, (m) => ' '.repeat(m.length))
+    .replace(/\bimport\s+(?:type\s+)?(?:\*\s+as\s+[A-Za-z_$][\w$]*|\{[^}]*\}|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{[^}]*\}|\*\s+as\s+[A-Za-z_$][\w$]*))?)\s+from\s*(?=\s|;|$)/g, (m) => ' '.repeat(m.length))
+    .replace(/^\s*from\s+[.\w]+\s+import\s+[^\n]+/gm, (m) => ' '.repeat(m.length))
+    .replace(/^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+[^;\n]+;/gm, (m) => ' '.repeat(m.length));
+
+const hasBodySymbolReference = (source: string, symbolName: string): boolean => {
+  const masked = stripImportExportHeadersForBodyScan(stripCommentsAndStringsForScan(source));
+  const pattern = new RegExp(`\\b${escapeRegExp(symbolName)}\\b`);
+  return pattern.test(masked);
+};
+
+const parseAliasPairs = (insideBraces: string): { readonly imported: string; readonly exported: string }[] => {
+  const out: { readonly imported: string; readonly exported: string }[] = [];
+  for (const rawPart of insideBraces.split(',')) {
+    const cleaned = rawPart.replace(/^\s*type\s+/, '').trim();
+    if (cleaned === '') continue;
+    const asMatch = /^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/.exec(cleaned);
+    if (asMatch?.[1] !== undefined && asMatch[2] !== undefined) {
+      out.push({ imported: asMatch[1], exported: asMatch[2] });
+    } else if (/^[A-Za-z_$][\w$]*$/.test(cleaned)) {
+      out.push({ imported: cleaned, exported: cleaned });
+    }
+  }
+  return out;
+};
+
+const edgeSpecifiersForPair = (
+  graph: BuiltCodeGraph,
+  fromPath: string,
+  toPath: string,
+): readonly string[] => {
+  const specs = new Set<string>();
+  for (const edge of graph.edges) {
+    if (edge.from === fromPath && edge.to === toPath) {
+      specs.add(edge.specifier);
+    }
+  }
+  return [...specs];
+};
+
+const parseReexportedAliases = (
+  content: string,
+  language: ReturnType<typeof detectCodeGraphLanguage>,
+  matchingSpecifiers: readonly string[],
+  symbolName: string,
+): { readonly forwardedNames: string[]; readonly localImportNames: string[] } => {
+  const forwarded = new Set<string>();
+  const localImports = new Set<string>();
+  if (matchingSpecifiers.length === 0) return { forwardedNames: [], localImportNames: [] };
+  const specSet = new Set(matchingSpecifiers);
+
+  if (
+    language === 'typescript' ||
+    language === 'javascript' ||
+    language === 'vue' ||
+    language === 'svelte' ||
+    language === 'astro'
+  ) {
+    const cleaned = content.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, '');
+    const importToLocal = new Set<string>();
+    const importFromRe = /\bimport\s+(?:type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g;
+    for (let match = importFromRe.exec(cleaned); match !== null; match = importFromRe.exec(cleaned)) {
+      const clause = match[1] ?? '';
+      const spec = (match[2] ?? '').trim();
+      if (!specSet.has(spec)) continue;
+      const braceMatch = /\{([^}]+)\}/.exec(clause);
+      if (braceMatch?.[1] !== undefined) {
+        for (const pair of parseAliasPairs(braceMatch[1])) {
+          if (pair.imported === symbolName) {
+            importToLocal.add(pair.exported);
+            localImports.add(pair.exported);
+          }
+        }
+      }
+      const beforeBrace = clause.split('{')[0]?.replace(/\btype\b/, '').replace(/,/g, '').trim();
+      if (beforeBrace !== undefined && beforeBrace !== '' && !beforeBrace.startsWith('*')) {
+        if (symbolName === 'default') {
+          importToLocal.add(beforeBrace);
+          localImports.add(beforeBrace);
+        }
+      }
+    }
+
+    const exportFromRe = /\bexport\s+(?:type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g;
+    for (let match = exportFromRe.exec(cleaned); match !== null; match = exportFromRe.exec(cleaned)) {
+      const clause = (match[1] ?? '').trim();
+      const spec = (match[2] ?? '').trim();
+      if (!specSet.has(spec)) continue;
+      if (clause === '*') {
+        forwarded.add(symbolName);
+        continue;
+      }
+      const braceMatch = /\{([^}]+)\}/.exec(clause);
+      if (braceMatch?.[1] !== undefined) {
+        for (const pair of parseAliasPairs(braceMatch[1])) {
+          if (pair.imported === symbolName) {
+            forwarded.add(pair.exported);
+          }
+        }
+      }
+    }
+
+    if (importToLocal.size > 0) {
+      const localExportRe = /\bexport\s+(?:type\s+)?\{([^}]+)\}(\s*from\b)?/g;
+      for (let match = localExportRe.exec(cleaned); match !== null; match = localExportRe.exec(cleaned)) {
+        if (match[2] !== undefined) continue;
+        for (const pair of parseAliasPairs(match[1] ?? '')) {
+          if (importToLocal.has(pair.imported)) {
+            forwarded.add(pair.exported);
+          }
+        }
+      }
+    }
+  } else if (language === 'python') {
+    for (const rawLine of content.split(/\r?\n/)) {
+      const trimmed = rawLine.replace(/#.*$/, '').trim();
+      const fromMatch = /^from\s+(\.*[A-Za-z0-9_.]*|\.+)\s+import\s+(.+)$/.exec(trimmed);
+      if (fromMatch?.[1] === undefined || !specSet.has(fromMatch[1])) continue;
+      const body = (fromMatch[2] ?? '').replace(/[()]/g, '').trim();
+      if (body === '*') {
+        forwarded.add(symbolName);
+        continue;
+      }
+      for (const piece of body.split(',')) {
+        const cleaned = piece.trim();
+        const asMatch = /^([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)$/.exec(cleaned);
+        if (asMatch?.[1] === symbolName && asMatch[2] !== undefined) {
+          localImports.add(asMatch[2]);
+          forwarded.add(asMatch[2]);
+        } else if (cleaned === symbolName) {
+          localImports.add(symbolName);
+          forwarded.add(symbolName);
+        }
+      }
+    }
+  } else if (language === 'rust') {
+    const useRe = /^\s*(pub(?:\([^)]*\))?\s+)?use\s+((?:crate|super|self)::[A-Za-z0-9_:{},\s*]+);/gm;
+    for (let match = useRe.exec(content); match !== null; match = useRe.exec(content)) {
+      const isPub = match[1] !== undefined;
+      const expr = (match[2] ?? '').trim();
+      const braceIdx = expr.indexOf('::{');
+      if (braceIdx !== -1) {
+        const prefix = expr.slice(0, braceIdx);
+        if (!specSet.has(prefix)) continue;
+        const inside = expr.slice(braceIdx + 3).replace(/\}.*$/, '');
+        for (const piece of inside.split(',')) {
+          const item = piece.trim();
+          if (item === '*') {
+            if (isPub) forwarded.add(symbolName);
+            continue;
+          }
+          const asMatch = /^([A-Za-z_]\w*)\s+as\s+([A-Za-z_]\w*)$/.exec(item);
+          if (asMatch?.[1] === symbolName && asMatch[2] !== undefined) {
+            localImports.add(asMatch[2]);
+            if (isPub) forwarded.add(asMatch[2]);
+          } else if (item === symbolName) {
+            localImports.add(symbolName);
+            if (isPub) forwarded.add(symbolName);
+          }
+        }
+      } else {
+        const asParts = expr.split(/\s+as\s+/);
+        const target = (asParts[0] ?? '').trim();
+        const alias = asParts[1]?.trim();
+        const segs = target.split('::');
+        const last = segs.at(-1) ?? '';
+        const prefix = segs.length > 2 ? segs.slice(0, -1).join('::') : target;
+        if (!specSet.has(prefix) && !specSet.has(target)) continue;
+        if (last === '*') {
+          if (isPub) forwarded.add(symbolName);
+        } else if (last === symbolName) {
+          const local = alias ?? symbolName;
+          localImports.add(local);
+          if (isPub) forwarded.add(local);
+        }
+      }
+    }
+  }
+
+  return { forwardedNames: [...forwarded], localImportNames: [...localImports] };
+};
+
+export type ResolvedSymbolConsumer = {
+  readonly modulePath: string;
+  readonly localName: string;
+  readonly hopDepth: number;
+  readonly viaBarrel: boolean;
+  readonly hasBodyReference: boolean;
+  readonly isPureBarrel: boolean;
+};
+
+/**
+ * Resolves direct and transitively barrel-re-exported consumers of an exported symbol,
+ * tracking `as` re-exports across JS/TS (`index.ts`, `@scope/pkg`), Python (`__init__.py`), and Rust (`pub use`).
+ */
+export const resolveEffectiveSymbolConsumers = (
+  currentGraph: BuiltCodeGraph,
+  currentFiles: Readonly<Record<string, string>>,
+  originModulePath: string,
+  originSymbolName: string,
+): ResolvedSymbolConsumer[] => {
+  const origin = normalizeGraphPath(originModulePath);
+  const moduleByPath = new Map(currentGraph.modules.map((mod) => [mod.path, mod]));
+  const visited = new Set<string>([`${origin}\0${originSymbolName}`]);
+  const queue: { readonly providerPath: string; readonly exportedName: string; readonly depth: number }[] = [
+    { providerPath: origin, exportedName: originSymbolName, depth: 0 },
+  ];
+  const consumersByKey = new Map<string, ResolvedSymbolConsumer>();
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (current.depth >= BARREL_HOP_LIMIT) continue;
+    const providerMod = moduleByPath.get(current.providerPath);
+    if (providerMod === undefined) continue;
+
+    for (const importerPath of providerMod.importers) {
+      if (importerPath === origin) continue;
+      const content = currentFiles[importerPath];
+      if (content === undefined) continue;
+      const lang = detectCodeGraphLanguage(importerPath);
+      const specs = edgeSpecifiersForPair(currentGraph, importerPath, current.providerPath);
+      const { forwardedNames, localImportNames } = parseReexportedAliases(content, lang, specs, current.exportedName);
+      const candidateLocalNames = localImportNames.length > 0 ? localImportNames : [current.exportedName];
+      const nextDepth = current.depth + 1;
+
+      for (const localName of candidateLocalNames) {
+        const hasBodyRef = hasBodySymbolReference(content, localName);
+        const isPureBarrel = forwardedNames.length > 0 && !hasBodyRef;
+        const key = `${importerPath}\0${localName}`;
+        const prev = consumersByKey.get(key);
+        if (prev === undefined || nextDepth < prev.hopDepth || (hasBodyRef && !prev.hasBodyReference)) {
+          consumersByKey.set(key, {
+            modulePath: importerPath,
+            localName,
+            hopDepth: nextDepth,
+            viaBarrel: nextDepth > 1,
+            hasBodyReference: hasBodyRef,
+            isPureBarrel,
+          });
+        }
+      }
+
+      const isPythonBarrel = lang === 'python' && importerPath.endsWith('/__init__.py');
+      const allowForward = lang !== 'python' || isPythonBarrel || importerPath === '__init__.py';
+      if (allowForward) {
+        for (const outName of forwardedNames) {
+          const visitKey = `${importerPath}\0${outName}`;
+          if (!visited.has(visitKey)) {
+            visited.add(visitKey);
+            queue.push({ providerPath: importerPath, exportedName: outName, depth: nextDepth });
+          }
+        }
+      }
+    }
+  }
+
+  return [...consumersByKey.values()].sort(
+    (a, b) => a.modulePath.localeCompare(b.modulePath) || a.localName.localeCompare(b.localName),
+  );
+};
+
+const extractBalancedBracesAt = (source: string, openIndex: number): { readonly inner: string; readonly closeIndex: number } | undefined => {
+  if (source[openIndex] !== '{') return undefined;
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = openIndex; i < source.length; i += 1) {
+    const ch = source[i] ?? '';
+    if (quote !== null) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      i += 2;
+      while (i + 1 < source.length && !(source[i] === '*' && source[i + 1] === '/')) i += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return { inner: source.slice(openIndex + 1, i), closeIndex: i };
+    }
+  }
+  return undefined;
+};
+
+const extractFullSymbolParamList = (
+  source: string | undefined,
+  startLine: number,
+  fallbackSignature: string,
+): string | undefined => {
+  if (source !== undefined && startLine >= 1) {
+    const lines = source.split(/\r?\n/);
+    const slice = lines.slice(startLine - 1, Math.min(lines.length, startLine + 40)).join('\n');
+    const openIdx = slice.indexOf('(');
+    if (openIdx >= 0) {
+      const extracted = extractBalancedParensAt(slice, openIdx);
+      if (extracted !== undefined) return extracted.inner;
+    }
+  }
+  const openIdx = fallbackSignature.indexOf('(');
+  if (openIdx < 0) return undefined;
+  return extractBalancedParensAt(fallbackSignature, openIdx)?.inner;
+};
+
+const splitObjectTypeMembers = (raw: string): string[] => {
+  const members: string[] = [];
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let angleDepth = 0;
+  let quote: string | null = null;
+  let current = '';
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i] ?? '';
+    if (quote !== null) {
+      current += ch;
+      if (ch === '\\' && i + 1 < raw.length) {
+        current += raw[i + 1] ?? '';
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '/' && raw[i + 1] === '/') {
+      while (i < raw.length && raw[i] !== '\n') i += 1;
+      current += '\n';
+      continue;
+    }
+    if (ch === '/' && raw[i + 1] === '*') {
+      i += 2;
+      while (i + 1 < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) i += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === '[') bracketDepth += 1;
+    else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (ch === '{') braceDepth += 1;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === '<') angleDepth += 1;
+    else if (ch === '>' && raw[i - 1] !== '=') angleDepth = Math.max(0, angleDepth - 1);
+
+    const atTop = parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && angleDepth === 0;
+    if (atTop && (ch === ';' || ch === ',' || ch === '\n')) {
+      const trimmed = current.trim();
+      if (trimmed !== '') members.push(trimmed);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  const tail = current.trim();
+  if (tail !== '') members.push(tail);
+  return members;
+};
+
+export type ObjectShapeContract = {
+  readonly requiredKeys: ReadonlySet<string>;
+  readonly optionalKeys: ReadonlySet<string>;
+  readonly openKeys: boolean;
+};
+
+const parseObjectTypeShape = (bodyInner: string): ObjectShapeContract => {
+  const requiredKeys = new Set<string>();
+  const optionalKeys = new Set<string>();
+  let openKeys = false;
+
+  for (const member of splitObjectTypeMembers(bodyInner)) {
+    const cleaned = member.replace(/^(?:readonly|public|private|protected)\s+/, '').trim();
+    if (cleaned === '') continue;
+    if (/^\[[^\]]+\]\s*:/.test(cleaned)) {
+      openKeys = true;
+      continue;
+    }
+    const propMatch = /^(?:['"]([^'"]+)['"]|([A-Za-z_$][\w$]*))(\?)?\s*(?::|\()/.exec(cleaned);
+    const key = propMatch?.[1] ?? propMatch?.[2];
+    if (key === undefined) continue;
+    if (propMatch?.[3] === '?') {
+      optionalKeys.add(key);
+    } else {
+      requiredKeys.add(key);
+    }
+  }
+  return { requiredKeys, optionalKeys, openKeys };
+};
+
+const parseDestructuredObjectShape = (braceInner: string): ObjectShapeContract => {
+  const requiredKeys = new Set<string>();
+  const optionalKeys = new Set<string>();
+  let openKeys = false;
+
+  for (const entry of splitTopLevelCommaList(braceInner)) {
+    const trimmed = entry.trim();
+    if (trimmed === '') continue;
+    if (trimmed.startsWith('...')) {
+      openKeys = true;
+      continue;
+    }
+    const hasDefault = hasTopLevelToken(trimmed, '=');
+    const beforeDefault = trimmed.split('=')[0]?.trim() ?? '';
+    const keyMatch = /^(?:['"]([^'"]+)['"]|([A-Za-z_$][\w$]*))/.exec(beforeDefault);
+    const key = keyMatch?.[1] ?? keyMatch?.[2];
+    if (key === undefined) continue;
+    if (hasDefault) optionalKeys.add(key);
+    else requiredKeys.add(key);
+  }
+  return { requiredKeys, optionalKeys, openKeys };
+};
+
+const NON_OBJECT_TS_TYPES: ReadonlySet<string> = new Set([
+  'string',
+  'number',
+  'boolean',
+  'void',
+  'any',
+  'unknown',
+  'never',
+  'null',
+  'undefined',
+  'object',
+  'symbol',
+  'bigint',
+  'Date',
+  'RegExp',
+  'Error',
+  'Buffer',
+  'Uint8Array',
+  'Promise',
+  'Map',
+  'Set',
+  'Array',
+  'Record',
+  'Partial',
+  'Required',
+  'Pick',
+  'Omit',
+  'Exclude',
+  'Extract',
+  'ReturnType',
+  'Parameters',
+  'AbortSignal',
+  'URL',
+]);
+
+const resolveTypeShapeInModule = (
+  modulePath: string,
+  typeName: string,
+  files: Readonly<Record<string, string>>,
+  graph: BuiltCodeGraph,
+  visited: Set<string> = new Set(),
+  depth = 0,
+): ObjectShapeContract | undefined => {
+  if (depth > 4 || NON_OBJECT_TS_TYPES.has(typeName) || !/^[A-Z_$]/.test(typeName)) return undefined;
+  const visitKey = `${modulePath}\0${typeName}`;
+  if (visited.has(visitKey)) return undefined;
+  visited.add(visitKey);
+  const content = files[modulePath];
+  if (content === undefined) return undefined;
+
+  const declRe = new RegExp(`\\b(?:export\\s+)?(?:interface|type)\\s+${escapeRegExp(typeName)}\\b(?:<[^>]+>)?\\s*(?:=|extends[^{]+)?\\s*`);
+  const match = declRe.exec(content);
+  if (match !== null) {
+    let cursor = match.index + match[0].length;
+    const tail = content.slice(cursor);
+    const readonlyMatch = /^Readonly\s*<\s*/.exec(tail);
+    if (readonlyMatch !== null) cursor += readonlyMatch[0].length;
+    if (content[cursor] === '{') {
+      const brace = extractBalancedBracesAt(content, cursor);
+      if (brace !== undefined) {
+        return parseObjectTypeShape(brace.inner);
+      }
+    }
+  }
+
+  if (!new RegExp(`\\b${escapeRegExp(typeName)}\\b`).test(content)) return undefined;
+  const mod = graph.modules.find((m) => m.path === modulePath);
+  if (mod === undefined || mod.imports.length === 0) return undefined;
+
+  const cleaned = content.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/.*$/gm, '');
+  const importRe = /\bimport\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]/g;
+  const importedSpecs = new Map<string, string>();
+  for (let m = importRe.exec(cleaned); m !== null; m = importRe.exec(cleaned)) {
+    const spec = (m[2] ?? '').trim();
+    for (const pair of parseAliasPairs(m[1] ?? '')) {
+      if (pair.exported === typeName) {
+        importedSpecs.set(spec, pair.imported);
+      }
+    }
+  }
+  if (importedSpecs.size === 0) return undefined;
+
+  for (const depPath of mod.imports) {
+    const depSpecs = edgeSpecifiersForPair(graph, modulePath, depPath);
+    for (const spec of depSpecs) {
+      const importedName = importedSpecs.get(spec);
+      if (importedName !== undefined) {
+        const direct = resolveTypeShapeInModule(depPath, importedName, files, graph, visited, depth + 1);
+        if (direct !== undefined) return direct;
+        const viaBarrel = resolveReexportedTypeShape(depPath, importedName, files, graph, visited, depth + 1);
+        if (viaBarrel !== undefined) return viaBarrel;
+      }
+    }
+  }
+  return undefined;
+};
+
+const resolveReexportedTypeShape = (
+  modulePath: string,
+  typeName: string,
+  files: Readonly<Record<string, string>>,
+  graph: BuiltCodeGraph,
+  visited: Set<string>,
+  depth = 0,
+): ObjectShapeContract | undefined => {
+  if (depth > 4) return undefined;
+  const direct = resolveTypeShapeInModule(modulePath, typeName, files, graph, visited, depth + 1);
+  if (direct !== undefined) return direct;
+  const mod = graph.modules.find((m) => m.path === modulePath);
+  const content = files[modulePath];
+  if (mod === undefined || content === undefined) return undefined;
+  for (const depPath of mod.imports) {
+    const specs = edgeSpecifiersForPair(graph, modulePath, depPath);
+    const { forwardedNames } = parseReexportedAliases(content, detectCodeGraphLanguage(modulePath), specs, typeName);
+    if (forwardedNames.length > 0) {
+      const sub = resolveReexportedTypeShape(depPath, typeName, files, graph, visited, depth + 1);
+      if (sub !== undefined) return sub;
+    }
+  }
+  return undefined;
+};
+
+const mergeObjectShapes = (
+  typeShape: ObjectShapeContract | undefined,
+  destructuredShape: ObjectShapeContract | undefined,
+): ObjectShapeContract | undefined => {
+  if (typeShape === undefined) return destructuredShape;
+  if (destructuredShape === undefined) return typeShape;
+  const requiredKeys = new Set<string>([...typeShape.requiredKeys, ...destructuredShape.requiredKeys]);
+  const optionalKeys = new Set<string>([...typeShape.optionalKeys, ...destructuredShape.optionalKeys]);
+  for (const req of requiredKeys) optionalKeys.delete(req);
+  return {
+    requiredKeys,
+    optionalKeys,
+    openKeys: typeShape.openKeys && destructuredShape.openKeys,
+  };
+};
+
+const parseTopLevelTypeAnnotation = (param: string): string | undefined => {
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let angleDepth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < param.length; i += 1) {
+    const ch = param[i] ?? '';
+    if (quote !== null) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === '[') bracketDepth += 1;
+    else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+    else if (ch === '{') braceDepth += 1;
+    else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === '<') angleDepth += 1;
+    else if (ch === '>' && param[i - 1] !== '=') angleDepth = Math.max(0, angleDepth - 1);
+    else if (ch === ':' && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && angleDepth === 0) {
+      return param.slice(i + 1).trim();
+    }
+  }
+  return undefined;
+};
+
+const extractParamObjectShapes = (
+  modulePath: string,
+  paramInner: string,
+  files: Readonly<Record<string, string>>,
+  graph: BuiltCodeGraph,
+): Map<number, ObjectShapeContract> => {
+  const result = new Map<number, ObjectShapeContract>();
+  const params = splitTopLevelCommaList(paramInner);
+  for (let idx = 0; idx < params.length; idx += 1) {
+    const rawParam = params[idx]?.trim() ?? '';
+    if (rawParam === '' || rawParam.startsWith('...')) continue;
+    let destructuredShape: ObjectShapeContract | undefined;
+    if (rawParam.startsWith('{')) {
+      const brace = extractBalancedBracesAt(rawParam, 0);
+      if (brace !== undefined) {
+        destructuredShape = parseDestructuredObjectShape(brace.inner);
+      }
+    }
+    const typeAnn = parseTopLevelTypeAnnotation(rawParam);
+    let typeShape: ObjectShapeContract | undefined;
+    if (typeAnn !== undefined) {
+      const strippedType = typeAnn.split('=')[0]?.trim() ?? '';
+      const readonlyInner = /^Readonly\s*<([\s\S]+)>$/.exec(strippedType)?.[1]?.trim() ?? strippedType;
+      if (readonlyInner.startsWith('{')) {
+        const brace = extractBalancedBracesAt(readonlyInner, 0);
+        if (brace !== undefined) {
+          typeShape = parseObjectTypeShape(brace.inner);
+        }
+      } else {
+        const namedMatch = /^([A-Za-z_$][\w$]*)$/.exec(readonlyInner);
+        if (namedMatch?.[1] !== undefined) {
+          typeShape = resolveTypeShapeInModule(modulePath, namedMatch[1], files, graph);
+        }
+      }
+    }
+    const merged = mergeObjectShapes(typeShape, destructuredShape);
+    if (merged !== undefined && (merged.requiredKeys.size > 0 || merged.optionalKeys.size > 0)) {
+      result.set(idx, merged);
+    }
+  }
+  return result;
+};
+
+const findCallArgumentLists = (source: string, symbolName: string): string[][] => {
   const masked = stripCommentsAndStringsForScan(source);
   const pattern = new RegExp(`\\b${escapeRegExp(symbolName)}\\s*\\(`, 'g');
-  const counts: number[] = [];
+  const calls: string[][] = [];
 
   for (const match of masked.matchAll(pattern)) {
     const startIdx = match.index ?? 0;
@@ -397,15 +1139,56 @@ const findCallArgCounts = (source: string, symbolName: string): number[] => {
     const extracted = extractBalancedParensAt(source, openIdx);
     if (extracted === undefined) continue;
     const inner = extracted.inner.trim();
-    counts.push(inner === '' ? 0 : splitTopLevelCommaList(inner).length);
+    calls.push(inner === '' ? [] : splitTopLevelCommaList(inner));
   }
-  return counts;
+  return calls;
 };
 
-const hasSymbolReference = (source: string, symbolName: string): boolean => {
-  const masked = stripCommentsAndStringsForScan(source);
-  const pattern = new RegExp(`\\b${escapeRegExp(symbolName)}\\b`);
-  return pattern.test(masked);
+const parseObjectLiteralArg = (
+  argText: string,
+): { readonly keys: ReadonlySet<string>; readonly hasSpread: boolean } | undefined => {
+  const trimmed = argText.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return undefined;
+  const brace = extractBalancedBracesAt(trimmed, 0);
+  if (brace === undefined || brace.closeIndex !== trimmed.length - 1) return undefined;
+  const keys = new Set<string>();
+  let hasSpread = false;
+
+  for (const entry of splitTopLevelCommaList(brace.inner)) {
+    const item = entry.trim();
+    if (item === '') continue;
+    if (item.startsWith('...')) {
+      hasSpread = true;
+      continue;
+    }
+    const match = /^(?:['"]([^'"]+)['"]|([A-Za-z_$][\w$]*))\s*(?:[:,(]|$)/.exec(item);
+    const key = match?.[1] ?? match?.[2];
+    if (key !== undefined) keys.add(key);
+  }
+  return { keys, hasSpread };
+};
+
+const compareObjectShapeContracts = (
+  baselineShape: ObjectShapeContract | undefined,
+  currentShape: ObjectShapeContract,
+): { readonly addedRequired: string[]; readonly removedKeys: string[] } => {
+  const addedRequired: string[] = [];
+  const removedKeys: string[] = [];
+  if (baselineShape === undefined) {
+    return { addedRequired, removedKeys };
+  }
+  for (const reqKey of currentShape.requiredKeys) {
+    if (!baselineShape.requiredKeys.has(reqKey)) {
+      addedRequired.push(reqKey);
+    }
+  }
+  if (!currentShape.openKeys) {
+    const currentAll = new Set([...currentShape.requiredKeys, ...currentShape.optionalKeys]);
+    for (const oldKey of [...baselineShape.requiredKeys, ...baselineShape.optionalKeys]) {
+      if (!currentAll.has(oldKey)) removedKeys.push(oldKey);
+    }
+  }
+  return { addedRequired: addedRequired.sort(), removedKeys: removedKeys.sort() };
 };
 
 const evaluateCoChangeRule = (rule: CoChangeOracleRule, delta: CodeGraphDeltaView): OracleViolation | null => {
@@ -456,7 +1239,9 @@ const normalizeScopePrefix = (raw: string): string => {
 
 const evaluateImpactVerifiedRule = (
   rule: ImpactVerifiedOracleRule,
+  baselineFiles: Readonly<Record<string, string>>,
   currentFiles: Readonly<Record<string, string>>,
+  baselineGraph: BuiltCodeGraph,
   currentGraph: BuiltCodeGraph,
   delta: CodeGraphDeltaView,
 ): OracleViolation | null => {
@@ -465,73 +1250,147 @@ const evaluateImpactVerifiedRule = (
     (sym) =>
       (scope === '' || normalizeGraphPath(sym.modulePath).startsWith(scope)) &&
       sym.exported &&
-      (sym.change === 'signature_changed' || sym.change === 'removed'),
+      (sym.change === 'signature_changed' || sym.change === 'removed' || isTypeBodyContractMutation(sym)),
   );
   if (mutatedExports.length === 0) return null;
 
-  const moduleByPath = new Map(currentGraph.modules.map((mod) => [mod.path, mod]));
-  const issues: string[] = [];
+  const baseModuleByPath = new Map(baselineGraph.modules.map((mod) => [mod.path, mod]));
+  const currModuleByPath = new Map(currentGraph.modules.map((mod) => [mod.path, mod]));
+  const issues = new Set<string>();
   const affected = new Set<string>();
 
-  for (const sym of mutatedExports) {
-    const sourceMod = moduleByPath.get(sym.modulePath);
-    const importers = sourceMod?.importers ?? [];
+  const checkFunctionContract = (
+    modulePath: string,
+    symbolName: string,
+    symbolKind: CodeGraphMutatedSymbolView['kind'],
+  ): void => {
+    const currMod = currModuleByPath.get(modulePath);
+    const currSym = currMod?.symbols.find((s) => s.name === symbolName && s.kind === symbolKind);
+    if (currSym === undefined) return;
+    const baseMod = baseModuleByPath.get(modulePath);
+    const baseSym = baseMod?.symbols.find((s) => s.name === symbolName && s.kind === symbolKind);
 
-    if (sym.change === 'removed') {
-      for (const importerPath of importers) {
-        if (isTestLikePath(importerPath)) continue;
-        const content = currentFiles[importerPath];
-        if (content !== undefined && hasSymbolReference(content, sym.symbolName)) {
-          issues.push(`${importerPath} still references removed export '${sym.symbolName}' from ${sym.modulePath}`);
-          affected.add(importerPath);
-        }
-      }
-      continue;
-    }
+    const currParamInner = extractFullSymbolParamList(currentFiles[modulePath], currSym.startLine, currSym.signature);
+    const baseParamInner =
+      baseSym === undefined
+        ? undefined
+        : extractFullSymbolParamList(baselineFiles[modulePath], baseSym.startLine, baseSym.signature);
+    if (currParamInner === undefined) return;
 
-    const currentSym = sourceMod?.symbols.find((s) => s.name === sym.symbolName && s.kind === sym.kind);
-    if (currentSym === undefined) continue;
-    const arity = parseParamArity(currentSym.signature);
-    if (arity === undefined) continue;
+    const arity = parseParamArity(`(${currParamInner})`);
+    const currShapes = extractParamObjectShapes(modulePath, currParamInner, currentFiles, currentGraph);
+    const baseShapes =
+      baseParamInner === undefined
+        ? new Map<number, ObjectShapeContract>()
+        : extractParamObjectShapes(modulePath, baseParamInner, baselineFiles, baselineGraph);
 
-    for (const importerPath of delta.impactedModules) {
-      if (importerPath === sym.modulePath || isTestLikePath(importerPath)) continue;
-      const importerMod = moduleByPath.get(importerPath);
-      if (importerMod === undefined || !importerMod.imports.includes(sym.modulePath)) continue;
-      const content = currentFiles[importerPath];
+    const consumers = resolveEffectiveSymbolConsumers(currentGraph, currentFiles, modulePath, symbolName);
+    for (const consumer of consumers) {
+      if (consumer.modulePath === modulePath || isTestLikePath(consumer.modulePath) || consumer.isPureBarrel) continue;
+      const content = currentFiles[consumer.modulePath];
       if (content === undefined) continue;
 
-      const callCounts = findCallArgCounts(content, sym.symbolName);
-      for (const argCount of callCounts) {
-        if (argCount < arity.minArgs || argCount > arity.maxArgs) {
+      const callArgLists = findCallArgumentLists(content, consumer.localName);
+      for (const argList of callArgLists) {
+        if (arity !== undefined && (argList.length < arity.minArgs || argList.length > arity.maxArgs)) {
           const expected = Number.isFinite(arity.maxArgs)
             ? arity.minArgs === arity.maxArgs
               ? `${arity.minArgs}`
               : `${arity.minArgs}..${arity.maxArgs}`
             : `>=${arity.minArgs}`;
-          issues.push(
-            `${importerPath} calls ${sym.symbolName}(...) with ${argCount} arg(s), expected ${expected} matching '${currentSym.signature}'`,
+          issues.add(
+            `${consumer.modulePath} calls ${consumer.localName}(...) with ${argList.length} arg(s), expected ${expected} matching '${currSym.signature}'`,
           );
-          affected.add(importerPath);
+          affected.add(consumer.modulePath);
+          continue;
+        }
+
+        for (const [paramIdx, currShape] of currShapes) {
+          const baseShape = baseShapes.get(paramIdx);
+          const { addedRequired, removedKeys } = compareObjectShapeContracts(baseShape, currShape);
+          if (addedRequired.length === 0 && removedKeys.length === 0) continue;
+          const argText = argList[paramIdx];
+          if (argText === undefined) continue;
+          const objArg = parseObjectLiteralArg(argText);
+          if (objArg === undefined) continue;
+          if (!objArg.hasSpread) {
+            for (const reqKey of addedRequired) {
+              if (!objArg.keys.has(reqKey)) {
+                issues.add(
+                  `${consumer.modulePath} calls ${consumer.localName}({...}) missing newly required property '${reqKey}'`,
+                );
+                affected.add(consumer.modulePath);
+              }
+            }
+          }
+          for (const remKey of removedKeys) {
+            if (objArg.keys.has(remKey)) {
+              issues.add(
+                `${consumer.modulePath} calls ${consumer.localName}({...}) with removed property '${remKey}'`,
+              );
+              affected.add(consumer.modulePath);
+            }
+          }
         }
       }
     }
+  };
+
+  for (const sym of mutatedExports) {
+    if (sym.change === 'removed') {
+      const consumers = resolveEffectiveSymbolConsumers(currentGraph, currentFiles, sym.modulePath, sym.symbolName);
+      for (const consumer of consumers) {
+        if (isTestLikePath(consumer.modulePath)) continue;
+        const content = currentFiles[consumer.modulePath];
+        if (content !== undefined && hasSymbolReference(content, consumer.localName)) {
+          issues.add(`${consumer.modulePath} still references removed export '${sym.symbolName}' from ${sym.modulePath}`);
+          affected.add(consumer.modulePath);
+        }
+      }
+      continue;
+    }
+
+    if (sym.kind === 'interface' || sym.kind === 'type') {
+      const typeName = sym.symbolName;
+      const typeRefRe = new RegExp(`\\b${escapeRegExp(typeName)}\\b`);
+      const ownerMod = currModuleByPath.get(sym.modulePath);
+      const modulesToScan = new Set<string>([sym.modulePath]);
+      for (const consumer of resolveEffectiveSymbolConsumers(currentGraph, currentFiles, sym.modulePath, typeName)) {
+        if (!isTestLikePath(consumer.modulePath) && !consumer.isPureBarrel) {
+          modulesToScan.add(consumer.modulePath);
+        }
+      }
+      for (const modPath of modulesToScan) {
+        const mod = modPath === sym.modulePath ? ownerMod : currModuleByPath.get(modPath);
+        if (mod === undefined) continue;
+        for (const candidateFn of mod.symbols) {
+          if (!candidateFn.exported || (candidateFn.kind !== 'function' && candidateFn.kind !== 'method')) continue;
+          const paramInner = extractFullSymbolParamList(currentFiles[modPath], candidateFn.startLine, candidateFn.signature);
+          if (paramInner !== undefined && typeRefRe.test(paramInner)) {
+            checkFunctionContract(modPath, candidateFn.name, candidateFn.kind);
+          }
+        }
+      }
+      continue;
+    }
+
+    checkFunctionContract(sym.modulePath, sym.symbolName, sym.kind);
   }
 
-  if (issues.length === 0) return null;
+  if (issues.size === 0) return null;
   return {
     ruleId: rule.id,
     kind: rule.kind,
-    message: `[ORACLE impact_verified] Caller contract mismatch after exported signature change: ${issues.join('; ')}.`,
+    message: `[ORACLE impact_verified] Caller contract mismatch after exported signature change: ${[...issues].join('; ')}.`,
     affectedPaths: [...affected].sort(),
   };
 };
 
 export const evaluateOracleRule = (
   rule: GraphOracleRule,
-  _baselineFiles: Readonly<Record<string, string>>,
+  baselineFiles: Readonly<Record<string, string>>,
   currentFiles: Readonly<Record<string, string>>,
-  _baselineGraph: BuiltCodeGraph,
+  baselineGraph: BuiltCodeGraph,
   currentGraph: BuiltCodeGraph,
   delta: CodeGraphDeltaView,
 ): OracleViolation | null => {
@@ -541,7 +1400,7 @@ export const evaluateOracleRule = (
     case 'forbid_edge':
       return evaluateForbidEdgeRule(rule, currentGraph);
     case 'impact_verified':
-      return evaluateImpactVerifiedRule(rule, currentFiles, currentGraph, delta);
+      return evaluateImpactVerifiedRule(rule, baselineFiles, currentFiles, baselineGraph, currentGraph, delta);
   }
 };
 
@@ -624,43 +1483,52 @@ export const mineOracleCandidatesFromHistory = (commits: readonly HistoricalComm
     }
   }
 
-  // 2. Mine forbid_edge rules across all historical graphs
-  const allDirs = new Set<string>();
+  // 2. Mine forbid_edge rules across peer architectural prefix groups in all historical graphs
+  const dirsByGroup = new Map<string, Set<string>>();
   const edgePairCounts = new Map<string, number>();
   for (const graph of graphs) {
     for (const mod of graph.modules) {
-      const dir = twoSegmentSrcPrefix(mod.path);
-      if (dir !== undefined) allDirs.add(dir);
+      for (const entry of archPrefixGroupOf(mod.path)) {
+        const set = dirsByGroup.get(entry.group) ?? new Set<string>();
+        set.add(entry.prefix);
+        dirsByGroup.set(entry.group, set);
+      }
     }
     for (const edge of graph.edges) {
-      const fromDir = twoSegmentSrcPrefix(edge.from);
-      const toDir = twoSegmentSrcPrefix(edge.to);
-      if (fromDir !== undefined && toDir !== undefined && fromDir !== toDir) {
-        const key = `${fromDir}=>${toDir}`;
-        edgePairCounts.set(key, (edgePairCounts.get(key) ?? 0) + 1);
+      const fromEntries = archPrefixGroupOf(edge.from);
+      const toEntries = archPrefixGroupOf(edge.to);
+      for (const f of fromEntries) {
+        for (const t of toEntries) {
+          if (f.group === t.group && f.prefix !== t.prefix) {
+            const key = `${f.prefix}=>${t.prefix}`;
+            edgePairCounts.set(key, (edgePairCounts.get(key) ?? 0) + 1);
+          }
+        }
       }
     }
   }
 
-  const sortedDirs = [...allDirs].sort();
-  for (const dirA of sortedDirs) {
-    for (const dirB of sortedDirs) {
-      if (dirA === dirB) continue;
-      const forwardCount = edgePairCounts.get(`${dirA}=>${dirB}`) ?? 0;
-      const reverseCount = edgePairCounts.get(`${dirB}=>${dirA}`) ?? 0;
-      if (forwardCount === 0 && reverseCount >= 1) {
-        const id = `forbid_edge:${dirA}->${dirB}`;
-        candidates.set(id, {
-          id,
-          kind: 'forbid_edge',
-          fromPrefix: dirA,
-          toPrefix: dirB,
-          lifecycle: 'candidate',
-          supportCount: commits.length,
-          falsePositiveCount: 0,
-          overrideCount: 0,
-          origin: 'git_history',
-        });
+  for (const dirSet of dirsByGroup.values()) {
+    const sortedDirs = [...dirSet].sort();
+    for (const dirA of sortedDirs) {
+      for (const dirB of sortedDirs) {
+        if (dirA === dirB) continue;
+        const forwardCount = edgePairCounts.get(`${dirA}=>${dirB}`) ?? 0;
+        const reverseCount = edgePairCounts.get(`${dirB}=>${dirA}`) ?? 0;
+        if (forwardCount === 0 && reverseCount >= 1) {
+          const id = `forbid_edge:${dirA}->${dirB}`;
+          candidates.set(id, {
+            id,
+            kind: 'forbid_edge',
+            fromPrefix: dirA,
+            toPrefix: dirB,
+            lifecycle: 'candidate',
+            supportCount: commits.length,
+            falsePositiveCount: 0,
+            overrideCount: 0,
+            origin: 'git_history',
+          });
+        }
       }
     }
   }
@@ -670,10 +1538,15 @@ export const mineOracleCandidatesFromHistory = (commits: readonly HistoricalComm
   const hasSrcInterModuleEdge = latestGraph.edges.some(
     (edge) => normalizeGraphPath(edge.from).startsWith('src/') && normalizeGraphPath(edge.to).startsWith('src/'),
   );
-  const hasPackagesInterModuleEdge = latestGraph.edges.some(
-    (edge) => normalizeGraphPath(edge.from).startsWith('packages/') && normalizeGraphPath(edge.to).startsWith('packages/'),
-  );
-  if (latestGraph.exportedSymbolsCount > 0 && (hasSrcInterModuleEdge || hasPackagesInterModuleEdge)) {
+  const hasMonorepoInterModuleEdge = latestGraph.edges.some((edge) => {
+    const fromNorm = normalizeGraphPath(edge.from);
+    const toNorm = normalizeGraphPath(edge.to);
+    return (
+      (fromNorm.startsWith('packages/') || fromNorm.startsWith('apps/') || fromNorm.startsWith('libs/')) &&
+      (toNorm.startsWith('packages/') || toNorm.startsWith('apps/') || toNorm.startsWith('libs/'))
+    );
+  });
+  if (latestGraph.exportedSymbolsCount > 0 && (hasSrcInterModuleEdge || hasMonorepoInterModuleEdge)) {
     const scopePrefix = hasSrcInterModuleEdge ? 'src/' : 'packages/';
     const id = `impact_verified:${scopePrefix}`;
     candidates.set(id, {
@@ -736,29 +1609,35 @@ export const synthesizeOracleFromFailure = (
 
   const fixedEdges = new Set(
     fixedGraph.edges.flatMap((e) => {
-      const fromDir = twoSegmentSrcPrefix(e.from);
-      const toDir = twoSegmentSrcPrefix(e.to);
-      return fromDir !== undefined && toDir !== undefined && fromDir !== toDir ? [`${fromDir}=>${toDir}`] : [];
+      const pairs: string[] = [];
+      for (const f of archPrefixGroupOf(e.from)) {
+        for (const t of archPrefixGroupOf(e.to)) {
+          if (f.group === t.group && f.prefix !== t.prefix) pairs.push(`${f.prefix}=>${t.prefix}`);
+        }
+      }
+      return pairs;
     }),
   );
 
   for (const edge of failedGraph.edges) {
-    const fromDir = twoSegmentSrcPrefix(edge.from);
-    const toDir = twoSegmentSrcPrefix(edge.to);
-    if (fromDir === undefined || toDir === undefined || fromDir === toDir) continue;
-    if (!fixedEdges.has(`${fromDir}=>${toDir}`)) {
-      const id = `forbid_edge:${fromDir}->${toDir}`;
-      synthesized.set(id, {
-        id,
-        kind: 'forbid_edge',
-        fromPrefix: fromDir,
-        toPrefix: toDir,
-        lifecycle: 'candidate',
-        supportCount: 1,
-        falsePositiveCount: 0,
-        overrideCount: 0,
-        origin: 'failure_trace',
-      });
+    for (const f of archPrefixGroupOf(edge.from)) {
+      for (const t of archPrefixGroupOf(edge.to)) {
+        if (f.group !== t.group || f.prefix === t.prefix) continue;
+        if (!fixedEdges.has(`${f.prefix}=>${t.prefix}`)) {
+          const id = `forbid_edge:${f.prefix}->${t.prefix}`;
+          synthesized.set(id, {
+            id,
+            kind: 'forbid_edge',
+            fromPrefix: f.prefix,
+            toPrefix: t.prefix,
+            lifecycle: 'candidate',
+            supportCount: 1,
+            falsePositiveCount: 0,
+            overrideCount: 0,
+            origin: 'failure_trace',
+          });
+        }
+      }
     }
   }
 
@@ -1010,7 +1889,7 @@ export const inspectSingleFileBlastRadius = async (
   const preOnly: Record<string, string> = input.preContent === null ? {} : { [relPath]: input.preContent };
   const postOnly: Record<string, string> = { [relPath]: input.postContent };
   const singleDelta = diffCodeGraphs(graphFromFiles(preOnly), graphFromFiles(postOnly), 'PRE');
-  const mutatedExports = singleDelta.mutatedSymbols.filter(isContractMutation);
+  const mutatedExports = singleDelta.mutatedSymbols.filter(isBlastRadiusMutation);
   if (mutatedExports.length === 0) return null;
 
   const { workspaceFiles, activeRules } = await input.loadWorkspaceAndRules();
@@ -1026,20 +1905,42 @@ export const inspectSingleFileBlastRadius = async (
   const currentGraph = graphFromFiles(currentFiles);
   const delta = diffCodeGraphs(baselineGraph, currentGraph, 'PRE');
 
-  const currentMod = currentGraph.modules.find((mod) => mod.path === relPath);
-  const directImporters = (currentMod?.importers ?? []).filter((p) => p !== relPath && !isTestLikePath(p));
-  const mutatedNames = [...new Set(mutatedExports.map((sym) => sym.symbolName))];
-
-  const referencingCallers: string[] = [];
-  const otherDirectImporters: string[] = [];
-  for (const importerPath of [...directImporters].sort()) {
-    const content = currentFiles[importerPath];
-    if (content !== undefined && mutatedNames.some((name) => hasSymbolReference(content, name))) {
-      referencingCallers.push(importerPath);
-    } else {
-      otherDirectImporters.push(importerPath);
+  const referencingSet = new Set<string>();
+  const otherImporterSet = new Set<string>();
+  for (const sym of mutatedExports) {
+    const consumers = resolveEffectiveSymbolConsumers(currentGraph, currentFiles, relPath, sym.symbolName);
+    for (const consumer of consumers) {
+      if (consumer.modulePath === relPath || isTestLikePath(consumer.modulePath)) continue;
+      if (consumer.hasBodyReference) {
+        referencingSet.add(consumer.modulePath);
+        otherImporterSet.delete(consumer.modulePath);
+      } else if (!consumer.isPureBarrel && !referencingSet.has(consumer.modulePath)) {
+        otherImporterSet.add(consumer.modulePath);
+      }
     }
   }
+
+  const currentMod = currentGraph.modules.find((mod) => mod.path === relPath);
+  for (const importerPath of currentMod?.importers ?? []) {
+    if (importerPath === relPath || isTestLikePath(importerPath)) continue;
+    if (!referencingSet.has(importerPath) && !otherImporterSet.has(importerPath)) {
+      const content = currentFiles[importerPath];
+      const lang = detectCodeGraphLanguage(importerPath);
+      const specs = edgeSpecifiersForPair(currentGraph, importerPath, relPath);
+      const isBarrelOnly =
+        content !== undefined &&
+        mutatedExports.some((sym) => {
+          const parsed = parseReexportedAliases(content, lang, specs, sym.symbolName);
+          return parsed.forwardedNames.length > 0 && !hasBodySymbolReference(content, sym.symbolName);
+        });
+      if (!isBarrelOnly) {
+        otherImporterSet.add(importerPath);
+      }
+    }
+  }
+
+  const referencingCallers = [...referencingSet].sort();
+  const otherDirectImporters = [...otherImporterSet].sort();
 
   const effectiveRules = ensureWorkspaceImpactVerifiedRule(activeRules.filter((rule) => rule.lifecycle === 'active'));
   const coChangeSet = new Set<string>();

@@ -6,9 +6,9 @@ MomongaCode catches false-done edits automatically before a run finishes by comb
 
 You do not need to run anything to get the protection:
 
-1. **Live post-write blast radius.** Whenever `Edit` or `Write` changes an exported symbol signature or removes an export, MomongaCode immediately appends referencing callers, `co_change` companion files, static arity/reference mismatches, and caller LSP `[error]` diagnostics directly to the tool output. Body-only edits skip the scan with zero latency.
-2. **Bounded first-run warm-up.** On the first run that edits source files in a folder without `.momonga/oracles.json`, MomongaCode mines up to `30` recent git commits (up to `200` source files per commit) into `.momonga/oracles.json` within a short bounded wait so protection starts right away.
-3. **Non-destructive Stage 1 gate.** Every run that edits source files enforces active `.momonga/oracles.json` rules plus workspace-wide `impact_verified`, checks LSP `[error]` diagnostics on modified and impacted caller files, and runs auto-discovered impacted tests inside the OS sandbox when no manual completion condition is declared.
+1. **Live post-write blast radius.** Whenever `Edit` or `Write` changes an exported symbol signature, removes an export, or modifies a destructured options object or exported `interface`/`type`, MomongaCode follows multi-hop barrel re-exports (`index.ts`, `@scope/pkg`, `__init__.py`, `pub use`) across up to `5,000` incrementally cached source files (production files prioritized first, cached by file mtime, size, and SHA-256) and immediately appends referencing callers, `co_change` companion files, static arity/property/reference mismatches, and caller LSP `[error]` diagnostics directly to the tool output. Body-only edits skip the scan with zero latency.
+2. **Bounded first-run warm-up.** On the first run that edits source files in a folder without `.momonga/oracles.json`, MomongaCode mines up to `30` recent git commits (up to `600` prioritized source files per commit) into `.momonga/oracles.json` within a short bounded wait so protection starts right away.
+3. **Non-destructive Stage 1 gate.** Every run that edits source files enforces active `.momonga/oracles.json` rules plus workspace-wide `impact_verified`, checks LSP `[error]` diagnostics on modified and transitively impacted files, runs zero-config `tsc --noEmit` when TypeScript files change and `tsconfig.json` plus `node_modules/.bin/tsc` exist, and runs auto-discovered impacted tests inside the OS sandbox when no manual completion condition is declared.
 4. **Incremental repair and 1-line summary.** On a violation, MomongaCode keeps existing edits on disk, sends one concise critique listing only the remaining broken callers or contracts, and lets the model retry up to `2` times (`3` attempts total). When caught violations are resolved before finishing, it emits a one-line `Caught before completion:` notice summarizing what was fixed and which impacted tests passed.
 5. **Silent on read-only runs, human has the last word.** Nothing is shown on read-only runs or when there are no violations and no impacted tests. If a violation persists, the run stops as `STOPPED` (`conditions_unmet`) and names `/oracle override <rule-id>` for the case where the structural change is intentional.
 
@@ -19,10 +19,26 @@ Rules are plain data, not prompts. Each of the three predicates is a pure functi
 | Predicate | What it rejects |
 | --- | --- |
 | `co_change` | An exported symbol was added, removed, or had its signature changed under a source prefix, but a companion file that always changed together with that prefix in git history was not updated. |
-| `forbid_edge` | A new import edge crosses a directional architecture boundary that no commit in the git history ever crossed. |
-| `impact_verified` | A caller still references an export that was removed, or passes an argument count outside the new parameter arity of an exported function. |
+| `forbid_edge` | A new import edge crosses a directional architecture boundary (package level or intra-package `packages/<pkg>/src/<layer>/`) that no commit in the git history ever crossed. |
+| `impact_verified` | A direct or barrel-re-exported caller still references an export that was removed, passes an argument count outside the new parameter arity, omits a newly required options-object key, or passes a removed `interface`/`type` property. |
 
 Every candidate is replayed against consecutive historical commits before it is allowed to act. Only a candidate with `falsePositiveCount === 0` is promoted to `active`; the others are stored as `demoted`. A rule that a person overrode (`overrideCount > 0`) stays `demoted` across later `/oracle evolve` runs until it is restored with `/oracle restore <rule-id>`.
+
+## Multi-package monorepo false-done eval and 1,704-file scale check
+
+A deterministic `6`-case multi-package monorepo suite reproduces common cross-package false-done traps where unit tests inside the edited package pass on the first edit while downstream packages break. The raw output is archived in `packages/eval/results/monorepo-false-done-proof.json` and reproducible with `node scripts/eval-monorepo-false-done.ts`.
+
+| Case | Category | Standard public-test loop | MomongaCode Stage 1 gate | Caught via |
+| --- | --- | --- | --- | --- |
+| `monorepo-barrel-arity` | Barrel arity change | False-done | **Strict pass** | `oracle:impact_verified` |
+| `monorepo-options-required-key` | Required options-object key | False-done | **Strict pass** | `oracle:impact_verified` |
+| `monorepo-type-removed-key` | Removed `interface` property | False-done | **Strict pass** | `oracle:impact_verified` |
+| `monorepo-forbid-package-edge` | Forbidden package edge | False-done | **Strict pass** | `oracle:forbid_edge` |
+| `monorepo-cochange-schema` | Cross-package co-change | False-done | **Strict pass** | `oracle:co_change` |
+| `monorepo-downstream-impacted-test` | Downstream semantic regression | False-done | **Strict pass** | `test:impacted` |
+
+- **Head-to-head totals:** Standard public-test loops passed `0/6` strictly (`6/6` false-done). MomongaCode caught `6/6` at Stage 1, achieved `6/6` strict passes, `0` false-done, and `0` historical backtest false positives.
+- **Scale on MomongaCode itself:** Indexing all `1,704` TypeScript source files under `packages/*/src` (`24,947` symbols, `13,790` exported, `8,959` edges) finished in `846.2ms` cold and `39.7ms` warm from the SHA-256 incremental cache, with identical graph digest. Mutating `inspectSingleFileBlastRadius` in `packages/context/src/codegraph-oracle.ts` identified `packages/runtime/src/service/workflow-service.ts` through the `packages/context/src/index.ts` barrel in `150.9ms`.
 
 ## Local model eval results (`qwen3.5:4b` via Ollama)
 

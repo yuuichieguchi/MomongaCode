@@ -196,3 +196,14 @@ export type {
   RunExperimentOptions,
   TestRunResult,
 } from './codegraph-oracle-runner.ts';
+export {
+  MONOREPO_FALSE_DONE_CASES,
+  runMonorepoFalseDoneComparison,
+} from './monorepo-false-done-suite.ts';
+export type {
+  MonorepoCaseResult,
+  MonorepoFalseDoneCase,
+  MonorepoFalseDoneCategory,
+  MonorepoFalseDoneReport,
+  MonorepoTestRunner,
+} from './monorepo-false-done-suite.ts';

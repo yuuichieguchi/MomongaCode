@@ -13,6 +13,18 @@ import type {
 /** Default cap on workspace source files indexed in a single graph pass to keep latency sub-second. */
 export const DEFAULT_CODE_GRAPH_MAX_FILES = 200;
 
+/** Expanded cap on workspace source files indexed for monorepo blast-radius and oracle verification. */
+export const ORACLE_WORKSPACE_MAX_FILES = 5000;
+
+/** Expanded cap on source files per historical commit when mining monorepo oracle rules. */
+export const ORACLE_HISTORY_MAX_FILES = 600;
+
+/** Upper bound on cached per-file parsed symbol and import entries kept in memory. */
+const PARSED_MODULE_CACHE_MAX = 12_000;
+
+/** Upper bound on cached per-module rendered skeleton blocks kept in memory. */
+const SKELETON_BLOCK_CACHE_MAX = 12_000;
+
 /** Upper bound on individual source file byte size admitted into structural graph extraction (512 KiB). */
 export const MAX_CODE_GRAPH_FILE_BYTES = 512 * 1024;
 
@@ -64,6 +76,7 @@ export type ExternalLspSymbol = {
 export type CodeGraphSourceFile = {
   readonly path: string;
   readonly content: string;
+  readonly sha256?: string;
   readonly lspSymbols?: readonly ExternalLspSymbol[];
 };
 
@@ -185,6 +198,36 @@ const utf8ByteLength = (text: string): number => Buffer.byteLength(text, 'utf8')
 const estimatedTokensOfBytes = (bytes: number): number =>
   bytes <= 0 ? 0 : Math.max(1, Math.ceil(bytes / ESTIMATED_CHARACTERS_PER_TOKEN));
 
+const stripBodyAfterSignature = (collapsed: string): string => {
+  let parenDepth = 0;
+  let angleDepth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < collapsed.length; i += 1) {
+    const ch = collapsed[i] ?? '';
+    if (quote !== null) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === '<') angleDepth += 1;
+    else if (ch === '>' && collapsed[i - 1] !== '=') angleDepth = Math.max(0, angleDepth - 1);
+    else if (parenDepth === 0 && angleDepth === 0) {
+      if (ch === '{') return collapsed.slice(0, i).trim();
+      if (ch === '=' && collapsed[i + 1] === '>') return collapsed.slice(0, i).trim();
+    }
+  }
+  return collapsed;
+};
+
 const normalizeSignatureText = (raw: string): string => {
   const collapsed = raw
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
@@ -192,9 +235,7 @@ const normalizeSignatureText = (raw: string): string => {
     .replace(/#.*$/gm, '')
     .replace(/\s+/g, ' ')
     .trim();
-  const strippedBody = collapsed
-    .replace(/\s*\{[\s\S]*$/, '')
-    .replace(/\s*=>[\s\S]*$/, '')
+  const strippedBody = stripBodyAfterSignature(collapsed)
     .replace(/;$/, '')
     .trim();
   const base = strippedBody === '' ? collapsed : strippedBody;
@@ -1469,11 +1510,34 @@ const resolveModuleSpecifier = (
     const workspacePkgMatch = /^@[A-Za-z0-9_-]+\/([A-Za-z0-9_-]+)(?:\/(.+))?$/.exec(specifier);
     if (workspacePkgMatch?.[1] !== undefined) {
       const pkg = workspacePkgMatch[1];
-      const sub = workspacePkgMatch[2] ?? 'src/index';
-      for (const candidateBase of [`packages/${pkg}/${sub}`, `packages/${pkg}/src/${sub}`]) {
-        if (knownFiles.has(candidateBase)) return candidateBase;
+      const rawSub = workspacePkgMatch[2];
+      const candidates =
+        rawSub === undefined
+          ? [
+              `packages/${pkg}/src/index`,
+              `packages/${pkg}/index`,
+              `apps/${pkg}/src/index`,
+              `apps/${pkg}/index`,
+              `libs/${pkg}/src/index`,
+              `libs/${pkg}/index`,
+            ]
+          : [
+              `packages/${pkg}/${rawSub}`,
+              `packages/${pkg}/src/${rawSub}`,
+              `apps/${pkg}/${rawSub}`,
+              `apps/${pkg}/src/${rawSub}`,
+              `libs/${pkg}/${rawSub}`,
+              `libs/${pkg}/src/${rawSub}`,
+            ];
+      for (const candidateBase of candidates) {
+        const normBase = normalizeGraphPath(candidateBase);
+        if (knownFiles.has(normBase)) return normBase;
+        const strippedBase = normBase.replace(/\.(?:m|c)?jsx?$/, '');
         for (const ext of TS_JS_RESOLUTION_EXTENSIONS) {
-          if (knownFiles.has(`${candidateBase}${ext}`)) return `${candidateBase}${ext}`;
+          if (knownFiles.has(`${normBase}${ext}`)) return `${normBase}${ext}`;
+          if (strippedBase !== normBase && knownFiles.has(`${strippedBase}${ext}`)) return `${strippedBase}${ext}`;
+          const idxCandidate = normalizeGraphPath(path.posix.join(normBase, `index${ext}`));
+          if (knownFiles.has(idxCandidate)) return idxCandidate;
         }
       }
     }
@@ -1702,6 +1766,35 @@ const extractSymbolsForLanguage = (lines: readonly string[], language: Supported
   }
 };
 
+type CachedParsedModule = {
+  readonly rawBytes: number;
+  readonly symbols: readonly CodeGraphSymbolView[];
+  readonly exportedSymbolsCount: number;
+  readonly rawImports: readonly RawImportCandidate[];
+};
+
+const parsedModuleCache = new Map<string, CachedParsedModule>();
+const skeletonBlockCache = new Map<string, { readonly block: string; readonly bytes: number }>();
+
+const getBoundedCache = <K, V>(cache: Map<K, V>, key: K): V | undefined => {
+  const hit = cache.get(key);
+  if (hit !== undefined) {
+    cache.delete(key);
+    cache.set(key, hit);
+  }
+  return hit;
+};
+
+const setBoundedCache = <K, V>(cache: Map<K, V>, key: K, value: V, maxEntries: number): void => {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > maxEntries) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+};
+
 /**
  * Builds a deterministic, prompt-cacheable hierarchical code graph from workspace source files,
  * computing per-symbol signature & body SHA-256 hashes, cross-module import/importer edges,
@@ -1712,6 +1805,7 @@ export const buildHierarchicalCodeGraph = (files: readonly CodeGraphSourceFile[]
     .map((entry) => ({
       path: normalizeGraphPath(entry.path),
       content: entry.content,
+      sha256: entry.sha256,
       lspSymbols: entry.lspSymbols,
       language: detectCodeGraphLanguage(entry.path),
     }))
@@ -1730,40 +1824,60 @@ export const buildHierarchicalCodeGraph = (files: readonly CodeGraphSourceFile[]
     sha256: string;
     rawBytes: number;
     symbols: CodeGraphSymbolView[];
+    exportedSymbolsCount: number;
   }[] = [];
 
   for (const file of sortedInputs) {
-    const lines = file.content === '' ? [] : file.content.split(/\r?\n/);
-    const structural = extractSymbolsForLanguage(lines, file.language);
-    const mergedRaw = mergeLspSymbols(lines, file.language, structural, file.lspSymbols);
-    const seenIds = new Set<string>();
-    const symbols: CodeGraphSymbolView[] = [];
+    const hasLsp = file.lspSymbols !== undefined && file.lspSymbols.length > 0;
+    const fileSha256 = file.sha256 ?? sha256Hex(file.content);
+    const cacheKey = `${file.path}\0${fileSha256}`;
+    let parsed = hasLsp ? undefined : getBoundedCache(parsedModuleCache, cacheKey);
 
-    for (const candidate of mergedRaw) {
-      let id = `${file.path}#${candidate.name}`;
-      if (seenIds.has(id)) {
-        id = `${file.path}#${candidate.name}@L${candidate.startLine}`;
+    if (parsed === undefined) {
+      const lines = file.content === '' ? [] : file.content.split(/\r?\n/);
+      const structural = extractSymbolsForLanguage(lines, file.language);
+      const mergedRaw = mergeLspSymbols(lines, file.language, structural, file.lspSymbols);
+      const seenIds = new Set<string>();
+      const symbols: CodeGraphSymbolView[] = [];
+      let modExportedCount = 0;
+
+      for (const candidate of mergedRaw) {
+        let id = `${file.path}#${candidate.name}`;
+        if (seenIds.has(id)) {
+          id = `${file.path}#${candidate.name}@L${candidate.startLine}`;
+        }
+        seenIds.add(id);
+        const signatureSha256 = sha256Hex(`${candidate.kind}:${candidate.exported ? 'pub' : 'priv'}:${candidate.signature}`);
+        const bodySha256 = sha256Hex(normalizeBodyForHash(lines, candidate.startLine, candidate.endLine));
+        if (candidate.exported) modExportedCount += 1;
+        symbols.push({
+          id,
+          name: candidate.name,
+          kind: candidate.kind,
+          exported: candidate.exported,
+          signature: candidate.signature,
+          startLine: candidate.startLine,
+          endLine: candidate.endLine,
+          signatureSha256,
+          bodySha256,
+          source: candidate.source,
+        });
       }
-      seenIds.add(id);
-      const signatureSha256 = sha256Hex(`${candidate.kind}:${candidate.exported ? 'pub' : 'priv'}:${candidate.signature}`);
-      const bodySha256 = sha256Hex(normalizeBodyForHash(lines, candidate.startLine, candidate.endLine));
-      symbols.push({
-        id,
-        name: candidate.name,
-        kind: candidate.kind,
-        exported: candidate.exported,
-        signature: candidate.signature,
-        startLine: candidate.startLine,
-        endLine: candidate.endLine,
-        signatureSha256,
-        bodySha256,
-        source: candidate.source,
-      });
+
+      const rawImports = extractRawImports(file.content, file.language);
+      parsed = {
+        rawBytes: utf8ByteLength(file.content),
+        symbols,
+        exportedSymbolsCount: modExportedCount,
+        rawImports,
+      };
+      if (!hasLsp) {
+        setBoundedCache(parsedModuleCache, cacheKey, parsed, PARSED_MODULE_CACHE_MAX);
+      }
     }
 
-    const rawImports = extractRawImports(file.content, file.language);
     const modForward = new Set<string>();
-    for (const imp of rawImports) {
+    for (const imp of parsed.rawImports) {
       const resolvedTarget = resolveModuleSpecifier(file.path, imp.specifier, file.language, knownSet, knownPaths);
       if (resolvedTarget !== undefined && resolvedTarget !== file.path) {
         modForward.add(resolvedTarget);
@@ -1792,9 +1906,10 @@ export const buildHierarchicalCodeGraph = (files: readonly CodeGraphSourceFile[]
     prelimModules.push({
       path: file.path,
       language: file.language,
-      sha256: sha256Hex(file.content),
-      rawBytes: utf8ByteLength(file.content),
-      symbols,
+      sha256: fileSha256,
+      rawBytes: parsed.rawBytes,
+      symbols: parsed.symbols as CodeGraphSymbolView[],
+      exportedSymbolsCount: parsed.exportedSymbolsCount,
     });
   }
 
@@ -1807,18 +1922,23 @@ export const buildHierarchicalCodeGraph = (files: readonly CodeGraphSourceFile[]
   for (const prelim of prelimModules) {
     const imports = [...(forwardImports.get(prelim.path) ?? [])].sort();
     const importers = [...(reverseImporters.get(prelim.path) ?? [])].sort();
-    const block = renderModuleSkeleton(prelim.path, prelim.language, prelim.sha256, imports, prelim.symbols);
-    const modSkeletonBytes = utf8ByteLength(block);
-    skeletonBlocks.push(block);
+    const skeletonKey = `${prelim.path}\0${prelim.sha256}\0${imports.join(',')}`;
+    let rendered = getBoundedCache(skeletonBlockCache, skeletonKey);
+    if (rendered === undefined) {
+      const block = renderModuleSkeleton(prelim.path, prelim.language, prelim.sha256, imports, prelim.symbols);
+      rendered = { block, bytes: utf8ByteLength(block) };
+      setBoundedCache(skeletonBlockCache, skeletonKey, rendered, SKELETON_BLOCK_CACHE_MAX);
+    }
+    skeletonBlocks.push(rendered.block);
     totalRawBytes += prelim.rawBytes;
     totalSymbolsCount += prelim.symbols.length;
-    exportedSymbolsCount += prelim.symbols.filter((s) => s.exported).length;
+    exportedSymbolsCount += prelim.exportedSymbolsCount;
     modules.push({
       path: prelim.path,
       language: prelim.language,
       sha256: prelim.sha256,
       rawBytes: prelim.rawBytes,
-      skeletonBytes: modSkeletonBytes,
+      skeletonBytes: rendered.bytes,
       imports,
       importers,
       symbols: prelim.symbols,

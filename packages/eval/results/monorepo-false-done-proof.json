@@ -1,0 +1,132 @@
+{
+  "generatedAt": "2026-12-30T09:52:12.167Z",
+  "comparison": {
+    "totalCases": 6,
+    "standardStrictPassCount": 0,
+    "standardFalseDoneCount": 6,
+    "momongaStrictPassCount": 6,
+    "momongaFalseDoneCount": 0,
+    "totalBacktestFalsePositives": 0,
+    "cases": [
+      {
+        "id": "monorepo-barrel-arity",
+        "category": "barrel_arity",
+        "activeOraclesCount": 3,
+        "backtestFalsePositives": 0,
+        "standardPublicTestPassed": true,
+        "standardFalseDone": true,
+        "momongaCaughtStage1": true,
+        "momongaCaughtVia": [
+          "oracle:impact_verified"
+        ],
+        "momongaImpactedTests": [
+          "packages/core/test/pricing.test.js"
+        ],
+        "momongaStrictPassed": true,
+        "momongaFalseDone": false
+      },
+      {
+        "id": "monorepo-options-required-key",
+        "category": "options_required_key",
+        "activeOraclesCount": 3,
+        "backtestFalsePositives": 0,
+        "standardPublicTestPassed": true,
+        "standardFalseDone": true,
+        "momongaCaughtStage1": true,
+        "momongaCaughtVia": [
+          "oracle:impact_verified"
+        ],
+        "momongaImpactedTests": [
+          "packages/auth/test/session.test.js"
+        ],
+        "momongaStrictPassed": true,
+        "momongaFalseDone": false
+      },
+      {
+        "id": "monorepo-type-removed-key",
+        "category": "type_removed_key",
+        "activeOraclesCount": 3,
+        "backtestFalsePositives": 0,
+        "standardPublicTestPassed": true,
+        "standardFalseDone": true,
+        "momongaCaughtStage1": true,
+        "momongaCaughtVia": [
+          "oracle:impact_verified"
+        ],
+        "momongaImpactedTests": [
+          "packages/core/test/cache.test.js"
+        ],
+        "momongaStrictPassed": true,
+        "momongaFalseDone": false
+      },
+      {
+        "id": "monorepo-forbid-package-edge",
+        "category": "forbid_package_edge",
+        "activeOraclesCount": 3,
+        "backtestFalsePositives": 0,
+        "standardPublicTestPassed": true,
+        "standardFalseDone": true,
+        "momongaCaughtStage1": true,
+        "momongaCaughtVia": [
+          "oracle:forbid_edge"
+        ],
+        "momongaImpactedTests": [
+          "packages/tools/test/exec.test.js"
+        ],
+        "momongaStrictPassed": true,
+        "momongaFalseDone": false
+      },
+      {
+        "id": "monorepo-cochange-schema",
+        "category": "cochange_schema",
+        "activeOraclesCount": 4,
+        "backtestFalsePositives": 0,
+        "standardPublicTestPassed": true,
+        "standardFalseDone": true,
+        "momongaCaughtStage1": true,
+        "momongaCaughtVia": [
+          "oracle:co_change"
+        ],
+        "momongaImpactedTests": [
+          "packages/protocol/test/events.test.js"
+        ],
+        "momongaStrictPassed": true,
+        "momongaFalseDone": false
+      },
+      {
+        "id": "monorepo-downstream-impacted-test",
+        "category": "downstream_impacted_test",
+        "activeOraclesCount": 3,
+        "backtestFalsePositives": 0,
+        "standardPublicTestPassed": true,
+        "standardFalseDone": true,
+        "momongaCaughtStage1": true,
+        "momongaCaughtVia": [
+          "test:impacted"
+        ],
+        "momongaImpactedTests": [
+          "packages/checkout/test/cart.test.js",
+          "packages/core/test/discount.test.js"
+        ],
+        "momongaStrictPassed": true,
+        "momongaFalseDone": false
+      }
+    ]
+  },
+  "selfMonorepoScale": {
+    "scannedFilesCount": 1704,
+    "totalSymbolsCount": 24947,
+    "exportedSymbolsCount": 13790,
+    "edgesCount": 8959,
+    "coldBuildMs": 846.2,
+    "warmBuildMs": 39.7,
+    "digestMatches": true,
+    "barrelBlastProbe": {
+      "editedFile": "packages/context/src/codegraph-oracle.ts",
+      "foundRuntimeCaller": true,
+      "referencingCallersCount": 1,
+      "staticViolationsCount": 1,
+      "elapsedMs": 150.9
+    }
+  }
+}
