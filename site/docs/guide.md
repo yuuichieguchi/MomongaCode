@@ -1,6 +1,6 @@
 # MomongaCode
 
-MomongaCode is an open-source coding agent for your terminal and browser, engineered to work reliably on local models—even inside tight `4K–16K` context windows—and run faster and cheaper on hosted models. It auto-detects Ollama, LM Studio, and Phollama, hands live sessions off between the terminal UI, desktop browser, and mobile over LAN (`momonga --webui`, `/webui --lan`), trims context bloat with an AST code graph and deferred tools, catches broken repository contracts automatically with evolving CodeGraph oracles, and runs inside an operating-system sandbox. The command is `momonga`.
+MomongaCode is an open-source coding agent for your terminal and browser that stops false-done edits on real codebases. Every `Edit` and `Write` that changes an exported symbol reports referencing callers, co-change contract files, static mismatches, and caller LSP errors right inside the tool result, and a non-destructive completion gate checks structural oracles, impacted LSP diagnostics, and auto-discovered impacted tests before a run can finish. `CodeGraph` and `OracleCheck` load eagerly on `64K+` models while still fitting `4K-16K` local windows, live sessions hand off between terminal UI, browser, and mobile over LAN (`momonga --webui`, `/webui --lan`), and commands run inside an operating-system sandbox. The command is `momonga`.
 
 
 ## 1. Installation
@@ -21,7 +21,7 @@ Then connect a local server (like Ollama, LM Studio, or Phollama) or a hosted mo
 
 ## 2. Why MomongaCode?
 
-MomongaCode is engineered from the ground up so local models can finish real coding work inside tight `4K–16K` context windows—making hosted models faster, cheaper, and more predictable too:
+MomongaCode stops false-done edits on real repositories while keeping context lean across both `64K+` hosted or local models and tight `4K-16K` local windows:
 
 - **Small-Window & Token Efficiency Engineering**
 - **Evolving CodeGraph Oracles**
@@ -39,7 +39,7 @@ Core editing tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`, `Bash`) remain avai
 | --- | --- | --- | --- |
 | **Hierarchical code graph** | On demand | `/context graph`, `CodeGraph` | Extracts multi-language L0 symbol/import skeletons (with optional LSP enrichment), per-symbol SHA-256 signature/body hashes, and transitive reverse-importer deltas against `git HEAD` (`--since-head`). |
 | **Prompt cache** | On | `context.cachePrefix: false` | Keeps the leading request prefix stable across turns so provider prompt caches hit reliably, and reports a notice if fewer leading items are preserved than expected. |
-| **Tool deferral** | On | `tools.deferral: false` | After 20 runs in a folder, replaces tools never called in the last 20 runs with a one-line catalog and `LoadTools`; full schemas are sent only when loaded. |
+| **Tool deferral** | On | `tools.deferral: false` | After 20 runs in a folder, replaces tools never called in the last 20 runs with a one-line catalog and `LoadTools`; on `64K+` context windows, `CodeGraph` and `OracleCheck` stay offered eagerly from turn 1. |
 | **Concise tool descriptions** | On | `tools.conciseDescriptions: false` | Sends concise tool descriptions to reduce fixed per-turn token overhead. |
 | **Output formatters** | On | `context.outputFormatters` | Built-in formatters (`log`, `json`, `grep`, `test`, `identicalOutput`) compress passing test-runner output and trim noisy logs before they enter context. List a subset to narrow, or `[]` to disable all. |
 | **Loop & stall guidance** | On | `context.loopGuidance: false` | Detects both repeated identical tool calls and repeated identical failure outcomes across intervening edits or failed `Edit`s, warns once with recovery steps, and halts the run if failures continue. |
@@ -101,10 +101,11 @@ All of these optimizations are on by default and can be toggled individually (se
 
 ### Evolving CodeGraph Oracles
 
-MomongaCode learns the structural rules of your repository from its git history and enforces them automatically, so a local model cannot declare a change done while a companion file, an import boundary, or a caller is still broken. Nothing to set up: the rules are on by default.
+MomongaCode detects broken callers, missing companion files, forbidden import edges, compiler errors, and failing impacted tests automatically so a model cannot declare a change done while something downstream is still broken. Nothing to set up: protection runs automatically on every file edit and before completion.
 
-- **Mined and proved against your history.** Three deterministic predicates (`co_change`, `forbid_edge`, and `impact_verified`) are mined from up to 30 recent commits and replayed against consecutive historical commits. Only rules with zero false positives become active (`.momonga/oracles.json`).
-- **Enforced before a run can complete.** Every run that edits files is checked at Stage 1. On a violation, MomongaCode rolls back only the edits of that attempt (your own unstaged edits stay untouched) and lets the model retry up to 2 times. If a change is intentional, `/oracle override <rule-id>` demotes the rule.
+- **Live post-write blast radius on `Edit` and `Write`.** Changing an exported signature or removing an export immediately appends referencing callers, `co_change` companion files, static arity/reference mismatches, and caller LSP `[error]` diagnostics directly to the tool output. Body-only edits skip the scan with zero added latency.
+- **Mined and proved against your history.** Three deterministic predicates (`co_change`, `forbid_edge`, and `impact_verified`) are mined from up to 30 recent commits and replayed against consecutive historical commits. Only rules with zero false positives become active (`.momonga/oracles.json`), and workspace-wide `impact_verified` always runs.
+- **Non-destructive completion gate with impacted tests.** On a violation at Stage 1, MomongaCode keeps valid edits on disk for incremental repair (up to 2 retries), checks LSP errors across modified and impacted files, and runs auto-discovered impacted tests when no manual check command is set. When a broken caller or contract is caught and fixed, a one-line `Caught before completion:` notice reports it. If a change is intentional, `/oracle override <rule-id>` demotes the rule.
 - **Measured on a 4B local model.** With `qwen3.5:4b` on 6 cases and 4 arms, the oracle arm reached `4/6` strict passes and `6/6` public test passes, against `3/6` and `5/6` for the baseline, a static skill prompt, and graph-only context, with `0` backtest false positives.
 
 See [Evolving oracles](evolving-oracles.md) for how it works, all 24 runs of the eval, and the `/oracle` commands.

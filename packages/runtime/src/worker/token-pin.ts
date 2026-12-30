@@ -1,3 +1,4 @@
+import { CODE_GRAPH_TOOL_NAME, ORACLE_CHECK_TOOL_NAME } from '@momonga/protocol';
 import { deferredSetOf } from '@momonga/memory';
 import type { Run, RuntimeStore, Session } from '@momonga/store';
 import type { ToolSet } from '@momonga/tools';
@@ -57,8 +58,20 @@ export const deferredPinFor = async (input: {
   return { deferred: deferredSetOf({ runs: await toolUsageWindowOf(store, session.cwd) }) };
 };
 
-export const claimDeferredOf = (pinned: readonly string[] | undefined, toolSet: Pick<ToolSet, 'tools' | 'get'>): readonly string[] | undefined => {
+export const LARGE_WINDOW_EAGER_CODE_INTEL_TOKENS = 65_536;
+
+const LARGE_WINDOW_EAGER_TOOLS: ReadonlySet<string> = new Set([CODE_GRAPH_TOOL_NAME, ORACLE_CHECK_TOOL_NAME]);
+
+export const claimDeferredOf = (
+  pinned: readonly string[] | undefined,
+  toolSet: Pick<ToolSet, 'tools' | 'get'>,
+  contextWindow?: number,
+): readonly string[] | undefined => {
   if (pinned === undefined) return undefined;
-  const defaultDeferred = toolSet.tools.filter((tool) => (tool.server !== undefined || tool.deferByDefault === true) && tool.alwaysLoad !== true).map((tool) => tool.name);
-  return [...new Set([...pinned.filter((name) => toolSet.get(name)?.alwaysLoad !== true), ...defaultDeferred])].sort();
+  const eagerCodeIntel = contextWindow !== undefined && contextWindow >= LARGE_WINDOW_EAGER_CODE_INTEL_TOKENS;
+  const isExempt = (name: string): boolean => toolSet.get(name)?.alwaysLoad === true || (eagerCodeIntel && LARGE_WINDOW_EAGER_TOOLS.has(name));
+  const defaultDeferred = toolSet.tools
+    .filter((tool) => (tool.server !== undefined || tool.deferByDefault === true) && !isExempt(tool.name))
+    .map((tool) => tool.name);
+  return [...new Set([...pinned.filter((name) => !isExempt(name)), ...defaultDeferred])].sort();
 };

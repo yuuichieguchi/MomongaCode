@@ -82,6 +82,7 @@ export const writeTool = defineTool<WriteInput>({
     if ((stat === undefined ? null : await sha256OfFile(ctx.files, plan.path)) !== plan.preHash) {
       throw new ToolExecutionError(`${shown} has changed since it was last read; Read it again before modifying it`);
     }
+    const preContent = stat === undefined ? null : await readUtf8File(ctx.files, plan.path).catch(() => null);
     const warning = await writeFileAtomically({
       writer: writerChildOf(ctx),
       scope: ctx,
@@ -93,10 +94,23 @@ export const writeTool = defineTool<WriteInput>({
       onRenamed: () => updateLedgerAfterWrite(ctx.files, ctx.session, plan.path, plan.postHash),
     });
     const diagSuffix = await postWriteDiagnosticsSuffix(ctx.lsp, plan.path, input.content, ctx.session.cwd, ctx.signal);
+    const blastSuffix =
+      ctx.postWriteBlastRadius === undefined
+        ? ''
+        : await ctx
+            .postWriteBlastRadius({
+              filePath: plan.path,
+              preContent,
+              postContent: input.content,
+              cwd: ctx.session.cwd,
+              ...(ctx.lsp === undefined ? {} : { lsp: ctx.lsp }),
+              signal: ctx.signal,
+            })
+            .catch(() => '');
     const lines = pluralize(splitLines(input.content).length, 'line', 'lines');
     return {
       status: 'completed',
-      output: `${stat === undefined ? 'Created' : 'Updated'} ${shown} (${lines})${warning === undefined ? '' : `\n${warning}`}${diagSuffix}`,
+      output: `${stat === undefined ? 'Created' : 'Updated'} ${shown} (${lines})${warning === undefined ? '' : `\n${warning}`}${diagSuffix}${blastSuffix}`,
       files: [{ path: plan.path, sha256: plan.postHash, access: 'write' }],
       ...plan.diff,
     };

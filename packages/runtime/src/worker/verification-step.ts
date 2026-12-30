@@ -1,10 +1,12 @@
 import path from 'node:path';
 import { DEFAULT_ORACLE_MAX_RETRIES } from '@momonga/context';
 import { ABANDON_KILL_GRACE_MS, newCallId, reapMarkedProcesses } from '@momonga/foundation';
+import { denyingRuleFor } from '@momonga/policy';
 import { NO_CHECK_DECLARED_CODE, VERIFICATION_FEEDBACK_PREFIX, conditionOwed, failureBeforeRound, guiE2eSpecPathOf, isGuiE2eCondition, openRoundOf } from '@momonga/protocol';
 import type { ConditionResult, PinnedCondition, RunEventPayload, VerificationOutcome } from '@momonga/protocol';
-import { EarlierAttemptNotStoppedError, runSandboxedCommand, verificationMarkerName } from '@momonga/tools';
+import { EarlierAttemptNotStoppedError, runSandboxedCommand, shellCommandSubject, verificationMarkerName } from '@momonga/tools';
 import type { SandboxedCommandResult } from '@momonga/tools';
+import type { ImpactedTestCommandRunner } from '../ports.ts';
 import type { ClaimContext, Flow } from './claim-context.ts';
 import { cancelIfInterrupted } from './context-step.ts';
 import { runStopHooks, withSessionCommands } from './hook-step.ts';
@@ -324,6 +326,19 @@ const verifyCompletion = async (ctx: ClaimContext): Promise<'proceed' | Flow> =>
   return decided.value;
 };
 
+const formatCaughtSummary = (targets: readonly string[], testsPassed: readonly string[] | undefined): string => {
+  const shownTargets = targets.slice(0, 4).join(', ');
+  const moreTargets = targets.length > 4 ? ` (+${targets.length - 4} more)` : '';
+  const testsSuffix =
+    testsPassed === undefined || testsPassed.length === 0
+      ? ''
+      : ` and passed ${testsPassed.length} impacted test file(s) (${testsPassed.slice(0, 4).join(', ')})`;
+  if (targets.length === 0) {
+    return `Caught before completion: resolved oracle violation before finishing${testsSuffix}.`;
+  }
+  return `Caught before completion: fixed ${targets.length} broken caller/contract target(s) (${shownTargets}${moreTargets}) before finishing${testsSuffix}.`;
+};
+
 const runCodeGraphOracleGate = async (ctx: ClaimContext): Promise<'proceed' | Flow> => {
   const port = ctx.options.codeGraphOracle;
   const { lastMutationSeq } = ctx.journal.state;
@@ -333,8 +348,62 @@ const runCodeGraphOracleGate = async (ctx: ClaimContext): Promise<'proceed' | Fl
   if (session === undefined) return 'proceed';
 
   const priorRejections = ctx.memory.oracleRejections ?? 0;
-  const sinceSeq = ctx.memory.oracleLastRevertedSeq ?? 0;
   const hasNewEdits = lastMutationSeq > (ctx.memory.oracleLastMutationSeq ?? 0);
+  const trusted = await ctx.options.settings.trusted(session, ctx.control.signal);
+  const lsp = trusted ? ctx.options.tools.lspHost?.(session, ctx.env, true) : undefined;
+
+  const runImpactedTests: ImpactedTestCommandRunner | undefined =
+    trusted && ctx.completion.conditions.length === 0
+      ? async ({ command }) => {
+          const rules = await ctx.options.settings.rules(session, ctx.control.signal);
+          const mode = session.permissionMode === 'unknown' ? 'manual' : session.permissionMode;
+          if (denyingRuleFor(rules, mode, shellCommandSubject(command)) !== undefined) {
+            return 'denied';
+          }
+          const checkName = verificationMarkerName({ runId: ctx.run.id, round: priorRejections + 1, conditionId: 'impacted-tests' });
+          const lock = await ctx.options.tools.executor.holdCall(checkName, ctx.control.signal);
+          if (lock === 'aborted') return 'interrupted';
+          try {
+            return await withSessionCommands(ctx, async (commands) => {
+              const { bash } = await ctx.options.settings.tools(commands.session, ctx.control.signal);
+              const marker = path.join(ctx.options.tools.markerDir, checkName);
+              await reapStaleCheck(ctx, marker);
+              const result = await runSandboxedCommand({
+                command,
+                shell: commands.shell,
+                sandbox: commands.sandbox,
+                sandboxPolicy: commands.policy.sandboxPolicy,
+                env: commands.policy.env,
+                shellHost: ctx.options.tools.shellHost,
+                cwd: ctx.options.tools.sessionState(commands.session).cwd,
+                markerFile: marker,
+                clock: ctx.options.clock,
+                signal: ctx.control.signal,
+                timeoutMs: Math.min(30_000, Math.max(1_000, ctx.run.deadlineAt - ctx.options.clock.now())),
+                drainIdleMs: bash.drainIdleMs,
+                tmpDir: commands.policy.tmpDir,
+                inspector: ctx.options.tools.inspector,
+                ...(ctx.options.tools.owners === undefined ? {} : { owners: ctx.options.tools.owners }),
+              });
+              if (result.kind === 'cancelled') return 'interrupted' as const;
+              if (result.kind === 'spawn_error' || (result.kind === 'exited' && result.exitCode === 127)) {
+                return 'denied' as const;
+              }
+              const { outcome, exitCode } = outcomeOf(result);
+              return {
+                passed: outcome === 'passed',
+                ...(exitCode === undefined ? {} : { exitCode }),
+                output: outputOf(result),
+              };
+            });
+          } catch {
+            if (ctx.control.signal.aborted) return 'interrupted' as const;
+            return 'denied' as const;
+          } finally {
+            lock.release();
+          }
+        }
+      : undefined;
 
   const outcome = await port.checkStopGate(
     {
@@ -342,17 +411,54 @@ const runCodeGraphOracleGate = async (ctx: ClaimContext): Promise<'proceed' | Fl
       cwd: session.cwd,
       priorRejections,
       maxRetries: DEFAULT_ORACLE_MAX_RETRIES,
-      sinceSeq,
+      sinceSeq: 0,
       hasNewEdits,
+      ...(lsp === undefined ? {} : { lsp }),
+      ...(runImpactedTests === undefined ? {} : { runImpactedTests }),
     },
     ctx.control.signal,
   );
 
-  if (outcome.kind === 'passed' || outcome.kind === 'skipped') {
+  if (outcome.kind === 'skipped') {
     return 'proceed';
   }
 
-  if (outcome.kind === 'rejected_rolled_back') {
+  if (outcome.kind === 'passed') {
+    const caughtTargets = [...(ctx.memory.oracleCaughtTargets ?? [])];
+    if (priorRejections > 0) {
+      ctx.journal.append([
+        {
+          type: 'notice',
+          level: 'info',
+          code: 'false_done_prevented',
+          message: formatCaughtSummary(caughtTargets, outcome.impactedTestsPassed),
+        },
+      ]);
+    } else if (outcome.impactedTestsPassed !== undefined && outcome.impactedTestsPassed.length > 0) {
+      const shown = outcome.impactedTestsPassed.slice(0, 4).join(', ');
+      const more = outcome.impactedTestsPassed.length > 4 ? ` (+${outcome.impactedTestsPassed.length - 4} more)` : '';
+      ctx.journal.append([
+        {
+          type: 'notice',
+          level: 'info',
+          code: 'false_done_prevented',
+          message: `Verified impacted scope: passed ${outcome.impactedTestsPassed.length} impacted test file(s) (${shown}${more}).`,
+        },
+      ]);
+    }
+    return 'proceed';
+  }
+
+  if (outcome.kind === 'rejected') {
+    const caught = ctx.memory.oracleCaughtTargets ?? new Set<string>();
+    for (const v of outcome.violations) {
+      if (v.affectedPaths.length > 0) {
+        for (const p of v.affectedPaths) caught.add(p);
+      } else {
+        caught.add(v.ruleId);
+      }
+    }
+    ctx.memory.oracleCaughtTargets = caught;
     ctx.memory.oracleRejections = priorRejections + 1;
     ctx.memory.oracleLastMutationSeq = lastMutationSeq;
     const kinds = [...new Set(outcome.violations.map((v) => v.kind))].join(', ');
@@ -362,19 +468,18 @@ const runCodeGraphOracleGate = async (ctx: ClaimContext): Promise<'proceed' | Fl
         type: 'notice',
         level: 'warning',
         code: 'codegraph_oracle_rejected',
-        message: `Oracle rejected (${kinds}): ${firstMsg} — rolled back ${outcome.revertedCount} file(s) (attempt ${outcome.attempt}/${outcome.maxAttempts})`,
+        message: `Caught before completion (${kinds}): ${firstMsg} (keeping edits for incremental fix, attempt ${outcome.attempt}/${outcome.maxAttempts})`,
       },
       {
         type: 'user.message',
         synthetic: 'completion_feedback',
         text: [
-          `${VERIFICATION_FEEDBACK_PREFIX}CodeGraph Stage 1 oracle check failed, and this attempt's edits were rolled back to the clean pre-attempt workspace baseline (attempt ${outcome.attempt}/${outcome.maxAttempts}).`,
-          'Re-apply a complete fix that satisfies every oracle rule below:',
+          `${VERIFICATION_FEEDBACK_PREFIX}CodeGraph Stage 1 check failed (attempt ${outcome.attempt}/${outcome.maxAttempts}).`,
+          'Your previous edits were kept on disk. Apply only the remaining fixes needed to satisfy every item below:',
           ...outcome.violations.map((v) => `- ${v.message}`),
         ].join('\n'),
       },
     ]);
-    ctx.memory.oracleLastRevertedSeq = ctx.journal.state.lastSeq;
     return 'continue';
   }
 

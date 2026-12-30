@@ -115,13 +115,26 @@ export const editTool = defineTool<EditInput>({
       onRenamed: () => updateLedgerAfterWrite(ctx.files, ctx.session, plan.path, plan.postHash),
     });
     const diagSuffix = await postWriteDiagnosticsSuffix(ctx.lsp, plan.path, replacement.updated, ctx.session.cwd, ctx.signal);
+    const blastSuffix =
+      ctx.postWriteBlastRadius === undefined
+        ? ''
+        : await ctx
+            .postWriteBlastRadius({
+              filePath: plan.path,
+              preContent: original,
+              postContent: replacement.updated,
+              cwd: ctx.session.cwd,
+              ...(ctx.lsp === undefined ? {} : { lsp: ctx.lsp }),
+              signal: ctx.signal,
+            })
+            .catch(() => '');
     const strategyNote =
       replacement.strategy === 'trailing_whitespace' || replacement.strategy === 'indent_shifted'
         ? `\nMatched with normalized whitespace (${replacement.strategy}).`
         : '';
     return {
       status: 'completed',
-      output: `The file ${shown} has been updated. Here is the result of running cat -n on a snippet of the edited file:\n${snippetOf(replacement)}${strategyNote}${warning === undefined ? '' : `\n${warning}`}${diagSuffix}`,
+      output: `The file ${shown} has been updated. Here is the result of running cat -n on a snippet of the edited file:\n${snippetOf(replacement)}${strategyNote}${warning === undefined ? '' : `\n${warning}`}${diagSuffix}${blastSuffix}`,
       files: [{ path: plan.path, sha256: plan.postHash, access: 'write' }],
       ...plan.diff,
     };

@@ -9,9 +9,12 @@ import {
   buildHierarchicalCodeGraph,
   detectCodeGraphLanguage,
   diffCodeGraphs,
+  discoverImpactedTestPaths,
   encodeOracleStoreFile,
+  ensureWorkspaceImpactVerifiedRule,
   evaluateOracles,
   formatTestOutput,
+  inspectSingleFileBlastRadius,
   mergeOracleRules,
   mineOracleCandidatesFromHistory,
   normalizeGraphPath,
@@ -92,7 +95,7 @@ import type {
 import { knownValue } from '@momonga/store';
 import type { Run, RunCharge, RuntimeStore, Session } from '@momonga/store';
 import { DEFAULT_JOB_WATCH_TIMEOUT_MS, createLineFilter } from '@momonga/tools';
-import type { ForgeAccess } from '@momonga/tools';
+import type { ForgeAccess, LspHost, PostWriteBlastRadiusInput } from '@momonga/tools';
 import type { McpPool } from '@momonga/mcp';
 import { ownCapabilitiesOf } from '../model-capabilities.ts';
 import { openSessionsModelUse } from '../model-warnings.ts';
@@ -107,7 +110,7 @@ import { billedDetailOf, carriesOutput, terminalResultOf } from '../worker/model
 import type { ModelResult } from '../worker/model-stream.ts';
 import { defaultSovereignDeclassifyVerifier } from '../process/rule-verifier.ts';
 import type { SovereignDeclassifyVerifier } from '../process/rule-verifier.ts';
-import type { CodeGraphOracleStopGateResult } from '../ports.ts';
+import type { CodeGraphOracleStopGateResult, ImpactedTestCommandRunner } from '../ports.ts';
 import type { RunServiceDefaults } from './app.ts';
 import { ApiError, conflict, invalidRequest, notFound, serviceUnavailable } from './errors.ts';
 import type { RunNotifier } from './notifier.ts';
@@ -171,6 +174,7 @@ export type WorkflowService = {
   evolveOracles(request: OracleEvolveRequest, signal: AbortSignal): Promise<OracleEvolveResponse>;
   checkOracles(request: OracleCheckRequest, signal: AbortSignal): Promise<OracleCheckResponse>;
   mutateOracle(request: OracleMutateRequest, signal: AbortSignal): Promise<OracleMutateResponse>;
+  inspectPostWriteBlastRadius(input: PostWriteBlastRadiusInput): Promise<string>;
   checkStopGateOracles(
     input: {
       readonly runId: string;
@@ -179,6 +183,8 @@ export type WorkflowService = {
       readonly maxRetries: number;
       readonly sinceSeq: number;
       readonly hasNewEdits: boolean;
+      readonly lsp?: LspHost;
+      readonly runImpactedTests?: ImpactedTestCommandRunner;
     },
     signal: AbortSignal,
   ): Promise<CodeGraphOracleStopGateResult>;
@@ -203,6 +209,9 @@ const ADVISOR_MAX_FILE_CHARS = 12_000;
 const BRANCH_SUMMARY_MAX_CHARS = 2400;
 const JOB_WATCH_POLL_MS = 200;
 const WORKTREE_PR_LOOKUP_BOUND_MS = 5000;
+const POST_WRITE_BLAST_RADIUS_BOUND_MS = 2500;
+const ORACLE_WARMUP_BOUND_MS = 3000;
+const STOP_GATE_LSP_BOUND_MS = 4000;
 const CODE_GRAPH_MAX_FILES_CAP = 2000;
 const CODE_GRAPH_LSP_ENRICH_CAP = 25;
 const CODE_GRAPH_WALK_FOLDER_LEVELS = 12;
@@ -2233,58 +2242,295 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     return baselineFiles;
   };
 
+  const SAFE_TEST_PATH_PATTERN = /^[A-Za-z0-9._/-]+$/;
+  const isSafeRelativeTestPath = (rel: string): boolean =>
+    SAFE_TEST_PATH_PATTERN.test(rel) && !rel.startsWith('-') && !rel.startsWith('/') && !rel.split('/').includes('..');
+
+  const fileExists = async (absPath: string): Promise<boolean> => {
+    const stat = await files.stat(absPath).catch(() => undefined);
+    return stat !== undefined && stat.isFile();
+  };
+
+  const resolveImpactedTestCommand = async (
+    cwd: string,
+    impactedTests: readonly string[],
+  ): Promise<string | undefined> => {
+    const safeTests = impactedTests.filter(isSafeRelativeTestPath);
+    if (safeTests.length === 0) return undefined;
+
+    const pkgPath = path.join(cwd, 'package.json');
+    if (await fileExists(pkgPath)) {
+      const jsTests = safeTests.filter((p) => /\.[cm]?[jt]sx?$/.test(p));
+      if (jsTests.length > 0) {
+        if (await fileExists(path.join(cwd, 'node_modules', '.bin', 'vitest'))) {
+          return `node_modules/.bin/vitest run ${jsTests.join(' ')}`;
+        }
+        if (await fileExists(path.join(cwd, 'node_modules', '.bin', 'jest'))) {
+          return `node_modules/.bin/jest -- ${jsTests.join(' ')}`;
+        }
+        const pkgText = await files.readTextFile(pkgPath).catch(() => undefined);
+        const pkgUsesNodeTest = pkgText !== undefined && /node\s+--test/.test(pkgText);
+        let testUsesNodeTest = false;
+        if (!pkgUsesNodeTest) {
+          for (const rel of jsTests.slice(0, 5)) {
+            const text = await files.readTextFile(path.join(cwd, rel)).catch(() => undefined);
+            if (text !== undefined && /['"]node:test['"]/.test(text)) {
+              testUsesNodeTest = true;
+              break;
+            }
+          }
+        }
+        if (pkgUsesNodeTest || testUsesNodeTest) {
+          return `node --test ${jsTests.join(' ')}`;
+        }
+      }
+    }
+
+    if (await fileExists(path.join(cwd, 'go.mod'))) {
+      const goTests = safeTests.filter((p) => p.endsWith('_test.go'));
+      if (goTests.length > 0) {
+        const dirs = [...new Set(goTests.map((p) => {
+          const dir = path.posix.dirname(p);
+          return dir === '.' ? '.' : `./${dir}`;
+        }))].sort();
+        return `go test ${dirs.join(' ')}`;
+      }
+    }
+
+    if ((await fileExists(path.join(cwd, 'pyproject.toml'))) || (await fileExists(path.join(cwd, 'pytest.ini')))) {
+      const pyTests = safeTests.filter((p) => p.endsWith('.py'));
+      if (pyTests.length > 0) {
+        return `pytest -q ${pyTests.join(' ')}`;
+      }
+    }
+
+    return undefined;
+  };
+
+  const collectLspErrorsForPaths = async (
+    cwd: string,
+    relPaths: readonly string[],
+    currentFiles: Readonly<Record<string, string>>,
+    lsp: LspHost | undefined,
+    signal: AbortSignal,
+    maxFiles: number,
+  ): Promise<string[]> => {
+    if (lsp === undefined || relPaths.length === 0) return [];
+    const lines: string[] = [];
+    for (const rel of relPaths.slice(0, maxFiles)) {
+      if (signal.aborted) break;
+      const content = currentFiles[rel];
+      if (content === undefined) continue;
+      const absPath = path.join(cwd, rel);
+      const diagnostics = await lsp.diagnosticsAfterWrite(absPath, content, signal).catch(() => []);
+      for (const diag of diagnostics) {
+        if (diag.severity !== 'error') continue;
+        const line = diag.range.start.line + 1;
+        const col = diag.range.start.character + 1;
+        lines.push(`${rel}:${line}:${col} [error] ${diag.message}`);
+        if (lines.length >= 12) return lines;
+      }
+    }
+    return lines;
+  };
+
+  const withTimeoutSignal = async <T>(
+    parent: AbortSignal | undefined,
+    boundMs: number,
+    fn: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> => {
+    const controller = new AbortController();
+    const timer = timers.setTimeout(() => controller.abort(new Error(`Timed out after ${boundMs}ms`)), boundMs);
+    const signal = parent === undefined ? controller.signal : AbortSignal.any([parent, controller.signal]);
+    try {
+      return await fn(signal);
+    } finally {
+      timers.clearTimeout(timer);
+    }
+  };
+
+  const triggerOracleWarmup = (cwd: string): Promise<void> => {
+    const existing = oracleWarmups.get(cwd);
+    if (existing !== undefined) return existing;
+    const warmup = withTimeoutSignal(undefined, ORACLE_WARMUP_BOUND_MS, (signal) =>
+      evolveOracles({ cwd, maxCommits: DEFAULT_ORACLE_MAX_COMMITS, dryRun: false }, signal),
+    )
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => {
+        oracleWarmups.delete(cwd);
+      });
+    oracleWarmups.set(cwd, warmup);
+    return warmup;
+  };
+
+  const inspectPostWriteBlastRadius: WorkflowService['inspectPostWriteBlastRadius'] = async (input) => {
+    if (!isPathWithin(input.cwd, input.filePath)) return '';
+    const relPath = normalizeGraphPath(path.relative(input.cwd, input.filePath));
+    if (relPath === '' || detectCodeGraphLanguage(relPath) === undefined) return '';
+
+    return withTimeoutSignal(input.signal, POST_WRITE_BLAST_RADIUS_BOUND_MS, async (boundedSignal) => {
+      let loadedWorkspace: Record<string, string> | undefined;
+      const report = await inspectSingleFileBlastRadius({
+        relPath,
+        preContent: input.preContent,
+        postContent: input.postContent,
+        loadWorkspaceAndRules: async () => {
+          const storeState = await readOracleStore(input.cwd);
+          if (!storeState.exists) {
+            void triggerOracleWarmup(input.cwd);
+          }
+          loadedWorkspace = await collectWorkspaceSourceMap(input.cwd, DEFAULT_CODE_GRAPH_MAX_FILES, boundedSignal);
+          return {
+            workspaceFiles: loadedWorkspace,
+            activeRules: storeState.rules.filter((r) => r.lifecycle === 'active'),
+          };
+        },
+      }).catch(() => null);
+
+      if (report === null) return '';
+
+      const currentFiles = loadedWorkspace === undefined ? {} : { ...loadedWorkspace, [report.relPath]: input.postContent };
+      const lspErrors = await collectLspErrorsForPaths(
+        input.cwd,
+        report.referencingCallers,
+        currentFiles,
+        input.lsp,
+        boundedSignal,
+        5,
+      );
+
+      const changedNames = [...new Set(report.mutatedExports.map((s) => `${s.symbolName} (${s.change})`))];
+      const sections: string[] = [`\n\nBlast radius (${changedNames.join(', ')}):`];
+      if (report.referencingCallers.length > 0) {
+        const shown = report.referencingCallers.slice(0, 8);
+        const more = report.referencingCallers.length > 8 ? `, +${report.referencingCallers.length - 8} more` : '';
+        sections.push(`- Referencing callers: ${shown.join(', ')}${more}`);
+      } else if (report.otherDirectImporters.length > 0) {
+        const shown = report.otherDirectImporters.slice(0, 8);
+        const more = report.otherDirectImporters.length > 8 ? `, +${report.otherDirectImporters.length - 8} more` : '';
+        sections.push(`- Direct importers: ${shown.join(', ')}${more}`);
+      }
+      if (report.coChangeTargets.length > 0) {
+        sections.push(`- Co-change contract files: ${report.coChangeTargets.join(', ')}`);
+      }
+      for (const violation of report.staticViolations) {
+        sections.push(`- ${violation.message}`);
+      }
+      for (const errLine of lspErrors) {
+        sections.push(`- [LSP error] ${errLine}`);
+      }
+      return sections.join('\n');
+    });
+  };
+
   const checkStopGateOracles: WorkflowService['checkStopGateOracles'] = async (input, signal) => {
     const cwd = await requireDirectoryCwd(input.cwd);
-    const storeState = await readOracleStore(cwd);
+    let storeState = await readOracleStore(cwd);
     if (!storeState.exists) {
-      if (!oracleWarmups.has(cwd)) {
-        const warmup = evolveOracles({ cwd, maxCommits: DEFAULT_ORACLE_MAX_COMMITS, dryRun: false }, new AbortController().signal)
-          .then(() => undefined)
-          .catch(() => undefined)
-          .finally(() => {
-            oracleWarmups.delete(cwd);
-          });
-        oracleWarmups.set(cwd, warmup);
-      }
-      return { kind: 'skipped', reason: 'warming_up' };
+      await triggerOracleWarmup(cwd);
+      storeState = await readOracleStore(cwd);
     }
 
     const activeRules = storeState.rules.filter((r) => r.lifecycle === 'active');
-    if (activeRules.length === 0) {
-      return { kind: 'skipped', reason: 'no_active_rules' };
-    }
-
+    const effectiveRules = ensureWorkspaceImpactVerifiedRule(activeRules);
     const maxAttempts = input.maxRetries + 1;
     const attempt = input.priorRejections + 1;
     const run = store.getRun(input.runId);
-    const stepsByFile = run === undefined ? new Map<string, MutatedFileStep[]>() : collectMutatedSteps([run], input.sinceSeq);
-    if (input.priorRejections > 0 && (!input.hasNewEdits || stepsByFile.size === 0)) {
-      const violations = [
-        {
-          ruleId: 'codegraph_oracle',
-          kind: 'impact_verified' as const,
-          message: '[ORACLE retry] Workspace was rolled back after an earlier oracle violation, and no file edits were applied on retry.',
-          affectedPaths: [],
-        },
-      ];
-      return input.priorRejections < input.maxRetries
-        ? { kind: 'rejected_rolled_back', violations, revertedCount: 0, attempt, maxAttempts }
-        : { kind: 'exhausted', violations, attempt, maxAttempts };
+    const stepsByFile = run === undefined ? new Map<string, MutatedFileStep[]>() : collectMutatedSteps([run], 0);
+    if (stepsByFile.size === 0 && input.priorRejections === 0) {
+      return { kind: 'skipped', reason: 'no_source_mutations' };
     }
 
     const currentFiles = await collectWorkspaceSourceMap(cwd, DEFAULT_CODE_GRAPH_MAX_FILES, signal);
     const baselineFiles = await reconstructPreRunFiles(cwd, currentFiles, stepsByFile, signal);
-    const report = evaluateOracles(activeRules, baselineFiles, currentFiles);
-
-    if (report.passed) {
-      return { kind: 'passed', activeRulesCount: activeRules.length };
-    }
+    const report = evaluateOracles(effectiveRules, baselineFiles, currentFiles);
 
     const violations = report.violations.map(violationToView);
+    if (input.priorRejections > 0 && !input.hasNewEdits && violations.length === 0 && stepsByFile.size === 0) {
+      violations.push({
+        ruleId: 'codegraph_oracle',
+        kind: 'impact_verified',
+        message: '[ORACLE retry] No file edits were applied on retry after an earlier check failure.',
+        affectedPaths: [],
+      });
+    }
+
+    // Layer B: Check LSP error diagnostics across modified/added files and direct importers of mutated exports
+    if (input.lsp !== undefined) {
+      const moduleByPath = new Map(report.currentGraph.modules.map((mod) => [mod.path, mod]));
+      const mutatedExportModules = new Set(
+        report.delta.mutatedSymbols
+          .filter((sym) => sym.exported && (sym.change === 'signature_changed' || sym.change === 'removed' || sym.change === 'added'))
+          .map((sym) => normalizeGraphPath(sym.modulePath)),
+      );
+      const lspCandidates = new Set<string>([...report.delta.modifiedModules, ...report.delta.addedModules]);
+      for (const modPath of mutatedExportModules) {
+        for (const importer of moduleByPath.get(modPath)?.importers ?? []) {
+          lspCandidates.add(normalizeGraphPath(importer));
+        }
+      }
+      const lspErrors = await withTimeoutSignal(signal, STOP_GATE_LSP_BOUND_MS, (lspSignal) =>
+        collectLspErrorsForPaths(
+          cwd,
+          [...lspCandidates].sort(),
+          currentFiles,
+          input.lsp,
+          lspSignal,
+          8,
+        ),
+      );
+      if (lspErrors.length > 0) {
+        const affectedPaths = [...new Set(lspErrors.map((line) => line.split(':')[0] ?? '').filter((p) => p !== ''))].sort();
+        violations.push({
+          ruleId: 'lsp:impacted_diagnostics',
+          kind: 'impact_verified',
+          message: `[LSP error] Impacted files have compiler/type errors:\n${lspErrors.map((line) => `  ${line}`).join('\n')}`,
+          affectedPaths,
+        });
+      }
+    }
+
+    // Layer C: Zero-config impacted test discovery and execution when static/LSP checks pass
+    let impactedTestsPassed: string[] | undefined;
+    if (violations.length === 0 && input.runImpactedTests !== undefined) {
+      const touchedSourcePaths = [...new Set([...report.delta.modifiedModules, ...report.delta.addedModules])];
+      if (touchedSourcePaths.length > 0) {
+        const discovered = await discoverWorkspaceFiles(cwd, DEFAULT_CODE_GRAPH_MAX_FILES, signal);
+        const impactedTests = discoverImpactedTestPaths(report.currentGraph, touchedSourcePaths, discovered.sourcePaths);
+        const command = await resolveImpactedTestCommand(cwd, impactedTests);
+        if (command !== undefined) {
+          const testRes = await input.runImpactedTests({ command, testPaths: impactedTests });
+          if (testRes === 'interrupted') {
+            throw signal.reason instanceof Error ? signal.reason : new Error('Impacted test run interrupted');
+          }
+          if (testRes !== 'denied') {
+            if (!testRes.passed) {
+              const formatted = (formatTestOutput(testRes.output) ?? testRes.output).slice(0, 1500);
+              violations.push({
+                ruleId: 'test:impacted',
+                kind: 'impact_verified',
+                message: `[Impacted test failed] ${command} exited with ${testRes.exitCode ?? 1}:\n${formatted}`,
+                affectedPaths: [...impactedTests],
+              });
+            } else {
+              impactedTestsPassed = impactedTests;
+            }
+          }
+        }
+      }
+    }
+
+    if (violations.length === 0) {
+      return {
+        kind: 'passed',
+        activeRulesCount: effectiveRules.length,
+        ...(impactedTestsPassed === undefined ? {} : { impactedTestsPassed }),
+      };
+    }
+
     if (input.priorRejections < input.maxRetries) {
-      const reverted = stepsByFile.size === 0 ? [] : await revertMutatedSteps(cwd, stepsByFile, false, signal);
-      const revertedCount = reverted.filter((f) => f.action === 'restored' || f.action === 'removed').length;
-      return { kind: 'rejected_rolled_back', violations, revertedCount, attempt, maxAttempts };
+      return { kind: 'rejected', violations, attempt, maxAttempts };
     }
     return { kind: 'exhausted', violations, attempt, maxAttempts };
   };
@@ -2304,6 +2550,7 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
     evolveOracles,
     checkOracles,
     mutateOracle,
+    inspectPostWriteBlastRadius,
     checkStopGateOracles,
   };
 };

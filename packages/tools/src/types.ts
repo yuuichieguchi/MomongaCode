@@ -99,6 +99,17 @@ export type BashLimits = {
 
 export type ToolLimits = { bash: BashLimits; search: { timeoutMs: number }; operations: { timeoutMs: number } };
 
+export type PostWriteBlastRadiusInput = {
+  readonly filePath: string;
+  readonly preContent: string | null;
+  readonly postContent: string;
+  readonly cwd: string;
+  readonly lsp?: LspHost;
+  readonly signal: AbortSignal;
+};
+
+export type PostWriteBlastRadiusFn = (input: PostWriteBlastRadiusInput) => Promise<string>;
+
 export type ToolContext = ReconcileContext & {
   decidedPaths?: readonly string[];
   decidedCwd?: string;
@@ -124,6 +135,7 @@ export type ToolContext = ReconcileContext & {
   planMode?: PlanModeHost;
   computerUse?: ComputerUseToolHost;
   outlineFile?: (filePath: string, content: string, maxLines?: number) => string | undefined;
+  postWriteBlastRadius?: PostWriteBlastRadiusFn;
 };
 
 export type OutputCall = { readonly callId: string; readonly tool: string };

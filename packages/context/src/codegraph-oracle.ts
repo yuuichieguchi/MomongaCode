@@ -120,8 +120,32 @@ const isTestLikePath = (rawPath: string): boolean => {
     norm.startsWith('test/') ||
     norm.includes('/test/') ||
     norm.includes('/tests/') ||
-    /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(norm)
+    /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(norm) ||
+    /(?:^|\/)test_[^/]+\.py$/.test(norm) ||
+    /_test\.(?:py|go|rs)$/.test(norm)
   );
+};
+
+const MAX_IMPACTED_TEST_FILES = 15;
+
+const WORKSPACE_IMPACT_VERIFIED_RULE: ImpactVerifiedOracleRule = {
+  id: 'impact_verified:workspace',
+  kind: 'impact_verified',
+  scopePrefix: '',
+  lifecycle: 'active',
+  supportCount: 1,
+  falsePositiveCount: 0,
+  overrideCount: 0,
+  origin: 'git_history',
+};
+
+const baseStemOf = (rawPath: string): string => {
+  const norm = normalizeGraphPath(rawPath);
+  const slashIdx = norm.lastIndexOf('/');
+  const base = slashIdx >= 0 ? norm.slice(slashIdx + 1) : norm;
+  const stripped = base.replace(/\.(?:test|spec)\.[cm]?[jt]sx?$/i, '').replace(/_test\.(?:py|go|rs)$/i, '').replace(/^test_(?=.*\.py$)/i, '');
+  const dotIdx = stripped.lastIndexOf('.');
+  return dotIdx > 0 ? stripped.slice(0, dotIdx) : stripped;
 };
 
 const splitTopLevelCommaList = (raw: string): string[] => {
@@ -270,7 +294,10 @@ export const parseParamArity = (signature: string): ParamArityBounds | undefined
 
 const stripCommentsAndStringsForScan = (source: string): string => {
   let out = '';
-  let quote: string | null = null;
+  let quote: '"' | "'" | null = null;
+  let inTemplateText = false;
+  const templateBraceStack: number[] = [];
+
   for (let i = 0; i < source.length; i += 1) {
     const ch = source[i] ?? '';
     if (quote !== null) {
@@ -280,6 +307,27 @@ const stripCommentsAndStringsForScan = (source: string): string => {
         continue;
       }
       if (ch === quote) quote = null;
+      out += ch === '\n' ? '\n' : ' ';
+      continue;
+    }
+    if (inTemplateText) {
+      if (ch === '\\' && i + 1 < source.length) {
+        out += '  ';
+        i += 1;
+        continue;
+      }
+      if (ch === '`') {
+        inTemplateText = false;
+        out += ' ';
+        continue;
+      }
+      if (ch === '$' && source[i + 1] === '{') {
+        inTemplateText = false;
+        templateBraceStack.push(0);
+        out += '  ';
+        i += 1;
+        continue;
+      }
       out += ch === '\n' ? '\n' : ' ';
       continue;
     }
@@ -305,10 +353,29 @@ const stripCommentsAndStringsForScan = (source: string): string => {
       }
       continue;
     }
-    if (ch === '"' || ch === "'" || ch === '`') {
+    if (ch === '"' || ch === "'") {
       quote = ch;
       out += ' ';
       continue;
+    }
+    if (ch === '`') {
+      inTemplateText = true;
+      out += ' ';
+      continue;
+    }
+    if (templateBraceStack.length > 0) {
+      if (ch === '{') {
+        templateBraceStack[templateBraceStack.length - 1]! += 1;
+      } else if (ch === '}') {
+        const depth = templateBraceStack[templateBraceStack.length - 1]!;
+        if (depth === 0) {
+          templateBraceStack.pop();
+          inTemplateText = true;
+          out += ' ';
+          continue;
+        }
+        templateBraceStack[templateBraceStack.length - 1] = depth - 1;
+      }
     }
     out += ch;
   }
@@ -380,13 +447,20 @@ const evaluateForbidEdgeRule = (rule: ForbidEdgeOracleRule, currentGraph: BuiltC
   };
 };
 
+const normalizeScopePrefix = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed === '.') return '';
+  const norm = normalizeGraphPath(trimmed);
+  return norm === '.' ? '' : norm;
+};
+
 const evaluateImpactVerifiedRule = (
   rule: ImpactVerifiedOracleRule,
   currentFiles: Readonly<Record<string, string>>,
   currentGraph: BuiltCodeGraph,
   delta: CodeGraphDeltaView,
 ): OracleViolation | null => {
-  const scope = normalizeGraphPath(rule.scopePrefix);
+  const scope = normalizeScopePrefix(rule.scopePrefix);
   const mutatedExports = delta.mutatedSymbols.filter(
     (sym) =>
       (scope === '' || normalizeGraphPath(sym.modulePath).startsWith(scope)) &&
@@ -899,4 +973,153 @@ export const parseOracleStoreFile = (text: string): GraphOracleRule[] => {
     if (rule !== undefined) out.push(rule);
   }
   return out;
+};
+
+export type SingleFileBlastRadiusInput = {
+  readonly relPath: string;
+  readonly preContent: string | null;
+  readonly postContent: string;
+  readonly loadWorkspaceAndRules: () => Promise<{
+    readonly workspaceFiles: Readonly<Record<string, string>>;
+    readonly activeRules: readonly GraphOracleRule[];
+  }>;
+};
+
+export type SingleFileBlastRadiusReport = {
+  readonly relPath: string;
+  readonly mutatedExports: readonly CodeGraphMutatedSymbolView[];
+  readonly referencingCallers: readonly string[];
+  readonly otherDirectImporters: readonly string[];
+  readonly coChangeTargets: readonly string[];
+  readonly staticViolations: readonly OracleViolation[];
+};
+
+export const ensureWorkspaceImpactVerifiedRule = (rules: readonly GraphOracleRule[]): GraphOracleRule[] => {
+  const hasWorkspaceScope = rules.some(
+    (rule) => rule.lifecycle === 'active' && rule.kind === 'impact_verified' && normalizeScopePrefix(rule.scopePrefix) === '',
+  );
+  return hasWorkspaceScope ? [...rules] : [...rules, WORKSPACE_IMPACT_VERIFIED_RULE];
+};
+
+export const inspectSingleFileBlastRadius = async (
+  input: SingleFileBlastRadiusInput,
+): Promise<SingleFileBlastRadiusReport | null> => {
+  const relPath = normalizeGraphPath(input.relPath);
+  if (relPath === '' || detectCodeGraphLanguage(relPath) === undefined) return null;
+
+  const preOnly: Record<string, string> = input.preContent === null ? {} : { [relPath]: input.preContent };
+  const postOnly: Record<string, string> = { [relPath]: input.postContent };
+  const singleDelta = diffCodeGraphs(graphFromFiles(preOnly), graphFromFiles(postOnly), 'PRE');
+  const mutatedExports = singleDelta.mutatedSymbols.filter(isContractMutation);
+  if (mutatedExports.length === 0) return null;
+
+  const { workspaceFiles, activeRules } = await input.loadWorkspaceAndRules();
+  const currentFiles: Record<string, string> = { ...workspaceFiles, [relPath]: input.postContent };
+  const baselineFiles: Record<string, string> = { ...workspaceFiles };
+  if (input.preContent === null) {
+    delete baselineFiles[relPath];
+  } else {
+    baselineFiles[relPath] = input.preContent;
+  }
+
+  const baselineGraph = graphFromFiles(baselineFiles);
+  const currentGraph = graphFromFiles(currentFiles);
+  const delta = diffCodeGraphs(baselineGraph, currentGraph, 'PRE');
+
+  const currentMod = currentGraph.modules.find((mod) => mod.path === relPath);
+  const directImporters = (currentMod?.importers ?? []).filter((p) => p !== relPath && !isTestLikePath(p));
+  const mutatedNames = [...new Set(mutatedExports.map((sym) => sym.symbolName))];
+
+  const referencingCallers: string[] = [];
+  const otherDirectImporters: string[] = [];
+  for (const importerPath of [...directImporters].sort()) {
+    const content = currentFiles[importerPath];
+    if (content !== undefined && mutatedNames.some((name) => hasSymbolReference(content, name))) {
+      referencingCallers.push(importerPath);
+    } else {
+      otherDirectImporters.push(importerPath);
+    }
+  }
+
+  const effectiveRules = ensureWorkspaceImpactVerifiedRule(activeRules.filter((rule) => rule.lifecycle === 'active'));
+  const coChangeSet = new Set<string>();
+  const staticViolations: OracleViolation[] = [];
+  for (const rule of effectiveRules) {
+    const violation = evaluateOracleRule(rule, baselineFiles, currentFiles, baselineGraph, currentGraph, delta);
+    if (violation === null) continue;
+    if (rule.kind === 'co_change') {
+      coChangeSet.add(normalizeGraphPath(rule.targetPath));
+    } else {
+      staticViolations.push(violation);
+    }
+  }
+
+  const coChangeTargets = [...coChangeSet].sort();
+  if (
+    referencingCallers.length === 0 &&
+    otherDirectImporters.length === 0 &&
+    coChangeTargets.length === 0 &&
+    staticViolations.length === 0
+  ) {
+    return null;
+  }
+
+  return {
+    relPath,
+    mutatedExports,
+    referencingCallers,
+    otherDirectImporters,
+    coChangeTargets,
+    staticViolations,
+  };
+};
+
+export const discoverImpactedTestPaths = (
+  currentGraph: BuiltCodeGraph,
+  modifiedOrAddedPaths: readonly string[],
+  allWorkspacePaths: readonly string[],
+): string[] => {
+  const normalizedModified = [...new Set(modifiedOrAddedPaths.map(normalizeGraphPath).filter((p) => p !== ''))];
+  if (normalizedModified.length === 0) return [];
+
+  const moduleByPath = new Map(currentGraph.modules.map((mod) => [mod.path, mod]));
+  const impacted = new Set<string>();
+  const visited = new Set<string>();
+  const queue: string[] = [...normalizedModified];
+
+  for (const p of normalizedModified) {
+    visited.add(p);
+    if (isTestLikePath(p)) impacted.add(p);
+  }
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const mod = moduleByPath.get(current);
+    if (mod === undefined) continue;
+    for (const importer of mod.importers) {
+      const norm = normalizeGraphPath(importer);
+      if (visited.has(norm)) continue;
+      visited.add(norm);
+      if (isTestLikePath(norm)) {
+        impacted.add(norm);
+      }
+      queue.push(norm);
+    }
+  }
+
+  const modifiedStems = new Set(
+    normalizedModified.filter((p) => !isTestLikePath(p)).map(baseStemOf).filter((stem) => stem.length >= 2),
+  );
+  if (modifiedStems.size > 0) {
+    for (const rawPath of allWorkspacePaths) {
+      const norm = normalizeGraphPath(rawPath);
+      if (!isTestLikePath(norm)) continue;
+      const stem = baseStemOf(norm);
+      if (modifiedStems.has(stem)) {
+        impacted.add(norm);
+      }
+    }
+  }
+
+  return [...impacted].sort().slice(0, MAX_IMPACTED_TEST_FILES);
 };

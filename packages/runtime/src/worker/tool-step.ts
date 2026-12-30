@@ -695,6 +695,7 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       outputFit: ctx.outputFit,
       reconcileFit: ctx.reconcileFit,
       outlineFile: outlineSourceFile,
+      ...(options.codeGraphOracle?.inspectPostWrite === undefined ? {} : { postWriteBlastRadius: options.codeGraphOracle.inspectPostWrite }),
       traceparentFor: (callId) => {
         const existing = spans.get(callId);
         if (existing !== undefined) return { traceparent: existing.traceparent };

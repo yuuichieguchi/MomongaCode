@@ -70,6 +70,8 @@ export type {
   OutputCall,
   OutputFit,
   PlanEntry,
+  PostWriteBlastRadiusFn,
+  PostWriteBlastRadiusInput,
   ReconcileContext,
   ReconcileResult,
   SkillActivation,

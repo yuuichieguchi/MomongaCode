@@ -2488,6 +2488,30 @@
         ]
       },
       {
+        "name": "ORACLE_WARMUP_BOUND_MS",
+        "file": "packages/runtime/src/service/workflow-service.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "POST_WRITE_BLAST_RADIUS_BOUND_MS",
+        "file": "packages/runtime/src/service/workflow-service.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "STOP_GATE_LSP_BOUND_MS",
+        "file": "packages/runtime/src/service/workflow-service.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
         "name": "WORKTREE_PR_LOOKUP_BOUND_MS",
         "file": "packages/runtime/src/service/workflow-service.ts",
         "lacks": [

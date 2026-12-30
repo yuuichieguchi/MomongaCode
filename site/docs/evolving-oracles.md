@@ -1,16 +1,16 @@
 # Evolving oracles
 
-MomongaCode turns the git history of your repository into deterministic, zero-false-positive `CodeGraph` invariants stored in `.momonga/oracles.json`. They are on by default with no setup, so a local model that would otherwise declare a change done while a companion file, an import boundary, or a caller is still broken is stopped at the Stage 1 completion gate, and only the edits of its own failing attempt are rolled back before the run retries.
+MomongaCode catches false-done edits automatically before a run finishes by combining live post-write blast-radius feedback, deterministic zero-false-positive `CodeGraph` invariants mined from git history (`.momonga/oracles.json`), caller LSP error checks, and auto-discovered impacted tests. When a violation occurs, good edits remain on disk so the model fixes only the remaining broken callers or companion files.
 
 ## How it works automatically
 
 You do not need to run anything to get the protection:
 
-1. **Warm-up.** The first run that edits files in a folder starts a non-blocking background warm-up that mines up to `30` recent git commits (up to `200` source files per commit) into `.momonga/oracles.json`. The run itself never waits for it.
-2. **Stage 1 gate.** Every later run that edits files checks the active rules before its completion conditions are verified.
-3. **Silent when fine.** Nothing is shown when every rule passes, on read-only runs, while the first warm-up is still running, and in repositories with fewer than `2` git commits.
-4. **Clean rollback on a violation.** MomongaCode reverts only the edits that the current attempt of this run made, so hand edits that you left unstaged in the working tree stay untouched. It then sends the model one concise critique naming the broken rules and lets it retry up to `2` times (`3` attempts in total).
-5. **A person has the last word.** If the violation persists, the run stops as `STOPPED` (`conditions_unmet`) and names `/oracle override <rule-id>` for the case where the structural change is intentional.
+1. **Live post-write blast radius.** Whenever `Edit` or `Write` changes an exported symbol signature or removes an export, MomongaCode immediately appends referencing callers, `co_change` companion files, static arity/reference mismatches, and caller LSP `[error]` diagnostics directly to the tool output. Body-only edits skip the scan with zero latency.
+2. **Bounded first-run warm-up.** On the first run that edits source files in a folder without `.momonga/oracles.json`, MomongaCode mines up to `30` recent git commits (up to `200` source files per commit) into `.momonga/oracles.json` within a short bounded wait so protection starts right away.
+3. **Non-destructive Stage 1 gate.** Every run that edits source files enforces active `.momonga/oracles.json` rules plus workspace-wide `impact_verified`, checks LSP `[error]` diagnostics on modified and impacted caller files, and runs auto-discovered impacted tests inside the OS sandbox when no manual completion condition is declared.
+4. **Incremental repair and 1-line summary.** On a violation, MomongaCode keeps existing edits on disk, sends one concise critique listing only the remaining broken callers or contracts, and lets the model retry up to `2` times (`3` attempts total). When caught violations are resolved before finishing, it emits a one-line `Caught before completion:` notice summarizing what was fixed and which impacted tests passed.
+5. **Silent on read-only runs, human has the last word.** Nothing is shown on read-only runs or when there are no violations and no impacted tests. If a violation persists, the run stops as `STOPPED` (`conditions_unmet`) and names `/oracle override <rule-id>` for the case where the structural change is intentional.
 
 ## Deterministic oracle predicates and zero-false-positive promotion
 

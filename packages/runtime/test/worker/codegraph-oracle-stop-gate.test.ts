@@ -2,13 +2,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MINIMAL_CHILD_PATH, createHostExec, nodeFileSystem, systemRandom } from '@momonga/foundation';
-import { createRunNotifier, createWorkflowService } from '@momonga/runtime';
-import { createFakeTimers, testKernelLock } from '@momonga/testkit';
+import { createRunNotifier, createWorkflowService, fixedSandboxBindings } from '@momonga/runtime';
+import { createUnsandboxed } from '@momonga/sandbox';
+import type { Sandbox } from '@momonga/sandbox';
+import { TEST_CHILD_UNPROTECTED, createFakeTimers, testKernelLock } from '@momonga/testkit';
 import { createBuiltinTools } from '@momonga/tools';
-import type { AnyTool } from '@momonga/tools';
+import type { AnyTool, LspHost } from '@momonga/tools';
 import { makeEnv } from './harness.ts';
 import type { Env } from './harness.ts';
 import { callsStep, textStep } from './scripts.ts';
+
+const testSandbox = (): Sandbox => {
+  const inner = createUnsandboxed({ protection: TEST_CHILD_UNPROTECTED, platform: process.platform, killGraceMs: 200 });
+  return { ...inner, kind: 'seatbelt' };
+};
+
+const nodeToolsOverride = () => ({
+  sandboxes: fixedSandboxBindings(testSandbox()),
+  envFor: () => ({ PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`, LANG: 'C' }),
+});
 
 const REAL_FILE_TOOLS = new Set(['Read', 'Write', 'Edit']);
 
@@ -75,8 +87,33 @@ const setupProjectHistory = async (projectDir: string, homeDir: string) => {
   return exec;
 };
 
-describe('worker stopGate Stage 1 CodeGraph oracle auto-rollback and retry', () => {
-  it('rolls back only the run edits on Stage 1 violation (preserving unstaged user edits) and completes on retry', async () => {
+const setupCallerAndTestRepo = async (projectDir: string, homeDir: string) => {
+  const exec = createHostExec({
+    PATH: MINIMAL_CHILD_PATH,
+    HOME: homeDir,
+    GIT_AUTHOR_NAME: 'Worker Tester',
+    GIT_AUTHOR_EMAIL: 'worker@example.com',
+    GIT_COMMITTER_NAME: 'Worker Tester',
+    GIT_COMMITTER_EMAIL: 'worker@example.com',
+  });
+  const signal = new AbortController().signal;
+  await exec('git', ['-C', projectDir, 'init', '-b', 'main'], { signal });
+  await commitRepo(
+    projectDir,
+    exec,
+    {
+      'package.json': '{\n  "name": "caller-repo",\n  "type": "module"\n}\n',
+      'src/pricing/tax.js': 'export function computeTotal(subtotal, rate) {\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}\n',
+      'src/orders/receipt.js': "import { computeTotal } from '../pricing/tax.js';\nexport function formatReceipt(subtotal, rate) {\n  return `total=${computeTotal(subtotal, rate)}`;\n}\n",
+      'test/receipt.test.js': "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { formatReceipt } from '../src/orders/receipt.js';\ntest('formatReceipt works', () => {\n  assert.equal(formatReceipt(100, 0.1), 'total=110');\n});\n",
+    },
+    'c1: init pricing and receipt',
+  );
+  return exec;
+};
+
+describe('worker stopGate non-destructive false-done prevention', () => {
+  it('keeps good edits intact on Stage 1 violation for incremental repair and emits false_done_prevented summary', async () => {
     const env = await makeEnv({ mode: 'bypassPermissions' });
     const exec = await setupProjectHistory(env.project, env.home);
     const workflow = createWorkflowService({
@@ -92,7 +129,7 @@ describe('worker stopGate Stage 1 CodeGraph oracle auto-rollback and retry', () 
     });
     await workflow.evolveOracles({ cwd: env.project }, new AbortController().signal);
 
-    // Pre-existing unstaged hand edit by the user must NEVER be clobbered by rollback
+    // Pre-existing unstaged hand edit by the user must remain untouched
     const userNotesPath = path.join(env.project, 'src/notes.js');
     fs.writeFileSync(userNotesPath, 'export const note = "unstaged user hand-edit";\n', 'utf8');
 
@@ -101,7 +138,7 @@ describe('worker stopGate Stage 1 CodeGraph oracle auto-rollback and retry', () 
     const origEvents = fs.readFileSync(eventsPath, 'utf8');
     const origContract = fs.readFileSync(contractPath, 'utf8');
 
-    // Attempt 1: edits only events.js (misses contract.js) -> declares done -> Stage 1 rejects & rolls back
+    // Attempt 1: edits only events.js (misses contract.js) -> declares done -> Stage 1 rejects WITHOUT rolling back events.js
     env.gateway.script.push(
       callsStep([
         { callId: 'r1', name: 'Read', args: { file_path: eventsPath } },
@@ -119,20 +156,10 @@ describe('worker stopGate Stage 1 CodeGraph oracle auto-rollback and retry', () 
         },
       ]),
       textStep('Added createAuditEvent.'),
-    // Attempt 2: re-reads rolled-back events.js, re-applies events.js AND updates contract.js -> Stage 1 passes
-      callsStep([{ callId: 'r3', name: 'Read', args: { file_path: eventsPath } }]),
+      // Attempt 2: incrementally updates ONLY contract.js because events.js was kept on disk
       callsStep([
         {
           callId: 'c2',
-          name: 'Edit',
-          args: {
-            file_path: eventsPath,
-            old_string: "export function createLogoutEvent() {\n  return { type: 'logout' };\n}",
-            new_string: "export function createLogoutEvent() {\n  return { type: 'logout' };\n}\nexport function createAuditEvent() {\n  return { type: 'audit' };\n}",
-          },
-        },
-        {
-          callId: 'c3',
           name: 'Edit',
           args: {
             file_path: contractPath,
@@ -141,83 +168,36 @@ describe('worker stopGate Stage 1 CodeGraph oracle auto-rollback and retry', () 
           },
         },
       ]),
-      textStep('Added createAuditEvent and updated contract.'),
+      textStep('Updated contract.'),
     );
 
     const run = await env.enqueue('Add createAuditEvent');
-    const worker = env.worker('w-oracle-retry', {
+    const worker = env.worker('w-oracle-incremental', {
       toolList: withRealFileTools(env),
-      codeGraphOracle: { checkStopGate: (input, signal) => workflow.checkStopGateOracles(input, signal) },
+      codeGraphOracle: {
+        inspectPostWrite: (input) => workflow.inspectPostWriteBlastRadius(input),
+        checkStopGate: (input, signal) => workflow.checkStopGateOracles(input, signal),
+      },
     });
     await env.runOnce(worker);
 
     expect(env.run(run.id).status).toBe('COMPLETED');
     const notices = env.ofType(run.id, 'notice');
-    expect(notices.some((n) => n.code === 'codegraph_oracle_rejected')).toBe(true);
+    expect(notices.some((n) => n.code === 'codegraph_oracle_rejected' && n.message.includes('keeping edits for incremental fix'))).toBe(true);
+    expect(notices.some((n) => n.code === 'false_done_prevented' && n.message.includes('Caught before completion:'))).toBe(true);
     expect(fs.readFileSync(eventsPath, 'utf8')).not.toBe(origEvents);
+    expect(fs.readFileSync(eventsPath, 'utf8')).toContain('createAuditEvent');
     expect(fs.readFileSync(contractPath, 'utf8')).not.toBe(origContract);
     expect(fs.readFileSync(contractPath, 'utf8')).toContain("'audit'");
     expect(fs.readFileSync(userNotesPath, 'utf8')).toBe('export const note = "unstaged user hand-edit";\n');
+
+    // Edit output on events.js included the co-change contract target immediately
+    const c1Done = env.ofType(run.id, 'tool.completed').find((e) => e.output.includes('events.js'));
+    expect(c1Done?.output).toContain('Blast radius');
+    expect(c1Done?.output).toContain('src/client/contract.js');
   }, 15_000);
 
-  it('stops with conditions_unmet after maxRetries when violation persists, keeping rollback clean', async () => {
-    const env = await makeEnv({ mode: 'bypassPermissions' });
-    const exec = await setupProjectHistory(env.project, env.home);
-    const workflow = createWorkflowService({
-      store: env.store,
-      clock: env.clock,
-      timers: createFakeTimers(env.clock),
-      files: nodeFileSystem,
-      random: systemRandom,
-      lock: testKernelLock(),
-      notifier: createRunNotifier(),
-      execCommand: exec,
-      defaults: { runTimeoutMs: 60_000, limits: { maxSteps: 20, maxTotalTokens: 100_000, approvalTtlMs: 30_000, loopThreshold: 4 } },
-    });
-    await workflow.evolveOracles({ cwd: env.project }, new AbortController().signal);
-
-    const eventsPath = path.join(env.project, 'src/protocol/events.js');
-    const badEdit = () =>
-      callsStep([
-        {
-          callId: `c_${Math.random().toString(36).slice(2, 8)}`,
-          name: 'Edit',
-          args: {
-            file_path: eventsPath,
-            old_string: "export function createLogoutEvent() {\n  return { type: 'logout' };\n}",
-            new_string: "export function createLogoutEvent() {\n  return { type: 'logout' };\n}\nexport function createAuditEvent() {\n  return { type: 'audit' };\n}",
-          },
-        },
-      ]);
-
-    // 3 consecutive violating attempts (maxRetries = 2 -> 3 attempts)
-    env.gateway.script.push(
-      callsStep([{ callId: 'r1', name: 'Read', args: { file_path: eventsPath } }]),
-      badEdit(),
-      textStep('Done 1.'),
-      callsStep([{ callId: 'r2', name: 'Read', args: { file_path: eventsPath } }]),
-      badEdit(),
-      textStep('Done 2.'),
-      callsStep([{ callId: 'r3', name: 'Read', args: { file_path: eventsPath } }]),
-      badEdit(),
-      textStep('Done 3.'),
-    );
-
-    const run = await env.enqueue('Add createAuditEvent without contract');
-    const worker = env.worker('w-oracle-exhaust', {
-      toolList: withRealFileTools(env),
-      codeGraphOracle: { checkStopGate: (input, signal) => workflow.checkStopGateOracles(input, signal) },
-    });
-    await env.runOnce(worker);
-
-    expect(env.run(run.id).status).toBe('STOPPED');
-    expect(env.run(run.id).stopReason).toBe('conditions_unmet');
-    const notices = env.ofType(run.id, 'notice');
-    expect(notices.filter((n) => n.code === 'codegraph_oracle_rejected')).toHaveLength(2);
-    expect(notices.some((n) => n.code === 'codegraph_oracle_exhausted' && n.message.includes('/oracle override'))).toBe(true);
-  }, 15_000);
-
-  it('does not falsely pass when retry has only failed or no edits after Stage 1 rollback', async () => {
+  it('stops with conditions_unmet after maxRetries when violation persists', async () => {
     const env = await makeEnv({ mode: 'bypassPermissions' });
     const exec = await setupProjectHistory(env.project, env.home);
     const workflow = createWorkflowService({
@@ -248,24 +228,12 @@ describe('worker stopGate Stage 1 CodeGraph oracle auto-rollback and retry', () 
         },
       ]),
       textStep('Done 1.'),
-      // Retry fails Edit due to stale read (no completed edit since rollback) and immediately declares Done
-      callsStep([
-        {
-          callId: 'c2',
-          name: 'Edit',
-          args: {
-            file_path: eventsPath,
-            old_string: "export function createLogoutEvent() {\n  return { type: 'logout' };\n}",
-            new_string: "export function createLogoutEvent() {\n  return { type: 'logout' };\n}\nexport function createAuditEvent() {\n  return { type: 'audit' };\n}",
-          },
-        },
-      ]),
       textStep('Done 2.'),
       textStep('Done 3.'),
     );
 
-    const run = await env.enqueue('Add createAuditEvent with stale retry');
-    const worker = env.worker('w-oracle-empty-retry', {
+    const run = await env.enqueue('Add createAuditEvent without contract');
+    const worker = env.worker('w-oracle-exhaust', {
       toolList: withRealFileTools(env),
       codeGraphOracle: { checkStopGate: (input, signal) => workflow.checkStopGateOracles(input, signal) },
     });
@@ -275,8 +243,227 @@ describe('worker stopGate Stage 1 CodeGraph oracle auto-rollback and retry', () 
     expect(env.run(run.id).stopReason).toBe('conditions_unmet');
     const notices = env.ofType(run.id, 'notice');
     expect(notices.filter((n) => n.code === 'codegraph_oracle_rejected')).toHaveLength(2);
-    expect(notices.some((n) => n.code === 'codegraph_oracle_exhausted')).toBe(true);
+    expect(notices.some((n) => n.code === 'codegraph_oracle_exhausted' && n.message.includes('/oracle override'))).toBe(true);
   }, 15_000);
+
+  it('injects post-write blast radius and caller LSP errors directly into Edit output', async () => {
+    const env = await makeEnv({ mode: 'bypassPermissions' });
+    const exec = await setupCallerAndTestRepo(env.project, env.home);
+    const workflow = createWorkflowService({
+      store: env.store,
+      clock: env.clock,
+      timers: createFakeTimers(env.clock),
+      files: nodeFileSystem,
+      random: systemRandom,
+      lock: testKernelLock(),
+      notifier: createRunNotifier(),
+      execCommand: exec,
+      defaults: { runTimeoutMs: 60_000, limits: { maxSteps: 20, maxTotalTokens: 100_000, approvalTtlMs: 30_000, loopThreshold: 4 } },
+    });
+
+    const taxPath = path.join(env.project, 'src/pricing/tax.js');
+    const receiptPath = path.join(env.project, 'src/orders/receipt.js');
+    const fakeLsp: LspHost = {
+      query: async () => ({ operation: 'diagnostics', diagnostics: [] }),
+      diagnosticsAfterWrite: async (filePath, text) => {
+        if (filePath.endsWith('receipt.js') && text.includes('computeTotal(subtotal, rate)')) {
+          return [
+            {
+              uri: `file://${filePath}`,
+              range: { start: { line: 2, character: 18 }, end: { line: 2, character: 44 } },
+              severity: 'error',
+              message: 'Expected 3 arguments, but got 2.',
+            },
+          ];
+        }
+        return [];
+      },
+    };
+
+    env.gateway.script.push(
+      callsStep([
+        { callId: 'r1', name: 'Read', args: { file_path: taxPath } },
+        { callId: 'r2', name: 'Read', args: { file_path: receiptPath } },
+      ]),
+      callsStep([
+        {
+          callId: 'e1',
+          name: 'Edit',
+          args: {
+            file_path: taxPath,
+            old_string: 'export function computeTotal(subtotal, rate) {',
+            new_string: 'export function computeTotal(subtotal, rate, currency) {',
+          },
+        },
+      ]),
+      callsStep([
+        {
+          callId: 'e2',
+          name: 'Edit',
+          args: {
+            file_path: receiptPath,
+            old_string: 'computeTotal(subtotal, rate)',
+            new_string: "computeTotal(subtotal, rate, 'USD')",
+          },
+        },
+      ]),
+      textStep('Updated computeTotal and receipt caller.'),
+    );
+
+    const run = await env.enqueue('Add required currency parameter');
+    const worker = env.worker('w-blast-lsp', {
+      toolList: withRealFileTools(env),
+      tools: { ...nodeToolsOverride(), lspHost: () => fakeLsp },
+      codeGraphOracle: {
+        inspectPostWrite: (input) => workflow.inspectPostWriteBlastRadius(input),
+        checkStopGate: (input, signal) => workflow.checkStopGateOracles(input, signal),
+      },
+    });
+    await env.runOnce(worker);
+
+    expect(env.run(run.id).status, JSON.stringify(env.run(run.id).error)).toBe('COMPLETED');
+    const e1Done = env.ofType(run.id, 'tool.completed').find((e) => e.output.includes('has been updated') && e.output.includes('tax.js'));
+    expect(e1Done?.output).toContain('Blast radius');
+    expect(e1Done?.output).toContain('src/orders/receipt.js');
+    expect(e1Done?.output).toContain('[LSP error] src/orders/receipt.js:3:19 [error] Expected 3 arguments, but got 2.');
+  }, 15_000);
+
+  it('auto-warms oracles on first run, catches broken callers and runs impacted node:test without manual config', async () => {
+    const env = await makeEnv({ mode: 'bypassPermissions' });
+    const exec = await setupCallerAndTestRepo(env.project, env.home);
+    const workflow = createWorkflowService({
+      store: env.store,
+      clock: env.clock,
+      timers: createFakeTimers(env.clock),
+      files: nodeFileSystem,
+      random: systemRandom,
+      lock: testKernelLock(),
+      notifier: createRunNotifier(),
+      execCommand: exec,
+      defaults: { runTimeoutMs: 60_000, limits: { maxSteps: 20, maxTotalTokens: 100_000, approvalTtlMs: 30_000, loopThreshold: 4 } },
+    });
+
+    const taxPath = path.join(env.project, 'src/pricing/tax.js');
+    const receiptPath = path.join(env.project, 'src/orders/receipt.js');
+    expect(fs.existsSync(path.join(env.project, '.momonga/oracles.json'))).toBe(false);
+
+    env.gateway.script.push(
+      callsStep([
+        { callId: 'r1', name: 'Read', args: { file_path: taxPath } },
+        { callId: 'r2', name: 'Read', args: { file_path: receiptPath } },
+      ]),
+      callsStep([
+        {
+          callId: 'e1',
+          name: 'Edit',
+          args: {
+            file_path: taxPath,
+            old_string: 'export function computeTotal(subtotal, rate) {\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}',
+            new_string: "export function computeTotal(subtotal, rate, currency) {\n  if (currency !== 'USD') throw new Error('missing currency');\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}",
+          },
+        },
+      ]),
+      textStep('Updated computeTotal.'),
+      // Incremental fix after Stage 1 catches broken caller receipt.js
+      callsStep([
+        {
+          callId: 'e2',
+          name: 'Edit',
+          args: {
+            file_path: receiptPath,
+            old_string: 'computeTotal(subtotal, rate)',
+            new_string: "computeTotal(subtotal, rate, 'USD')",
+          },
+        },
+      ]),
+      textStep('Fixed receipt caller.'),
+    );
+
+    const run = await env.enqueue('Require currency in computeTotal');
+    const worker = env.worker('w-zero-config-test', {
+      toolList: withRealFileTools(env),
+      tools: nodeToolsOverride(),
+      codeGraphOracle: {
+        inspectPostWrite: (input) => workflow.inspectPostWriteBlastRadius(input),
+        checkStopGate: (input, signal) => workflow.checkStopGateOracles(input, signal),
+      },
+    });
+    await env.runOnce(worker);
+
+    expect(env.run(run.id).status, JSON.stringify(env.run(run.id).error)).toBe('COMPLETED');
+    const notices = env.ofType(run.id, 'notice');
+    expect(notices.some((n) => n.code === 'codegraph_oracle_rejected')).toBe(true);
+    const summary = notices.find((n) => n.code === 'false_done_prevented');
+    expect(summary?.message).toContain('Caught before completion:');
+    expect(summary?.message).toContain('src/orders/receipt.js');
+    expect(summary?.message).toContain('test/receipt.test.js');
+  }, 20_000);
+
+  it('catches failing impacted node:test assertion even when arity matches, keeps edits on disk, and passes on retry', async () => {
+    const env = await makeEnv({ mode: 'bypassPermissions' });
+    const exec = await setupCallerAndTestRepo(env.project, env.home);
+    const workflow = createWorkflowService({
+      store: env.store,
+      clock: env.clock,
+      timers: createFakeTimers(env.clock),
+      files: nodeFileSystem,
+      random: systemRandom,
+      lock: testKernelLock(),
+      notifier: createRunNotifier(),
+      execCommand: exec,
+      defaults: { runTimeoutMs: 60_000, limits: { maxSteps: 20, maxTotalTokens: 100_000, approvalTtlMs: 30_000, loopThreshold: 4 } },
+    });
+
+    const taxPath = path.join(env.project, 'src/pricing/tax.js');
+
+    env.gateway.script.push(
+      callsStep([{ callId: 'r1', name: 'Read', args: { file_path: taxPath } }]),
+      // Attempt 1: same arity (2 args), but breaks math logic -> test/receipt.test.js fails assertion
+      callsStep([
+        {
+          callId: 'e1',
+          name: 'Edit',
+          args: {
+            file_path: taxPath,
+            old_string: 'return Math.round(subtotal * (1 + rate) * 100) / 100;',
+            new_string: 'return Math.round(subtotal * rate * 100) / 100;',
+          },
+        },
+      ]),
+      textStep('Updated computeTotal calculation.'),
+      // Attempt 2: fixes calculation incrementally on disk
+      callsStep([
+        {
+          callId: 'e2',
+          name: 'Edit',
+          args: {
+            file_path: taxPath,
+            old_string: 'return Math.round(subtotal * rate * 100) / 100;',
+            new_string: 'return Math.round(subtotal * (1 + rate) * 100) / 100;',
+          },
+        },
+      ]),
+      textStep('Fixed computeTotal calculation.'),
+    );
+
+    const run = await env.enqueue('Adjust computeTotal');
+    const worker = env.worker('w-impacted-test-fail', {
+      toolList: withRealFileTools(env),
+      tools: nodeToolsOverride(),
+      codeGraphOracle: {
+        inspectPostWrite: (input) => workflow.inspectPostWriteBlastRadius(input),
+        checkStopGate: (input, signal) => workflow.checkStopGateOracles(input, signal),
+      },
+    });
+    await env.runOnce(worker);
+
+    expect(env.run(run.id).status, JSON.stringify(env.run(run.id).error)).toBe('COMPLETED');
+    const notices = env.ofType(run.id, 'notice');
+    expect(notices.some((n) => n.code === 'codegraph_oracle_rejected' && n.message.includes('[Impacted test failed]'))).toBe(true);
+    const summary = notices.find((n) => n.code === 'false_done_prevented');
+    expect(summary?.message).toContain('Caught before completion:');
+    expect(summary?.message).toContain('test/receipt.test.js');
+  }, 20_000);
 
   it('skips oracle gate silently on read-only runs with no mutations', async () => {
     const env = await makeEnv({ mode: 'bypassPermissions' });

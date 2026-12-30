@@ -205,4 +205,22 @@ describe('default-deferred diagnostics preserve context window headroom across 4
     expect(offered).toEqual(['Glob', 'Grep', 'Read', 'ReadOutput', 'UpdatePlan']);
     expect(env.ofType(run.id, 'notice').filter((notice) => notice.code === 'tools_dropped')).toEqual([]);
   });
+
+  it('offers CodeGraph and OracleCheck eagerly at W=128000 while keeping heavy audit tools deferred', async () => {
+    const registry = createToolRegistry();
+    for (const tool of [...createBuiltinTools(TEST_BUILTIN_TOOL_OFFER), ...createDiagnosticsTools({ port: {} as never })]) {
+      registry.register(tool);
+    }
+    const snapshot = await registry.snapshot();
+    const smallWindowDeferred = claimDeferredOf(['CodeGraph', 'OracleCheck', 'TraceAttest'], snapshot, 16_384);
+    expect(smallWindowDeferred).toContain('CodeGraph');
+    expect(smallWindowDeferred).toContain('OracleCheck');
+    expect(smallWindowDeferred).toContain('TraceAttest');
+
+    const largeWindowDeferred = claimDeferredOf(['CodeGraph', 'OracleCheck', 'TraceAttest'], snapshot, 128_000);
+    expect(largeWindowDeferred).not.toContain('CodeGraph');
+    expect(largeWindowDeferred).not.toContain('OracleCheck');
+    expect(largeWindowDeferred).toContain('TraceAttest');
+    expect(largeWindowDeferred).toContain('PolicyVerify');
+  });
 });

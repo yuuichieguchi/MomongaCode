@@ -38,7 +38,7 @@ import type { WorkTreeMark, WorkTreeObserver } from './work-tree-observer.ts';
 import { blockedByHeldText, blockerOf, footprintOf } from './footprint.ts';
 import type { Footprint, HeldFootprint } from './footprint.ts';
 import { policyNameOf, startsProcesses, ToolExecutionError, ToolInputError, ToolInputRequired, TransientToolError } from './types.ts';
-import type { AnyTool, ToolLimits, CallOutputFit, DisplayContext, GateFacts, OutputFit, PreconditionContext, ProbeContext, SpawnMarker, ReconcileContext, ReconcileResult, ToolContent, ToolContext, ToolPending, ToolResult, ToolResume, ToolSessionState, SubjectContext, ToolPlace, ToolSlot } from './types.ts';
+import type { AnyTool, ToolLimits, CallOutputFit, DisplayContext, GateFacts, OutputFit, PostWriteBlastRadiusFn, PreconditionContext, ProbeContext, SpawnMarker, ReconcileContext, ReconcileResult, ToolContent, ToolContext, ToolPending, ToolResult, ToolResume, ToolSessionState, SubjectContext, ToolPlace, ToolSlot } from './types.ts';
 import { cleanFailureMessage, groupPortOf } from '@momonga/foundation';
 import { toolRefusalKey, unavailable, validateToolInput } from './validate.ts';
 import type { ValidationResult } from './validate.ts';
@@ -127,6 +127,7 @@ type BatchCore = BatchCallbacks & {
   planMode?: PlanModeHost;
   computerUse?: ComputerUseToolHost;
   outlineFile?: (filePath: string, content: string, maxLines?: number) => string | undefined;
+  postWriteBlastRadius?: PostWriteBlastRadiusFn;
 };
 
 export type ExecutionBatchInput = BatchCore & {
@@ -1725,6 +1726,7 @@ export const createToolExecutor = (options: ToolExecutorOptions): InspectableToo
           ...(batch.planMode === undefined ? {} : { planMode: batch.planMode }),
           ...(batch.computerUse === undefined ? {} : { computerUse: batch.computerUse }),
           ...(batch.outlineFile === undefined ? {} : { outlineFile: batch.outlineFile }),
+          ...(batch.postWriteBlastRadius === undefined ? {} : { postWriteBlastRadius: batch.postWriteBlastRadius }),
           ...(batch.interactive === undefined ? {} : { interactive: batch.interactive }),
           ...(resume === undefined ? {} : { resume }),
           ...(marker === undefined ? {} : { markerFd: marker.handle.fd, markerSettle: marker.settle, spawnMarker: scope.spawnMarker }),

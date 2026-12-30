@@ -553,7 +553,7 @@ const driveClaim = async (
           ...completionPin,
         }
       : pinned;
-  const claimDeferred = claimDeferredOf(pins.token?.deferred, toolSet);
+  const claimDeferred = claimDeferredOf(pins.token?.deferred, toolSet, (pinned === undefined ? capabilities : pinned.capabilities).contextWindow);
   const startOffered = offeredRecordFor(journal.state.offeredTools, claimDeferred ?? []);
   journal.append([
     { type: 'run.started', attempt: claim.attempt, now: clock.now(), pins: { ...pins }, mode: session.permissionMode },

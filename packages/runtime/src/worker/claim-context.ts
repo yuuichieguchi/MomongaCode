@@ -84,6 +84,6 @@ export type RunMemory = {
   narrowingsNoticed: Set<string>;
   measuring?: MeasuringWaits;
   oracleRejections?: number;
-  oracleLastRevertedSeq?: number;
   oracleLastMutationSeq?: number;
+  oracleCaughtTargets?: Set<string>;
 };

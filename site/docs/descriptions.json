@@ -1,7 +1,7 @@
 {
   "/docs/installation": "Install MomongaCode with one command on macOS, Linux, or Windows.",
-  "/docs/why-momongacode": "Small-window token efficiency, capability-aware prompts, and runtime context orchestration built for local and hosted models.",
-  "/docs/evolving-oracles": "Zero-false-positive CodeGraph invariants mined from git history that catch broken contracts and roll back violating run edits automatically.",
+  "/docs/why-momongacode": "Automatic false-done prevention, token efficiency, capability-aware prompts, and runtime context orchestration.",
+  "/docs/evolving-oracles": "Live post-write blast-radius feedback, zero-false-positive CodeGraph invariants, caller LSP checks, and auto-discovered impacted tests that catch false-done edits before completion.",
   "/docs/formal-verification": "The Z3 solver, TLA+ specifications, and live sandbox checks built into the runtime and CLI.",
   "/docs/getting-started": "Connect a local server like Ollama, LM Studio, or Phollama—or a hosted model—and run your first session.",
   "/docs/features": "Everything MomongaCode does, grouped by area.",

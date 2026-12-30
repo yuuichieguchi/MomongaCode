@@ -31,7 +31,7 @@ import type { SkillSet } from '@momonga/skills';
 import type { Session } from '@momonga/store';
 import type { AgentSessions } from './acp-agent/sessions.ts';
 import type { ComputerUseManager } from './process/computer-use-manager.ts';
-import type { AnyTool, LspHost, MarkerOwners, OperationCatalogueFacts, RipgrepLocator, ShellHost, ToolExecutor, ToolSessionState, ToolSet, UserCommandOutcome, WorkTreeObserver } from '@momonga/tools';
+import type { AnyTool, LspHost, MarkerOwners, OperationCatalogueFacts, PostWriteBlastRadiusInput, RipgrepLocator, ShellHost, ToolExecutor, ToolSessionState, ToolSet, UserCommandOutcome, WorkTreeObserver } from '@momonga/tools';
 import type { AttachedMentions } from '@momonga/context';
 
 export type { Clock };
@@ -170,13 +170,21 @@ export type SessionMessagingPort = {
 
 export type DiagnosticsSet = { tools: readonly AnyTool[] };
 
+export type ImpactedTestCommandRunner = (input: {
+  readonly command: string;
+  readonly testPaths: readonly string[];
+}) => Promise<{ readonly passed: boolean; readonly exitCode?: number; readonly output: string } | 'denied' | 'interrupted'>;
+
 export type CodeGraphOracleStopGateResult =
-  | { readonly kind: 'passed'; readonly activeRulesCount: number }
-  | { readonly kind: 'skipped'; readonly reason: 'warming_up' | 'no_active_rules' | 'non_git' }
   | {
-      readonly kind: 'rejected_rolled_back';
+      readonly kind: 'passed';
+      readonly activeRulesCount: number;
+      readonly impactedTestsPassed?: readonly string[];
+    }
+  | { readonly kind: 'skipped'; readonly reason: 'no_source_mutations' }
+  | {
+      readonly kind: 'rejected';
       readonly violations: readonly CodeGraphOracleViolationView[];
-      readonly revertedCount: number;
       readonly attempt: number;
       readonly maxAttempts: number;
     }
@@ -188,6 +196,7 @@ export type CodeGraphOracleStopGateResult =
     };
 
 export type CodeGraphOraclePort = {
+  inspectPostWrite?(input: PostWriteBlastRadiusInput): Promise<string>;
   checkStopGate(
     input: {
       readonly runId: string;
@@ -196,6 +205,8 @@ export type CodeGraphOraclePort = {
       readonly maxRetries: number;
       readonly sinceSeq: number;
       readonly hasNewEdits: boolean;
+      readonly lsp?: LspHost;
+      readonly runImpactedTests?: ImpactedTestCommandRunner;
     },
     signal: AbortSignal,
   ): Promise<CodeGraphOracleStopGateResult>;
