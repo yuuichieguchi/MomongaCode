@@ -983,4 +983,14 @@ describe('demo-video Web UI and mobile surfaces (v0.11.0)', () => {
       expect(() => new Function(scriptMatch![1]!)).not.toThrow();
     });
   });
+
+  it('loads the shipped 0.12.0 version file with monorepo false-done scenes and eval card', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const plan = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--version', '0.12.0']));
+    expect(plan.scenes.map((scene) => scene.id)).toEqual(['false-done-catch', 'live-inspect', 'webui-handoff']);
+    const firstSceneSteps = plan.scenes[0]?.steps ?? [];
+    const typedPrompt = firstSceneSteps.find((step) => step.do === 'type');
+    expect(typedPrompt && typedPrompt.do === 'type' ? typedPrompt.text : '').toContain('with CodeGraph');
+    expect(plan.evalCard?.rows).toHaveLength(3);
+  });
 });

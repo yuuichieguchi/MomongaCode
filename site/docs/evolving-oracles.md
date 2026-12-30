@@ -40,6 +40,21 @@ A deterministic `6`-case multi-package monorepo suite reproduces common cross-pa
 - **Head-to-head totals:** Standard public-test loops passed `0/6` strictly (`6/6` false-done). MomongaCode caught `6/6` at Stage 1, achieved `6/6` strict passes, `0` false-done, and `0` historical backtest false positives.
 - **Scale on MomongaCode itself:** Indexing all `1,704` TypeScript source files under `packages/*/src` (`24,947` symbols, `13,790` exported, `8,959` edges) finished in `846.2ms` cold and `39.7ms` warm from the SHA-256 incremental cache, with identical graph digest. Mutating `inspectSingleFileBlastRadius` in `packages/context/src/codegraph-oracle.ts` identified `packages/runtime/src/service/workflow-service.ts` through the `packages/context/src/index.ts` barrel in `150.9ms`.
 
+### End-to-end real-LLM CLI results (`qwen3.5:4b` on Colab T4)
+
+All `6` monorepo cases were also run end-to-end through the bundled `momonga -p` binary against `qwen3.5:4b` (`32,768`-token context window on a Colab T4 GPU). Raw output is archived in `packages/eval/results/real-llm-monorepo-false-done.json` and reproducible with `node scripts/eval-real-llm-monorepo.ts`.
+
+| Case | Standard public-test loop | MomongaCode real CLI (`momonga -p`) |
+| --- | --- | --- |
+| `monorepo-barrel-arity` | False-done (`15.8s`) | Strict pass, exit `0` (`34.8s`, live blast radius + impacted tests) |
+| `monorepo-options-required-key` | False-done (`13.9s`) | False-done, exit `0` (`36.1s`, model added callee default `tenantId = 'default'`, `0` engine false positives) |
+| `monorepo-type-removed-key` | False-done (`11.9s`) | Strict pass, exit `0` (`38.0s`, `1` Stage 1 catch) |
+| `monorepo-forbid-package-edge` | False-done (`12.5s`) | Blocked violation, exit `1` (`49.1s`, `1` Stage 1 catch, no false-done) |
+| `monorepo-cochange-schema` | False-done (`11.2s`) | Strict pass, exit `0` (`26.8s`, `1` Stage 1 catch) |
+| `monorepo-downstream-impacted-test` | False-done (`13.3s`) | Strict workspace pass, exit `1` (`77.2s`, `1` Stage 1 catch, both test suites pass on disk) |
+
+- **Totals on `qwen3.5:4b`:** False-done dropped from `6/6` (`100%`) to `1/6`. Stage 1 caught `4/6` incomplete attempts (`1` additional case passed on the first attempt via live blast radius). `4/6` workspaces passed both public and hidden contract suites (`3/6` with exit `0` and `1/6` repaired on disk before hitting the retry stop), and `1/6` architectural violation was blocked with a non-zero exit instead of shipping false-done.
+
 ## Local model eval results (`qwen3.5:4b` via Ollama)
 
 A controlled four-arm ablation ran `6` cases (signature blast radius, implicit contracts, and repair loops) with `maxAttempts = 3`, which makes `24` runs in total. The raw result is archived in `packages/eval/results/codegraph-oracle-qwen35-4b.json` and reproducible with `node scripts/eval-codegraph-oracle.ts`.

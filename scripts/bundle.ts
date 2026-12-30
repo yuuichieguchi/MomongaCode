@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
@@ -77,6 +77,16 @@ const bundlePlugins: Plugin[] = [
       const inAta = (importer: string): boolean => importer.includes('/packages/ata-validator/');
       build.onResolve({ filter: /(^|\/)native-load(\.js)?$/ }, (args) => (inAta(args.importer) ? { path: `${repoRoot}scripts/ata-no-native.ts` } : undefined));
       build.onResolve({ filter: /(^|\/)compile-fn(\.js)?$/ }, (args) => (inAta(args.importer) ? { path: `${repoRoot}scripts/ata-no-code-from-strings.ts` } : undefined));
+    },
+  },
+  {
+    name: 'react-production-mode',
+    setup: (build) => {
+      build.onLoad({ filter: /[\\/]node_modules[\\/](?:react|react-reconciler|scheduler)[\\/].*\.js$/ }, (args) => {
+        const contents = fs.readFileSync(args.path, 'utf8');
+        if (!contents.includes('process.env.NODE_ENV')) return undefined;
+        return { contents: contents.replaceAll('process.env.NODE_ENV', '"production"'), loader: 'js' };
+      });
     },
   },
 ];
@@ -223,6 +233,7 @@ const bundleBuildOptions = ({
   format: 'esm',
   target: 'node24',
   bundle: true,
+  minifySyntax: true,
   alias: { 'react-devtools-core': `${repoRoot}scripts/empty-module.ts` },
   plugins: [
     ...bundlePlugins,
@@ -249,6 +260,34 @@ export const bundle = async (options: BundleOptions): Promise<void> => {
   await writeRuleVerifierThreadModule(options.ruleVerifierThreadModule ?? ruleVerifierThreadModule);
   await writeStoreWorkerModule(options.storeWorkerModule ?? storeWorkerModule);
   if (fs.existsSync(webuiEntry)) await writeWebUiAssetsModule(options.webuiAssetsModule ?? webuiAssetsModule);
+  if (path.resolve(options.outfile) === path.resolve(defaultOutfile)) {
+    const outDir = path.dirname(options.outfile);
+    const coreOutfile = path.join(outDir, 'cli-core.mjs');
+    fs.mkdirSync(outDir, { recursive: true });
+    await build({ ...bundleBuildOptions(options), minifyWhitespace: true, minifySyntax: true, outfile: coreOutfile });
+    const coreSha256 = createHash('sha256').update(fs.readFileSync(coreOutfile)).digest('hex');
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages', 'cli', 'package.json'), 'utf8')) as { version: string };
+    const launcher = [
+      '#!/usr/bin/env node',
+      `// momonga-core-sha256: ${coreSha256}`,
+      'const __args = process.argv.slice(2);',
+      "if (__args.length === 1 && (__args[0] === '-V' || __args[0] === '--version')) {",
+      `  process.stdout.write(${JSON.stringify(`${pkg.version}\n`)});`,
+      '} else {',
+      "  await import('./cli-core.mjs');",
+      '}',
+      '',
+    ].join('\n');
+    const temporary = path.join(outDir, `.${path.basename(options.outfile)}.${randomUUID()}.tmp`);
+    try {
+      fs.writeFileSync(temporary, launcher, { mode: 0o755 });
+      fs.renameSync(temporary, options.outfile);
+    } catch (error) {
+      fs.rmSync(temporary, { force: true });
+      throw error;
+    }
+    return;
+  }
   await build({ ...bundleBuildOptions(options), outfile: options.outfile });
 };
 

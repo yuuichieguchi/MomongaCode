@@ -1,0 +1,126 @@
+{
+  "subtitle": "Stop false-done edits across monorepos. Live blast radius, non-destructive gates, and token inspection.",
+  "websiteUrl": "https://momongacode.com",
+  "highlights": [
+    "Live Monorepo Blast Radius",
+    "Caught Before Completion Gate",
+    "Wire-Level /inspect & Web UI"
+  ],
+  "evalCard": {
+    "badge": "Monorepo False-Done Eval",
+    "title": "Cross-Package False-Done Prevention (6 Cases)",
+    "subtitle": "Real qwen3.5:4b on Colab T4 (32K context) and deterministic monorepo suite",
+    "rows": [
+      {
+        "label": "Standard public-test loop (qwen3.5:4b)",
+        "strictPass": "0/6",
+        "testsPass": "6/6",
+        "stage1Catches": "0",
+        "backtestFp": "N/A"
+      },
+      {
+        "label": "MomongaCode real CLI (qwen3.5:4b)",
+        "strictPass": "4/6",
+        "testsPass": "6/6",
+        "stage1Catches": "4",
+        "backtestFp": "0",
+        "highlight": true
+      },
+      {
+        "label": "MomongaCode gate suite (deterministic)",
+        "strictPass": "6/6",
+        "testsPass": "6/6",
+        "stage1Catches": "6",
+        "backtestFp": "0",
+        "highlight": true
+      }
+    ],
+    "callout": "0/6 -> 4/6 strict pass on a real 4B model (1 blocked, 0 engine false positives); 6/6 on gate suite.",
+    "footnote": "Reproducible: scripts/eval-real-llm-monorepo.ts & scripts/eval-monorepo-false-done.ts",
+    "durationSec": 4.2
+  },
+  "project": {
+    "gitCommit": true,
+    "files": {
+      ".gitignore": ".momonga/\n",
+      "package.json": "{\n  \"name\": \"acme-mono\",\n  \"type\": \"module\"\n}\n",
+      "packages/core/src/tax.mjs": "export function computeTotal({ subtotal, rate }) {\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}\n",
+      "packages/core/src/index.mjs": "export { computeTotal } from './tax.mjs';\n",
+      "packages/orders/src/receipt.mjs": "import { computeTotal } from '../../core/src/index.mjs';\nexport function formatReceipt(subtotal, rate) {\n  return `total=${computeTotal({ subtotal, rate })}`;\n}\n",
+      "packages/orders/test/receipt.test.mjs": "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { formatReceipt } from '../src/receipt.mjs';\n\ntest('formatReceipt computes total', () => {\n  assert.equal(formatReceipt(100, 0.1), 'total=110');\n});\n"
+    }
+  },
+  "scenes": [
+    {
+      "id": "false-done-catch",
+      "surface": "terminal",
+      "badge": "1. Live Blast Radius + Completion Gate",
+      "caption": "MomongaCode traces barrel callers, blocks false-done edits, repairs incrementally, and runs impacted tests",
+      "steps": [
+        { "do": "hold", "ms": 350 },
+        { "do": "click", "on": "◇ manual" },
+        { "do": "wait", "for": "✓ manual" },
+        { "do": "hold", "ms": 200 },
+        { "do": "click", "on": "acceptEdits" },
+        { "do": "wait", "gone": "✓ manual" },
+        { "do": "hold", "ms": 250 },
+        { "do": "type", "text": "Inspect packages/ with CodeGraph and require currency in computeTotal." },
+        { "do": "wait", "for": "fixed 1 broken", "maxMs": 10000 },
+        { "do": "focus", "on": "Caught before completion:", "ms": 1800, "zoom": 1.18 },
+        { "do": "hold", "ms": 600 }
+      ]
+    },
+    {
+      "id": "live-inspect",
+      "surface": "terminal",
+      "badge": "2. Live Wire-Level /inspect",
+      "caption": "/inspect shows exact prompt tokens, active tool schemas, and cache prefix hits live",
+      "steps": [
+        { "do": "type", "text": "/inspect" },
+        { "do": "wait", "for": "[LIVE]" },
+        { "do": "hold", "ms": 600 },
+        { "do": "key", "key": "right" },
+        { "do": "hold", "ms": 1100 },
+        { "do": "key", "key": "escape" },
+        { "do": "wait", "for": "◇ acceptEdits" },
+        { "do": "hold", "ms": 300 }
+      ]
+    },
+    {
+      "id": "webui-handoff",
+      "surface": "terminal",
+      "badge": "3. Local /webui --lan Handoff",
+      "caption": "Switch any live terminal session to your desktop browser or phone over local Wi-Fi",
+      "steps": [
+        { "do": "type", "text": "/webui --lan" },
+        { "do": "wait", "for": "Press Ctrl+C to stop." },
+        { "do": "hold", "ms": 1800 }
+      ]
+    }
+  ],
+  "replies": [
+    { "tool": "LoadTools", "args": { "names": ["CodeGraph"] } },
+    { "tool": "CodeGraph", "args": { "includeSkeleton": false } },
+    { "tool": "Read", "args": { "file_path": "packages/core/src/tax.mjs" } },
+    {
+      "tool": "Edit",
+      "args": {
+        "file_path": "packages/core/src/tax.mjs",
+        "old_string": "export function computeTotal({ subtotal, rate }) {\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}",
+        "new_string": "export function computeTotal({ subtotal, rate, currency }) {\n  if (!currency) throw new Error('currency required');\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}"
+      }
+    },
+    { "text": "Updated computeTotal in packages/core/src/tax.mjs." },
+    { "tool": "Read", "args": { "file_path": "packages/orders/src/receipt.mjs" } },
+    {
+      "tool": "Edit",
+      "args": {
+        "file_path": "packages/orders/src/receipt.mjs",
+        "old_string": "computeTotal({ subtotal, rate })",
+        "new_string": "computeTotal({ subtotal, rate, currency: 'USD' })"
+      }
+    },
+    { "text": "Fixed barrel caller packages/orders/src/receipt.mjs with currency: 'USD' and verified impacted tests." },
+    { "text": "Run /oracle to inspect active rules" }
+  ]
+}

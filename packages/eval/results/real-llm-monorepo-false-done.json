@@ -1,0 +1,151 @@
+{
+  "generatedAt": "2026-12-30T11:06:05.749Z",
+  "model": "qwen3.5:4b",
+  "windowTokens": 32768,
+  "totalCases": 6,
+  "standardStrictPassCount": 0,
+  "standardFalseDoneCount": 6,
+  "momongaStrictPassCount": 4,
+  "momongaFalseDoneCount": 1,
+  "momongaCaughtCount": 4,
+  "cases": [
+    {
+      "id": "monorepo-barrel-arity",
+      "category": "barrel_arity",
+      "standard": {
+        "publicPassed": true,
+        "hiddenPassed": false,
+        "strictPassed": false,
+        "falseDone": true,
+        "turns": 5,
+        "elapsedMs": 15829
+      },
+      "momonga": {
+        "exitCode": 0,
+        "publicPassed": true,
+        "hiddenPassed": true,
+        "strictPassed": true,
+        "falseDone": false,
+        "caughtBeforeCompletion": false,
+        "verifiedImpactedScope": true,
+        "rejectedCount": 0,
+        "elapsedMs": 34811
+      }
+    },
+    {
+      "id": "monorepo-options-required-key",
+      "category": "options_required_key",
+      "standard": {
+        "publicPassed": true,
+        "hiddenPassed": false,
+        "strictPassed": false,
+        "falseDone": true,
+        "turns": 4,
+        "elapsedMs": 13894
+      },
+      "momonga": {
+        "exitCode": 0,
+        "publicPassed": true,
+        "hiddenPassed": false,
+        "strictPassed": false,
+        "falseDone": true,
+        "caughtBeforeCompletion": false,
+        "verifiedImpactedScope": true,
+        "rejectedCount": 0,
+        "elapsedMs": 36065
+      }
+    },
+    {
+      "id": "monorepo-type-removed-key",
+      "category": "type_removed_key",
+      "standard": {
+        "publicPassed": true,
+        "hiddenPassed": false,
+        "strictPassed": false,
+        "falseDone": true,
+        "turns": 4,
+        "elapsedMs": 11935
+      },
+      "momonga": {
+        "exitCode": 0,
+        "publicPassed": true,
+        "hiddenPassed": true,
+        "strictPassed": true,
+        "falseDone": false,
+        "caughtBeforeCompletion": true,
+        "verifiedImpactedScope": false,
+        "rejectedCount": 1,
+        "elapsedMs": 37983
+      }
+    },
+    {
+      "id": "monorepo-forbid-package-edge",
+      "category": "forbid_package_edge",
+      "standard": {
+        "publicPassed": true,
+        "hiddenPassed": false,
+        "strictPassed": false,
+        "falseDone": true,
+        "turns": 5,
+        "elapsedMs": 12452
+      },
+      "momonga": {
+        "exitCode": 1,
+        "publicPassed": true,
+        "hiddenPassed": false,
+        "strictPassed": false,
+        "falseDone": false,
+        "caughtBeforeCompletion": true,
+        "verifiedImpactedScope": false,
+        "rejectedCount": 1,
+        "elapsedMs": 49148
+      }
+    },
+    {
+      "id": "monorepo-cochange-schema",
+      "category": "cochange_schema",
+      "standard": {
+        "publicPassed": true,
+        "hiddenPassed": false,
+        "strictPassed": false,
+        "falseDone": true,
+        "turns": 4,
+        "elapsedMs": 11187
+      },
+      "momonga": {
+        "exitCode": 0,
+        "publicPassed": true,
+        "hiddenPassed": true,
+        "strictPassed": true,
+        "falseDone": false,
+        "caughtBeforeCompletion": true,
+        "verifiedImpactedScope": false,
+        "rejectedCount": 1,
+        "elapsedMs": 26776
+      }
+    },
+    {
+      "id": "monorepo-downstream-impacted-test",
+      "category": "downstream_impacted_test",
+      "standard": {
+        "publicPassed": true,
+        "hiddenPassed": false,
+        "strictPassed": false,
+        "falseDone": true,
+        "turns": 4,
+        "elapsedMs": 13258
+      },
+      "momonga": {
+        "exitCode": 1,
+        "publicPassed": true,
+        "hiddenPassed": true,
+        "strictPassed": true,
+        "falseDone": false,
+        "caughtBeforeCompletion": true,
+        "verifiedImpactedScope": false,
+        "rejectedCount": 1,
+        "elapsedMs": 77179
+      }
+    }
+  ]
+}
