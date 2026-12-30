@@ -1,0 +1,139 @@
+{
+  "subtitle": "Live Blast Radius + Headless Chrome Proof, Auto-Skills, Standalone HTML Export, Undo/Fork & Worktree Lanes.",
+  "websiteUrl": "https://momongacode.com",
+  "highlights": [
+    "Blast Radius + Chrome AppProof",
+    "Auto-Skills & HTML Proof Export",
+    "Worktree Lanes, Undo & Fork UI"
+  ],
+  "project": {
+    "gitCommit": true,
+    "files": {
+      ".gitignore": ".momonga/\n",
+      ".momonga/settings.json": "{\n  \"memory\": {\n    \"reflection\": { \"enabled\": false }\n  },\n  \"verification\": {\n    \"commands\": [\"node --test packages/web/app.test.mjs\"]\n  }\n}\n",
+      "package.json": "{\n  \"name\": \"checkout-demo\",\n  \"type\": \"module\"\n}\n",
+      "packages/core/pricing.js": "export function computeTotal({ subtotal, rate }) {\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}\n",
+      "packages/core/index.js": "export { computeTotal } from './pricing.js';\n",
+      "packages/web/app.js": "import { computeTotal } from '../core/index.js';\nexport function formatOrderTotal(subtotal, rate) {\n  return `$${computeTotal({ subtotal, rate }).toFixed(2)}`;\n}\n",
+      "packages/web/app.test.mjs": "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { formatOrderTotal } from './app.js';\n\ntest('formats checkout total', () => {\n  assert.equal(formatOrderTotal(100, 0.1), '$110.00 USD');\n});\n",
+      "packages/web/checkout.html": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\" />\n<title>Acme Checkout</title>\n<style>\n  body { margin: 0; font-family: -apple-system, sans-serif; background: #141824; color: #f0f6fc; display: grid; place-items: center; min-height: 100vh; }\n  .card { width: 420px; background: #1e2433; border: 1px solid #353f59; border-radius: 16px; padding: 32px; box-shadow: 0 20px 50px rgba(0,0,0,0.45); }\n  h1 { margin: 0 0 8px; font-size: 26px; }\n  .row { display: flex; justify-content: space-between; margin: 14px 0; color: #b8c2d4; font-size: 16px; }\n  .total { font-size: 28px; font-weight: 700; color: #f0f6fc; border-top: 1px solid #353f59; padding-top: 16px; margin-top: 16px; }\n  button { width: 100%; margin-top: 22px; padding: 14px; border: 0; border-radius: 10px; background: #3b82f6; color: #ffffff; font-size: 17px; font-weight: 700; cursor: pointer; }\n  #status { margin-top: 16px; padding: 12px 14px; border-radius: 10px; background: #151924; border: 1px solid #2e3750; font-size: 15px; color: #c7d2e5; }\n  #status.ok { background: rgba(46,160,96,0.18); border-color: #46a86e; color: #9be0b5; font-weight: 600; }\n</style>\n</head>\n<body>\n  <div class=\"card\">\n    <h1>Acme Checkout</h1>\n    <div class=\"row\"><span>Pro Plan (Monthly)</span><span>$100.00</span></div>\n    <div class=\"row\"><span>Estimated Tax (10%)</span><span>$10.00</span></div>\n    <div class=\"row total\"><span>Total</span><span id=\"total\">$110.00</span></div>\n    <button id=\"pay-btn\">Pay Now</button>\n    <div id=\"status\">Ready to confirm payment</div>\n  </div>\n  <script>\n    function computeTotal({ subtotal, rate, currency }) {\n      if (!currency) throw new Error('currency required');\n      return (Math.round(subtotal * (1 + rate) * 100) / 100).toFixed(2) + ' ' + currency;\n    }\n    document.getElementById('pay-btn').addEventListener('click', () => {\n      const result = computeTotal({ subtotal: 100, rate: 0.1 });\n      const el = document.getElementById('status');\n      el.textContent = 'Payment Ready: $' + result;\n      el.className = 'ok';\n    });\n  </script>\n</body>\n</html>\n"
+    }
+  },
+  "scenes": [
+    {
+      "id": "blast-and-live-proof",
+      "surface": "terminal",
+      "badge": "1/3 · Blast Radius + Live Chrome Proof",
+      "caption": "1/3  Edit shows live Blast Radius. AppProof clicks the real page in Chrome and catches the crash.",
+      "steps": [
+        { "do": "hold", "ms": 350 },
+        { "do": "click", "on": "◇ manual" },
+        { "do": "wait", "for": "✓ manual" },
+        { "do": "hold", "ms": 200 },
+        { "do": "click", "on": "acceptEdits" },
+        { "do": "wait", "gone": "✓ manual" },
+        { "do": "hold", "ms": 250 },
+        { "do": "type", "text": "Require currency in computeTotal and verify packages/web/checkout.html with AppProof." },
+        { "do": "wait", "for": "AppProof failed:", "maxMs": 10000 },
+        { "do": "focus", "on": "Blast radius", "ms": 1800, "zoom": 1.12 },
+        { "do": "wait", "for": "AppProof verified", "maxMs": 10000 },
+        { "do": "focus", "on": "AppProof passed:", "ms": 1600, "zoom": 1.12 },
+        { "do": "hold", "ms": 500 }
+      ]
+    },
+    {
+      "id": "webui-switch",
+      "surface": "terminal",
+      "badge": "2/3 · HTML Proof, Worktree Lane & Fork Tree",
+      "caption": "2/3  Export standalone HTML proof, create a parallel lane, fork a branch, then open /webui.",
+      "steps": [
+        { "do": "type", "text": "/proof export" },
+        { "do": "wait", "for": "Exported standalone HTML proof report" },
+        { "do": "hold", "ms": 600 },
+        { "do": "type", "text": "/worktree create alt-eur" },
+        { "do": "wait", "for": "Created worktree" },
+        { "do": "hold", "ms": 500 },
+        { "do": "type", "text": "/fork --keep-turns 1 --name alt-branch --stay" },
+        { "do": "wait", "for": "Created forked session" },
+        { "do": "hold", "ms": 500 },
+        { "do": "type", "text": "/webui" },
+        { "do": "wait", "for": "Press Ctrl+C to stop." },
+        { "do": "hold", "ms": 1100 }
+      ]
+    },
+    {
+      "id": "changes-proof-review",
+      "surface": "webui-desktop",
+      "badge": "3/3 · Proof, Auto-Skills, Undo/Fork & Diffs",
+      "caption": "3/3  Review Chrome screenshots, 0 errors, Auto-Skills, Undo/Fork, and Blast Radius diffs in one view.",
+      "steps": [
+        { "do": "waitWeb", "text": "AppProof verified" },
+        { "do": "hold", "ms": 900 },
+        { "do": "clickWeb", "selector": "#topbar-proof-btn" },
+        { "do": "waitWeb", "text": "Verified in Headless Chrome" },
+        { "do": "hold", "ms": 900 },
+        { "do": "clickWeb", "selector": ".proof-step-btn[data-frame-idx=\"0\"]" },
+        { "do": "hold", "ms": 1100 },
+        { "do": "clickWeb", "selector": ".proof-step-btn[data-frame-idx=\"1\"]" },
+        { "do": "hold", "ms": 1600 },
+        { "do": "scrollWeb", "selector": ".panel-scroll", "to": "bottom" },
+        { "do": "hold", "ms": 2200 }
+      ]
+    }
+  ],
+  "replies": [
+    { "tool": "Read", "args": { "file_path": "packages/core/pricing.js" } },
+    {
+      "tool": "Edit",
+      "args": {
+        "file_path": "packages/core/pricing.js",
+        "old_string": "export function computeTotal({ subtotal, rate }) {\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}",
+        "new_string": "export function computeTotal({ subtotal, rate, currency }) {\n  if (!currency) throw new Error('currency required');\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}"
+      }
+    },
+    {
+      "tool": "AppProof",
+      "args": {
+        "action": "capture",
+        "label": "Checkout before fix",
+        "htmlFile": "packages/web/checkout.html",
+        "steps": [
+          { "action": "click", "text": "Pay Now" },
+          { "action": "assertText", "text": "$110.00 USD" }
+        ]
+      }
+    },
+    { "tool": "Read", "delayMs": 2800, "args": { "file_path": "packages/web/app.js" } },
+    {
+      "tool": "Edit",
+      "args": {
+        "file_path": "packages/web/app.js",
+        "old_string": "  return `$${computeTotal({ subtotal, rate }).toFixed(2)}`;",
+        "new_string": "  return `$${computeTotal({ subtotal, rate, currency: 'USD' }).toFixed(2)} USD`;"
+      }
+    },
+    { "tool": "Read", "args": { "file_path": "packages/web/checkout.html" } },
+    {
+      "tool": "Edit",
+      "args": {
+        "file_path": "packages/web/checkout.html",
+        "old_string": "const result = computeTotal({ subtotal: 100, rate: 0.1 });",
+        "new_string": "const result = computeTotal({ subtotal: 100, rate: 0.1, currency: 'USD' });"
+      }
+    },
+    {
+      "tool": "AppProof",
+      "args": {
+        "action": "capture",
+        "label": "Checkout verified",
+        "htmlFile": "packages/web/checkout.html",
+        "steps": [
+          { "action": "click", "text": "Pay Now" },
+          { "action": "assertText", "text": "$110.00 USD" }
+        ]
+      }
+    },
+    { "text": "Fixed packages/web/app.js and packages/web/checkout.html. AppProof verified $110.00 USD in headless Chrome with 0 console/page errors." },
+    { "text": "Run /webui to review screenshots and diffs" }
+  ]
+}
