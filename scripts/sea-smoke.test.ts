@@ -7,6 +7,7 @@ import cliPackage from '../packages/cli/package.json' with { type: 'json' };
 import { runCli } from '../e2e/support/cli.ts';
 import { createE2eHome, registerE2eCleanup } from '../e2e/support/home.ts';
 import { spawnPty } from '../e2e/support/pty.ts';
+import { resolveSandbox } from '../e2e/support/sandbox.ts';
 import { chatCompletions, textReply } from '../e2e/support/upstream.ts';
 import { defaultEntry } from './bundle.ts';
 import { buildSea, hostSeaTarget } from './sea.ts';
@@ -70,6 +71,10 @@ describe.runIf(HAS_POSIX_SHELL && HOST_HAS_SEA_TARGET)('the single executable bu
 
   it('draws the first frame of the terminal UI', async () => {
     const home = await createE2eHome();
+    if (resolveSandbox({ needsBash: false }).kind === 'none') {
+      fs.mkdirSync(path.dirname(home.paths.settingsFile), { recursive: true });
+      fs.writeFileSync(home.paths.settingsFile, JSON.stringify({ sandbox: 'none' }));
+    }
 
     const pty = await spawnPty(home, [], {}, { executable: binary });
 

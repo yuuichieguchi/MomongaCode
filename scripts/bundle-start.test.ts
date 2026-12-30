@@ -5,6 +5,7 @@ import { createTempDir, productTestEnv } from '@momonga/testkit';
 import { spawnSync } from '@momonga/testkit/child-process';
 import { createE2eHome } from '../e2e/support/home.ts';
 import { spawnPty } from '../e2e/support/pty.ts';
+import { resolveSandbox } from '../e2e/support/sandbox.ts';
 import { bundle, defaultEntry } from './bundle.ts';
 import { UNBOUNDED_BUILD_WAIT_MS } from './support/build-wait.ts';
 
@@ -20,6 +21,10 @@ afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
 describe('the start of the single-file bundle', () => {
   it('draws the first frame of the interactive entry on a terminal', async () => {
     const home = await createE2eHome();
+    if (resolveSandbox({ needsBash: false }).kind === 'none') {
+      fs.mkdirSync(path.dirname(home.paths.settingsFile), { recursive: true });
+      fs.writeFileSync(home.paths.settingsFile, JSON.stringify({ sandbox: 'none' }));
+    }
 
     const pty = await spawnPty(home, [], {}, { bundle: outfile });
 
