@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -7,14 +7,11 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { MINIMAL_CHILD_PATH, releaseTargetOf, shortTempBase } from '@momonga/foundation';
 import { stopSupervisorHolders } from '@momonga/testkit';
 import { createFakePrograms, fakeBrowserOf, removeFakePrograms } from '../packages/testkit/src/fake-programs.ts';
 import { createTerminalScreen } from '../packages/testkit/src/terminal-screen.ts';
 import { RIPGREP_TARGETS, ripgrepCacheDir } from './ripgrep-release.ts';
-
-const execFileAsync = promisify(execFile);
 
 export const SUPPORTED_GPUS = ['T4', 'L4', 'G4', 'A100', 'H100'] as const;
 export type ColabGpu = (typeof SUPPORTED_GPUS)[number];
@@ -510,32 +507,52 @@ export const createWorkspace = (options: { localPort: number; model: string; rep
   };
 };
 
-const runNodeCommand = async (
+export const runNodeCommand = (
   file: string,
   args: readonly string[],
   options: { cwd?: string; env?: Readonly<Record<string, string | undefined>>; timeoutMs?: number } = {},
-): Promise<CommandResult> => {
-  try {
-    const { stdout, stderr } = await execFileAsync(file, [...args], {
+): Promise<CommandResult> =>
+  new Promise((resolve) => {
+    const child: ChildProcess = spawn(file, [...args], {
       cwd: options.cwd,
       env: options.env as NodeJS.ProcessEnv | undefined,
-      timeout: options.timeoutMs ?? 60_000,
-      maxBuffer: 16 * 1024 * 1024,
-      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
-    return { code: 0, signal: null, stdout, stderr };
-  } catch (error) {
-    const failure = error as { code?: number | string | null; signal?: NodeJS.Signals | null; stdout?: string; stderr?: string; message?: string };
-    const rawStderr = failure.stderr ?? failure.message ?? '';
-    const stderr = rawStderr === '' && failure.signal ? `killed by ${failure.signal}` : rawStderr;
-    return {
-      code: typeof failure.code === 'number' ? failure.code : 1,
-      signal: failure.signal ?? null,
-      stdout: failure.stdout ?? '',
-      stderr,
+    const maxBytes = 16 * 1024 * 1024;
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let timedOut = false;
+    let killTimer: NodeJS.Timeout | undefined;
+    const timeoutMs = options.timeoutMs ?? 60_000;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, 2_000);
+    }, timeoutMs);
+    const finish = (result: CommandResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killTimer !== undefined) clearTimeout(killTimer);
+      resolve(result);
     };
-  }
-};
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+      if (stdout.length < maxBytes) stdout += chunk;
+    });
+    child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+      if (stderr.length < maxBytes) stderr += chunk;
+    });
+    child.once('error', (error) => {
+      finish({ code: 1, signal: null, stdout, stderr: stderr === '' ? error.message : stderr });
+    });
+    child.once('close', (code, signal) => {
+      const finalStderr = stderr === '' && timedOut ? `timed out after ${timeoutMs}ms${signal ? ` (killed by ${signal})` : ''}` : stderr === '' && signal ? `killed by ${signal}` : stderr;
+      finish({ code: typeof code === 'number' ? code : 1, signal: signal ?? null, stdout, stderr: finalStderr });
+    });
+  });
 
 const spawnNodeProcess = (
   file: string,

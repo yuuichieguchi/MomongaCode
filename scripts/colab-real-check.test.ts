@@ -18,6 +18,7 @@ import {
   parseColabCheckArgs,
   parseColabSessions,
   runColabRealCheck,
+  runNodeCommand,
 } from './colab-real-check.ts';
 import type { ColabCheckDeps, ColabCheckWorkspace, CommandResult, ManagedProcess } from './colab-real-check.ts';
 import { createTempRoot, removeTempRoot } from './support/temp.ts';
@@ -297,6 +298,16 @@ describe('colab-real-check argument parsing and helpers', () => {
     } finally {
       await removeTempRoot(root);
     }
+  });
+
+  it('runNodeCommand closes child stdin so momonga -p never blocks waiting for piped EOF', async () => {
+    const result = await runNodeCommand(
+      process.execPath,
+      ['-e', 'let n = 0; process.stdin.on("data", (c) => { n += c.length; }); process.stdin.on("end", () => { console.log("EOF:" + n); });'],
+      { timeoutMs: 5_000 },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stdout.trim()).toBe('EOF:0');
   });
 });
 
