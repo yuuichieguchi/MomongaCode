@@ -93,7 +93,7 @@ export const REDO_USAGE = 'usage: /redo [--dry-run]';
 export const redoCommand: SlashCommand = {
   name: 'redo',
   usage: '[--dry-run]',
-  description: 'reapply the most recent undone turn and restore its workspace edits and session',
+  description: 'reapply the last undone turn',
   standalone: true,
   run: async (args, context) => {
     if (context.sessions.current() === undefined) {
@@ -134,8 +134,8 @@ export const redoCommand: SlashCommand = {
 
 export const forkCommand: SlashCommand = {
   name: 'fork',
-  usage: '[tree | switch <session-id> | --from-run <run-id>] [--keep-turns <n>] [--no-summary] [--name <label>] [--stay] [--dry-run]',
-  description: 'branch this session from an earlier turn, view the parent-child branch tree, or switch branches',
+  usage: '[tree | switch <id> | --keep-turns <n>] ...',
+  description: 'branch this session, view lineage tree, or switch',
   subcommands: [
     { name: 'tree', description: 'show the parent-child session branch tree in this folder' },
     { name: 'switch', usage: '<session-id>', description: 'resume another session branch by id' },
@@ -270,8 +270,8 @@ export const forkCommand: SlashCommand = {
 export const worktreeSlashCommand: SlashCommand = {
   name: 'worktree',
   needsSession: false,
-  usage: '[list [--no-pr] [--json] | compare | create <name> [--base <ref>] | run <name> <prompt> | apply <path-or-branch> [--dry-run] | remove <path> [--force] | prune]',
-  description: 'list, compare (diff, blast radius, AppProof), create, run parallel lane, apply, remove or prune git worktrees',
+  usage: '[list|compare|create|run|apply|remove|prune] ...',
+  description: 'manage, compare, and run parallel git worktree lanes',
   standalone: true,
   subcommands: [
     { name: 'list', usage: '[--no-pr] [--json]', description: 'list git worktrees with dirty state, active sessions and open pull requests' },

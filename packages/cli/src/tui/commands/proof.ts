@@ -73,8 +73,8 @@ const parseCaptureArgs = (
 
 export const proofCommand: SlashCommand = {
   name: 'proof',
-  description: 'Capture live headless Chrome visual proofs and inspect workspace diffs with blast radius',
-  usage: PROOF_USAGE,
+  description: 'headless Chrome visual proof, diffs, and HTML export',
+  usage: '[list|changes|capture|show|export] ...',
   standalone: true,
   needsSession: true,
   subcommands: PROOF_SUBCOMMANDS,
