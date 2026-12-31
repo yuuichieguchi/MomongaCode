@@ -3,7 +3,8 @@ import { renderAuthScreen } from './components/auth-screen.ts';
 import { mountChatView } from './components/chat-view.ts';
 import type { ChatController } from './components/chat-view.ts';
 import { renderChangesProofView } from './components/changes-proof-view.ts';
-import { renderBotsView } from './components/bots-view.ts';
+import { mountBotsView } from './components/bots-view.ts';
+import type { BotsController } from './components/bots-view.ts';
 import { renderOnboardingBanner } from './components/onboarding-view.ts';
 import { renderCodeGraphView } from './components/codegraph-view.ts';
 import { renderExtensionsView } from './components/extensions-view.ts';
@@ -174,6 +175,7 @@ const bootstrap = async (): Promise<void> => {
   let sessions: SessionSummary[] = [];
   let activePanel: WebUiPanel = 'chat';
   let chatCtrl: ChatController | undefined;
+  let botsCtrl: BotsController | undefined;
   let terminalCtrl: TerminalController | undefined;
   let unsubscribeSse: (() => void) | undefined;
   let moreMenuOpen = false;
@@ -191,6 +193,12 @@ const bootstrap = async (): Promise<void> => {
             ${BRAND_SVG}
             <span class="brand-name">MomongaCode</span>
           </button>
+          <div class="mode-switch" role="tablist" aria-label="Workspace mode">
+            <button type="button" class="mode-switch-btn active" id="mode-code-btn" data-mode="code" role="tab" aria-selected="true">Code</button>
+            <button type="button" class="mode-switch-btn" id="mode-bot-btn" data-mode="bot" role="tab" aria-selected="false">
+              MomongaBot<span class="mode-switch-dot hidden" id="mode-bot-dot"></span>
+            </button>
+          </div>
           <button type="button" class="cwd-pill mono" id="cwd-pill" title="Switch folder"></button>
         </div>
         <div class="topbar-right">
@@ -243,6 +251,9 @@ const bootstrap = async (): Promise<void> => {
 
   const shellEl = appEl.querySelector('#app-shell') as HTMLElement;
   const brandBtn = appEl.querySelector('#brand-home-btn') as HTMLButtonElement;
+  const modeCodeBtn = appEl.querySelector('#mode-code-btn') as HTMLButtonElement;
+  const modeBotBtn = appEl.querySelector('#mode-bot-btn') as HTMLButtonElement;
+  const modeBotDot = appEl.querySelector('#mode-bot-dot') as HTMLElement;
   const cwdPill = appEl.querySelector('#cwd-pill') as HTMLButtonElement;
   const botsPauseBtn = appEl.querySelector('#topbar-bots-pause-btn') as HTMLButtonElement;
   const connDot = appEl.querySelector('#conn-dot') as HTMLElement;
@@ -303,6 +314,7 @@ const bootstrap = async (): Promise<void> => {
     botsPauseBtn.classList.toggle('hidden', !showPause);
     botsPauseBtn.textContent = next.pausedAll ? 'Resume Bots' : 'Pause All Bots';
     botsPauseBtn.classList.toggle('bot-pause-active', next.pausedAll);
+    modeBotDot.classList.toggle('hidden', next.pendingApprovals === 0 && next.unreadInbox === 0);
     renderNav();
   };
 
@@ -361,7 +373,7 @@ const bootstrap = async (): Promise<void> => {
     navEl.innerHTML = `
       <button type="button" class="nav-btn${activePanel === 'bots' ? ' active' : ''}" data-panel="bots">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4.5" width="10" height="8" rx="2"/><circle cx="6.2" cy="8.5" r="1"/><circle cx="9.8" cy="8.5" r="1"/><path d="M8 2v2.5M5.5 14h5" stroke-linecap="round"/></svg>
-        <span>Bots</span>
+        <span>MomongaBot</span>
         <span class="sidebar-tools-right">${botCountText}</span>
       </button>
       <button type="button" class="nav-btn sidebar-tools-toggle${!toolsExpanded && activeTool !== undefined ? ' active' : ''}" id="sidebar-tools-toggle" aria-expanded="${toolsExpanded ? 'true' : 'false'}">
@@ -426,10 +438,18 @@ const bootstrap = async (): Promise<void> => {
 
   const switchPanel = (panel: WebUiPanel, tab?: string): void => {
     activePanel = panel;
+    const isBotMode = panel === 'bots';
+    shellEl.classList.toggle('momongabot-mode', isBotMode);
+    modeCodeBtn.classList.toggle('active', !isBotMode);
+    modeCodeBtn.setAttribute('aria-selected', isBotMode ? 'false' : 'true');
+    modeBotBtn.classList.toggle('active', isBotMode);
+    modeBotBtn.setAttribute('aria-selected', isBotMode ? 'true' : 'false');
     closeSidebarMobile();
     renderNav();
     chatCtrl?.destroy();
     chatCtrl = undefined;
+    botsCtrl?.destroy();
+    botsCtrl = undefined;
     terminalCtrl = undefined;
     if (panel === 'chat') {
       chatCtrl = mountChatView(mainAreaEl, toast);
@@ -438,17 +458,21 @@ const bootstrap = async (): Promise<void> => {
         renderOnboardingBanner(mainAreaEl, toast, () => switchPanel('models'));
       }
     } else if (panel === 'bots') {
-      void renderBotsView(
-        mainAreaEl,
-        snapshot.cwd,
+      botsCtrl = mountBotsView(mainAreaEl, {
+        defaultCwd: snapshot.cwd,
         toast,
-        () => {
+        onOpenProof: () => {
           toolsExpanded = true;
           switchPanel('proof');
         },
-        updateBotBadge,
-        tab,
-      );
+        onOpenPlugins: () => {
+          toolsExpanded = true;
+          switchPanel('extensions');
+        },
+        onBackToCode: () => switchPanel('chat'),
+        onStatusUpdated: updateBotBadge,
+        ...(tab === undefined ? {} : { initialTab: tab }),
+      });
     } else if (panel === 'proof') {
       void renderChangesProofView(mainAreaEl, toast);
     } else if (panel === 'inspect') {
@@ -736,6 +760,12 @@ const bootstrap = async (): Promise<void> => {
   brandBtn.addEventListener('click', () => {
     switchPanel('chat');
   });
+  modeCodeBtn.addEventListener('click', () => {
+    if (activePanel === 'bots') switchPanel('chat');
+  });
+  modeBotBtn.addEventListener('click', () => {
+    if (activePanel !== 'bots') switchPanel('bots');
+  });
 
   navEl.addEventListener('click', (ev) => {
     const toggleBtn = (ev.target as HTMLElement).closest<HTMLButtonElement>('#sidebar-tools-toggle');
@@ -846,6 +876,7 @@ const bootstrap = async (): Promise<void> => {
   window.addEventListener('beforeunload', () => {
     unsubscribeSse?.();
     chatCtrl?.destroy();
+    botsCtrl?.destroy();
   });
 };
 

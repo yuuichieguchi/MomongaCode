@@ -144,12 +144,13 @@ export const createRuntimeBotRunner = (deps: RuntimeBotRunnerDeps): BotRunnerPor
         }
         if (isTerminalRunStatus(current.status)) {
           if (current.status === 'COMPLETED') {
+            const reply = (await Promise.resolve(deps.store.finalTextOf(runtimeRunId)))?.trim();
             return {
               status: 'completed',
               sessionId: session.id,
               runtimeRunId,
               ...(worktreePath === undefined ? {} : { worktreePath }),
-              summary: `Bot "${bot.name}" run completed (${runtimeRunId}).`,
+              summary: reply !== undefined && reply !== '' ? reply : `Bot "${bot.name}" run completed (${runtimeRunId}).`,
             };
           }
           if (current.status === 'CANCELLED') {

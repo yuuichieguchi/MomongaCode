@@ -56,6 +56,8 @@ export type BotRecord = {
   readonly lastRunStatus?: string;
   readonly dailySpendUsd: number;
   readonly worktreePath?: string;
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
 };
 
 export type BotTrigger =
