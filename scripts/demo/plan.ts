@@ -400,6 +400,10 @@ const readVersionOverride = (repoRoot: string, version: string): VersionOverride
       if (reasoning !== undefined && typeof reasoning !== 'string') {
         throw new DemoVideoInputError(`${candidate}: replies[${index}].reasoning must be a string`);
       }
+      const match = entry['match'];
+      if (match !== undefined && (typeof match !== 'string' || match.trim() === '')) {
+        throw new DemoVideoInputError(`${candidate}: replies[${index}].match must be a non-empty string`);
+      }
     });
   }
   const project =

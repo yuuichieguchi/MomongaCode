@@ -1,0 +1,108 @@
+{
+  "subtitle": "Autonomous Bots & Routines in isolated git worktrees — with Auto-Review, Bot Inbox, and one-click Pause All.",
+  "websiteUrl": "https://momongacode.com",
+  "highlights": [
+    "Isolated Worktree Bots",
+    "Cron & Event Routines (BotManage)",
+    "Bot Inbox & Instant Pause All"
+  ],
+  "project": {
+    "gitCommit": true,
+    "files": {
+      ".gitignore": ".momonga/\n",
+      ".momonga/settings.json": "{\n  \"permissions\": {\n    \"defaultMode\": \"acceptEdits\"\n  },\n  \"memory\": {\n    \"reflection\": { \"enabled\": false }\n  }\n}\n",
+      "package.json": "{\n  \"name\": \"bot-demo\",\n  \"type\": \"module\"\n}\n",
+      "src/app.ts": "export const verifiedHandler = (input: string): string => {\n  return input.trim();\n};\n",
+      "src/app.test.mjs": "import assert from 'node:assert/strict';\nimport test from 'node:test';\n\nconst trim = (input) => input.trim();\n\ntest('verifiedHandler trims surrounding spaces', () => {\n  assert.equal(trim('  momonga  '), 'momonga');\n});\n\ntest('verifiedHandler keeps inner spaces', () => {\n  assert.equal(trim(' flying squirrel '), 'flying squirrel');\n});\n"
+    }
+  },
+  "scenes": [
+    {
+      "id": "create-isolated-bot",
+      "surface": "webui-desktop",
+      "badge": "1/3 · Create an Isolated Auto-Review Bot",
+      "caption": "1/3  Create a named bot with Auto-Review and isolated git worktree protection in Desktop Web UI.",
+      "steps": [
+        { "do": "hold", "ms": 300 },
+        { "do": "clickWeb", "selector": "[data-panel=\"bots\"]", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "[data-bot-tab=\"bots\"]", "maxMs": 10000 },
+        { "do": "clickWeb", "selector": "[data-bot-tab=\"bots\"]", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#bot-create-form input[name=\"name\"]", "maxMs": 10000 },
+        { "do": "typeWeb", "selector": "#bot-create-form input[name=\"name\"]", "text": "reviewer", "submit": false, "zoom": 1.03 },
+        { "do": "typeWeb", "selector": "#bot-create-form textarea[name=\"instructions\"]", "text": "Run tests in an isolated git worktree and report regressions to the Bot Inbox.", "submit": false, "zoom": 1.02 },
+        { "do": "clickWeb", "selector": "#bot-create-form button[type=\"submit\"]", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "worktree: isolated", "maxMs": 10000 },
+        { "do": "focusWeb", "selector": ".bot-list .bot-card", "ms": 2200, "zoom": 1.04 }
+      ]
+    },
+    {
+      "id": "schedule-and-run-botmanage",
+      "surface": "webui-desktop",
+      "badge": "2/3 · Schedule & Trigger with BotManage",
+      "caption": "2/3  Register a cron routine (missed policy: skip) and launch an isolated run via BotManage.",
+      "steps": [
+        { "do": "clickWeb", "selector": "#brand-home-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#composer-input", "maxMs": 10000 },
+        { "do": "typeWeb", "selector": "#composer-input", "text": "Schedule a nightly test check for reviewer (cron 0 9 * * *) and run it now with BotManage.", "submit": true, "zoom": 1.12 },
+        { "do": "waitWeb", "text": "nightly-regression-check", "maxMs": 10000 },
+        { "do": "waitWeb", "text": "Started isolated worktree run", "maxMs": 10000 },
+        { "do": "focusWeb", "selector": ".entry-assistant:last-of-type", "ms": 2400, "zoom": 1.12 }
+      ]
+    },
+    {
+      "id": "inbox-routines-and-pause",
+      "surface": "webui-desktop",
+      "badge": "3/3 · Bot Inbox, Routines & Emergency Pause",
+      "caption": "3/3  Review the isolated run summary in Bot Inbox, inspect Routines, or pause all bots in one click.",
+      "steps": [
+        { "do": "clickWeb", "selector": "[data-panel=\"bots\"]", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "reviewer completed run", "maxMs": 10000 },
+        { "do": "focusWeb", "selector": ".bot-list .bot-card", "ms": 2200, "zoom": 1.04 },
+        { "do": "clickWeb", "selector": "[data-bot-tab=\"routines\"]", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "cron: 0 9 * * * (skip)", "maxMs": 10000 },
+        { "do": "focusWeb", "selector": ".bot-list .bot-card", "ms": 1900, "zoom": 1.04 },
+        { "do": "clickWeb", "selector": "#topbar-bots-pause-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "Resume Bots", "maxMs": 10000 },
+        { "do": "focusWeb", "selector": "#topbar-bots-pause-btn", "ms": 1600, "zoom": 1.05 }
+      ]
+    }
+  ],
+  "replies": [
+    {
+      "match": "[Bot Instructions for reviewer]",
+      "text": "All 2 tests passed in isolated worktree (0 regressions). Verified src/app.test.mjs cleanly."
+    },
+    {
+      "tool": "LoadTools",
+      "args": {
+        "names": ["BotManage"]
+      }
+    },
+    {
+      "tool": "BotManage",
+      "args": {
+        "action": "create_routine",
+        "bot": "reviewer",
+        "name": "nightly-regression-check",
+        "triggerKind": "schedule",
+        "cron": "0 9 * * *",
+        "missedPolicy": "skip",
+        "prompt": "Run node --test in an isolated git worktree and report any regressions."
+      }
+    },
+    {
+      "tool": "BotManage",
+      "args": {
+        "action": "trigger_run",
+        "bot": "reviewer",
+        "prompt": "Run node --test in an isolated git worktree and summarize test status."
+      }
+    },
+    {
+      "text": "Created routine nightly-regression-check (cron 0 9 * * *, missed policy: skip) for reviewer. Started isolated worktree run — check Bots -> Inbox for the summary."
+    },
+    {
+      "text": "Open Bots to review the isolated run summary"
+    }
+  ]
+}

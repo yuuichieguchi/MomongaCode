@@ -11,8 +11,9 @@ import { RunApiError } from '../client/runtime-client.ts';
 import { describeFailure } from '../failure.ts';
 import { createHistoryStore } from '../history-store.ts';
 import type { CliPorts, Terminal } from '../ports.ts';
+import { connectRuntime } from '../run/open-session.ts';
 import type { RunBounds, SessionOptions } from '../run/open-session.ts';
-import { SessionUpdatedError } from '../daemon/ensure-daemon.ts';
+import { SessionUpdatedError, ensureCurrentDaemon } from '../daemon/ensure-daemon.ts';
 import type { Reopen } from '../run/resolve-session.ts';
 import type { RootOptionShape } from '../root-dashdash.ts';
 import { announceUpdate, installedNewerVersion, readActiveUpdateProgress } from '../update/background.ts';
@@ -23,6 +24,7 @@ import type { SessionSummary } from './session-list.ts';
 import type { AutoModePort, ShellPort, WebUiPort, WebUiStartOptions, WebUiStatus } from './slash.ts';
 import type { WebUiServerHandle } from '../webui/server.ts';
 import type { WebUiSessionHub } from '../webui/session-hub.ts';
+import { canonicalizeFolder, loadDesktopState, recordRecentFolder } from '../webui/desktop-state.ts';
 import { autoModeCheck, autoModeCheckPortsOf, autoModeStatus, autoModeStatusPortsOf } from '../commands/auto-mode.ts';
 import { createTuiBackend } from './backend.ts';
 import { createBackgroundTasks } from './background-tasks.ts';
@@ -215,12 +217,38 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
           ...(options.effort === undefined ? {} : { initialEffort: options.effort }),
         });
         await hub.boot();
+        let activeCwd = await canonicalizeFolder(ports.cwd, ports.interrupt);
+        let desktopState = await loadDesktopState(ports, paths);
         const server = await startWebUiServer({
           ports,
           backend,
           hub,
           lan: requestedLan,
           ...(requestedPort === undefined ? {} : { port: requestedPort }),
+          desktop: {
+            desktopMode: false,
+            cwd: () => activeCwd,
+            recentFolders: () => (desktopState.recentFolders.length > 0 ? desktopState.recentFolders : [activeCwd]),
+            switchFolder: async (folder: string) => {
+              const resolved = await canonicalizeFolder(
+                path.isAbsolute(folder) ? folder : path.resolve(activeCwd, folder),
+                ports.interrupt,
+              );
+              activeCwd = resolved;
+              desktopState = await recordRecentFolder(ports, paths, resolved);
+              return { backend, hub, cwd: activeCwd };
+            },
+            shutdown: () => undefined,
+            withBotClient: async (use) => {
+              await ensureCurrentDaemon(ports, paths);
+              const client = connectRuntime(ports, paths);
+              try {
+                return await use(client);
+              } finally {
+                await client.close();
+              }
+            },
+          },
         });
         webuiInstance = { hub, server, lan: requestedLan, port: requestedPort };
       }

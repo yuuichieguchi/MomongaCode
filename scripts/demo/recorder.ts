@@ -8,7 +8,7 @@ import { MINIMAL_CHILD_PATH, SECRET_STORE_SEARCHED_PROGRAMS, URL_OPENER_PROGRAMS
 import xterm from '@xterm/headless';
 import { createFakePrograms, fakeBrowserOf, fakeOpenerRecordOf, readOpenerRecord, removeFakePrograms } from '../../packages/testkit/src/fake-programs.ts';
 import { startFakeChatCompletions } from '../../packages/testkit/src/fake-chat-completions.ts';
-import type { FakeScriptedReply, FakeStreamChunk } from '../../packages/testkit/src/fake-chat-completions.ts';
+import type { FakeRoute, FakeScriptedReply, FakeStreamChunk } from '../../packages/testkit/src/fake-chat-completions.ts';
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../ripgrep-release.ts';
 import { launchHeadlessChromeCdp, resolveChromeBinary } from './chrome.ts';
 import type { CdpClient } from './chrome.ts';
@@ -376,22 +376,38 @@ const demoStreamedReply = (text: string, delayMs?: number, reasoning?: string): 
   };
 };
 
-const scriptOfReplies = (replies: readonly DemoReply[]): FakeScriptedReply[] => {
+const scriptedReplyOf = (reply: DemoReply, callId: number): FakeScriptedReply => {
+  if ('text' in reply) return demoStreamedReply(reply.text, reply.delayMs, reply.reasoning);
+  return {
+    kind: 'stream',
+    ...(reply.delayMs === undefined ? {} : { delayMs: reply.delayMs }),
+    chunks: [
+      {
+        delta: { role: 'assistant', tool_calls: [{ index: 0, id: `call_${callId}`, type: 'function', function: { name: reply.tool, arguments: JSON.stringify(reply.args) } }] },
+        finishReason: 'tool_calls',
+      },
+    ],
+  };
+};
+
+const scriptAndRoutesOfReplies = (replies: readonly DemoReply[]): { script: FakeScriptedReply[]; routes: FakeRoute[] } => {
   let toolCalls = 0;
-  return replies.map((reply) => {
-    if ('text' in reply) return demoStreamedReply(reply.text, reply.delayMs, reply.reasoning);
-    toolCalls += 1;
-    return {
-      kind: 'stream',
-      ...(reply.delayMs === undefined ? {} : { delayMs: reply.delayMs }),
-      chunks: [
-        {
-          delta: { role: 'assistant', tool_calls: [{ index: 0, id: `call_${toolCalls}`, type: 'function', function: { name: reply.tool, arguments: JSON.stringify(reply.args) } }] },
-          finishReason: 'tool_calls',
-        },
-      ],
-    };
-  });
+  const script: FakeScriptedReply[] = [];
+  const routes: FakeRoute[] = [];
+  for (const reply of replies) {
+    const callId = 'tool' in reply ? (toolCalls += 1) : 0;
+    const scripted = scriptedReplyOf(reply, callId);
+    if (reply.match !== undefined) {
+      const needle = reply.match;
+      routes.push({
+        match: (body) => JSON.stringify(body).includes(needle),
+        reply: scripted,
+      });
+    } else {
+      script.push(scripted);
+    }
+  }
+  return { script, routes };
 };
 
 const resolveRipgrep = (repoRoot: string): string | undefined => {
@@ -1017,13 +1033,15 @@ export const recordDemoSession = async (
 
     fakePrograms = createFakePrograms();
     const { bin } = fakePrograms;
+    const { script, routes } = scriptAndRoutesOfReplies(plan.replies);
     fakeUpstream = await startFakeChatCompletions({
       scenario: 'tools-ok',
       socketPath: upstreamSocket,
       modelId: 'momonga-demo-model',
       contextWindow: 128_000,
       latencyMs: 35,
-      script: scriptOfReplies(plan.replies),
+      script,
+      ...(routes.length === 0 ? {} : { routes }),
     });
 
     const ripgrepPath = resolveRipgrep(repoRoot);

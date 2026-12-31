@@ -22,8 +22,8 @@ export type DemoSceneSpec = {
 };
 
 export type DemoReply =
-  | { readonly text: string; readonly reasoning?: string; readonly delayMs?: number }
-  | { readonly tool: string; readonly args: Readonly<Record<string, unknown>>; readonly delayMs?: number };
+  | { readonly text: string; readonly reasoning?: string; readonly delayMs?: number; readonly match?: string }
+  | { readonly tool: string; readonly args: Readonly<Record<string, unknown>>; readonly delayMs?: number; readonly match?: string };
 
 export class DemoStepError extends Error {
   constructor(message: string) {
