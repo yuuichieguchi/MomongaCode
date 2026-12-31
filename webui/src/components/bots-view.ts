@@ -342,12 +342,11 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
       : '';
 
     const messageBlocks: string[] = [];
-    const dividerTime = botRuns[0]?.startedAt ?? activeBot.createdAt;
-    messageBlocks.push(`<div class="mbot-time-divider">${escapeHtml(formatShortTime(dividerTime) || 'Today')}</div>`);
-
-    if (botRuns.length === 0 && !(pendingOptimisticPrompt?.botId === activeBot.id)) {
-      const intro = activeBot.instructions.trim() || `I'm ready to work in ${folderBaseName(activeBot.cwd)}. Send me a task below or add a routine on the right.`;
-      messageBlocks.push(`<div class="mbot-msg-row bot"><div class="mbot-bubble mbot-bubble-bot">${escapeHtml(intro)}</div></div>`);
+    const hasThreadContent =
+      botRuns.length > 0 || pendingOptimisticPrompt?.botId === activeBot.id || pendingApprovals.length > 0;
+    if (hasThreadContent) {
+      const dividerTime = botRuns[0]?.startedAt ?? pendingApprovals[0]?.createdAt ?? activeBot.createdAt;
+      messageBlocks.push(`<div class="mbot-time-divider">${escapeHtml(formatShortTime(dividerTime) || 'Today')}</div>`);
     }
 
     for (const run of botRuns) {
