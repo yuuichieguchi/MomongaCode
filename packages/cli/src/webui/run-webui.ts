@@ -17,7 +17,7 @@ import { readActiveUpdateProgress } from '../update/background.ts';
 import type { UpdateWiring } from '../update/background.ts';
 import { formatWebUiBanner } from './banner.ts';
 export { formatWebUiBanner } from './banner.ts';
-import { loadDesktopState, recordRecentFolder } from './desktop-state.ts';
+import { canonicalizeFolder, loadDesktopState, recordRecentFolder } from './desktop-state.ts';
 import { startWebUiServer } from './server.ts';
 import { createWebUiSessionHub } from './session-hub.ts';
 
@@ -43,7 +43,7 @@ export const runWebUi = async (
   const desktopMode = options.desktop === true;
   const desktopToken = desktopMode ? ports.env['MOMONGA_WEBUI_TOKEN']?.trim() || undefined : undefined;
   let desktopState = await loadDesktopState(ports, paths);
-  let activeCwd = ports.cwd;
+  let activeCwd = await canonicalizeFolder(ports.cwd, ports.interrupt);
   if (desktopMode) {
     desktopState = await recordRecentFolder(ports, paths, activeCwd);
   }
@@ -103,7 +103,10 @@ export const runWebUi = async (
       cwd: () => activeCwd,
       recentFolders: () => (desktopState.recentFolders.length > 0 ? desktopState.recentFolders : [activeCwd]),
       switchFolder: async (folder: string) => {
-        const resolved = path.isAbsolute(folder) ? folder : path.resolve(activeCwd, folder);
+        const resolved = await canonicalizeFolder(
+          path.isAbsolute(folder) ? folder : path.resolve(activeCwd, folder),
+          ports.interrupt,
+        );
         const next = await createHubForFolder(resolved);
         const prev = current;
         current = next;
