@@ -580,7 +580,11 @@ const locateWebElement = async (
         })
       : matching[0];
     if (!pick) return { found: false };
-    const r = pick.getBoundingClientRect();
+    let r = pick.getBoundingClientRect();
+    if (r.top < 16 || r.bottom > window.innerHeight - 16) {
+      pick.scrollIntoView({ block: 'center', behavior: 'instant' });
+      r = pick.getBoundingClientRect();
+    }
     let cx = r.left + r.width / 2;
     let cy = r.top + r.height / 2;
     const hit = document.elementFromPoint(cx, cy);
@@ -707,45 +711,48 @@ const runBrowserScene = async (params: {
   readonly lanUrl?: string;
   readonly assetsDir: string;
   readonly initialLastClickCell?: CellPoint;
+  readonly reuseOpenPage?: boolean;
 }): Promise<{ readonly scene: RecordedScene; readonly lastClickCell?: CellPoint }> => {
-  const { cdp, spec, surface, sceneIndex, tokenizedUrl, displayUrl, lanUrl, assetsDir } = params;
+  const { cdp, spec, surface, sceneIndex, tokenizedUrl, displayUrl, lanUrl, assetsDir, reuseOpenPage = false } = params;
   const vp = WEBUI_VIEWPORTS[surface];
 
-  await cdp.call('Page.navigate', { url: 'about:blank' });
-  await cdp.call('Emulation.setDeviceMetricsOverride', {
-    width: vp.width,
-    height: vp.height,
-    deviceScaleFactor: vp.deviceScaleFactor,
-    mobile: vp.mobile,
-  });
-  await cdp.call('Emulation.setTouchEmulationEnabled', vp.mobile ? { enabled: true, maxTouchPoints: 1 } : { enabled: false });
-  await cdp.call('Page.navigate', { url: tokenizedUrl });
+  if (!reuseOpenPage) {
+    await cdp.call('Page.navigate', { url: 'about:blank' });
+    await cdp.call('Emulation.setDeviceMetricsOverride', {
+      width: vp.width,
+      height: vp.height,
+      deviceScaleFactor: vp.deviceScaleFactor,
+      mobile: vp.mobile,
+    });
+    await cdp.call('Emulation.setTouchEmulationEnabled', vp.mobile ? { enabled: true, maxTouchPoints: 1 } : { enabled: false });
+    await cdp.call('Page.navigate', { url: tokenizedUrl });
 
-  const readyDeadline = Date.now() + STARTUP_BOUND_MS;
-  let hydrated = false;
-  while (Date.now() < readyDeadline) {
-    hydrated = await evalCdpValue<boolean>(
-      cdp,
-      'Boolean(document.querySelector("#composer-input") && document.body && document.body.innerText.trim().length > 0)',
-    );
-    if (hydrated) break;
-    await sleep(60);
+    const readyDeadline = Date.now() + STARTUP_BOUND_MS;
+    let hydrated = false;
+    while (Date.now() < readyDeadline) {
+      hydrated = await evalCdpValue<boolean>(
+        cdp,
+        'Boolean(document.querySelector("#composer-input") && document.body && document.body.innerText.trim().length > 0)',
+      );
+      if (hydrated) break;
+      await sleep(60);
+    }
+    if (!hydrated) {
+      const diag = await evalCdpValue<string>(
+        cdp,
+        `(async () => {
+          const tok = location.hash.startsWith('#token=') ? location.hash.slice(7) : '';
+          const sRes = await fetch('/api/auth/session', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ token: tok }) }).catch((e) => ({ status: String(e) }));
+          const sBody = typeof sRes.text === 'function' ? await sRes.text().catch(() => '') : '';
+          const cRes = await fetch('/api/auth/check').catch((e) => ({ status: String(e) }));
+          return JSON.stringify({ href: location.href, sStatus: sRes.status, sBody, cStatus: cRes.status, text: document.body ? document.body.innerText.slice(0, 400) : '' });
+        })()`,
+      );
+      throw new Error(`Web UI failed to hydrate for scene "${spec.id}" (${surface}); url=${displayUrl}; diag=${diag}`);
+    }
+    await evalCdpValue<number>(cdp, 'document.fonts.ready.then(() => document.fonts.size)');
+    await sleep(250);
   }
-  if (!hydrated) {
-    const diag = await evalCdpValue<string>(
-      cdp,
-      `(async () => {
-        const tok = location.hash.startsWith('#token=') ? location.hash.slice(7) : '';
-        const sRes = await fetch('/api/auth/session', { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify({ token: tok }) }).catch((e) => ({ status: String(e) }));
-        const sBody = typeof sRes.text === 'function' ? await sRes.text().catch(() => '') : '';
-        const cRes = await fetch('/api/auth/check').catch((e) => ({ status: String(e) }));
-        return JSON.stringify({ href: location.href, sStatus: sRes.status, sBody, cStatus: cRes.status, text: document.body ? document.body.innerText.slice(0, 400) : '' });
-      })()`,
-    );
-    throw new Error(`Web UI failed to hydrate for scene "${spec.id}" (${surface}); url=${displayUrl}; diag=${diag}`);
-  }
-  await evalCdpValue<number>(cdp, 'document.fonts.ready.then(() => document.fonts.size)');
-  await sleep(250);
 
   const originMs = Date.now();
   const sceneMs = (): number => Date.now() - originMs;
@@ -1172,7 +1179,10 @@ export const recordDemoSession = async (
     };
 
     await waitForScreen(
-      (text) => text.includes('◇ manual') && text.includes('MomongaCode') && text.includes('What shall we build in demo-app?'),
+      (text) =>
+        (text.includes('◇ manual') || text.includes('◇ acceptEdits') || text.includes('◇ auto')) &&
+        text.includes('MomongaCode') &&
+        text.includes('What shall we build in demo-app?'),
       STARTUP_BOUND_MS,
       STARTUP_POLL_MS,
       'MomongaCode desktop startup banner',
@@ -1302,6 +1312,7 @@ export const recordDemoSession = async (
 
     const recordedScenes: RecordedScene[] = [];
     let webUrls: { tokenizedUrl: string; displayUrl: string; lanUrl?: string } | undefined;
+    let activeBrowserSurface: BrowserSurface | undefined;
 
     for (const [sceneIndex, spec] of plan.scenes.entries()) {
       const surface: DemoSurface = spec.surface ?? 'terminal';
@@ -1311,6 +1322,36 @@ export const recordDemoSession = async (
           throw new Error('browser assetsDir was not initialized');
         }
         if (webUrls === undefined) {
+          const calls = readOpenerRecord(fakeOpenerRecordOf(bin));
+          const hasTokenUrl = calls.some((call) =>
+            call.args.some((arg) => /^https?:\/\/127\.0\.0\.1:\d+\/#token=[0-9a-f]+$/i.test(arg)),
+          );
+          if (!hasTokenUrl) {
+            for (const ch of '/webui') {
+              send(ch);
+              await sleep(15);
+            }
+            send('\r');
+            await waitForScreen(
+              (text) => text.includes('Press Ctrl+C to stop.'),
+              15_000,
+              STARTUP_POLL_MS,
+              'Web UI startup',
+            );
+            const openerDeadline = Date.now() + 5_000;
+            while (Date.now() < openerDeadline) {
+              const recorded = readOpenerRecord(fakeOpenerRecordOf(bin));
+              if (
+                recorded.some((call) =>
+                  call.args.some((arg) => /^https?:\/\/127\.0\.0\.1:\d+\/#token=[0-9a-f]+$/i.test(arg)),
+                )
+              ) {
+                break;
+              }
+              await sleep(100);
+            }
+            await sleep(200);
+          }
           webUrls = await extractWebUiSessionUrls(bin, terminal);
         }
         if (recChromeCdp === undefined) {
@@ -1329,6 +1370,7 @@ export const recordDemoSession = async (
           recChromeChild = launched.child;
           recChromeCdp = launched.cdp;
         }
+        const reuseOpenPage = activeBrowserSurface === surface;
         const browserResult = await runBrowserScene({
           cdp: recChromeCdp,
           spec,
@@ -1339,12 +1381,15 @@ export const recordDemoSession = async (
           ...(webUrls.lanUrl === undefined ? {} : { lanUrl: webUrls.lanUrl }),
           assetsDir,
           ...(lastClickCell === undefined ? {} : { initialLastClickCell: lastClickCell }),
+          reuseOpenPage,
         });
+        activeBrowserSurface = surface;
         lastClickCell = browserResult.lastClickCell;
         recordedScenes.push(browserResult.scene);
         continue;
       }
 
+      activeBrowserSurface = undefined;
       await renderChain;
       sceneOriginMs = Date.now();
       activeSnapshots = [];
@@ -1385,6 +1430,10 @@ export const recordDemoSession = async (
       }
     }
 
+    if (webUrls !== undefined) {
+      send('\u0003');
+      await sleep(250);
+    }
     send('\u0004');
     await waitForScreen((text) => text.includes('Press ctrl+d again to exit'), 8_000, STARTUP_POLL_MS, 'ctrl+d exit hint').catch(() => undefined);
     send('\u0004');

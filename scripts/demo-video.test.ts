@@ -986,18 +986,32 @@ describe('demo-video Web UI and mobile surfaces (v0.11.0)', () => {
     });
   });
 
-  it('loads the shipped 0.12.0 and 0.13.0 version files with live blast radius, AppProof, and Web UI Changes & Proof scenes', () => {
+  it('loads the shipped 0.12.0 version file with live blast radius, AppProof, and Web UI Changes & Proof scenes', () => {
     const repoRoot = path.resolve(import.meta.dirname, '..');
-    for (const ver of ['0.12.0', '0.13.0']) {
-      const plan = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--version', ver]));
-      expect(plan.scenes.map((scene) => [scene.id, scene.surface ?? 'terminal'])).toEqual([
-        ['blast-and-live-proof', 'terminal'],
-        ['webui-switch', 'terminal'],
-        ['changes-proof-review', 'webui-desktop'],
-      ]);
-      const firstSceneSteps = plan.scenes[0]?.steps ?? [];
-      const typedPrompt = firstSceneSteps.find((step) => step.do === 'type');
-      expect(typedPrompt && typedPrompt.do === 'type' ? typedPrompt.text : '').toContain('with AppProof');
-    }
+    const plan = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--version', '0.12.0']));
+    expect(plan.scenes.map((scene) => [scene.id, scene.surface ?? 'terminal'])).toEqual([
+      ['blast-and-live-proof', 'terminal'],
+      ['webui-switch', 'terminal'],
+      ['changes-proof-review', 'webui-desktop'],
+    ]);
+    const firstSceneSteps = plan.scenes[0]?.steps ?? [];
+    const typedPrompt = firstSceneSteps.find((step) => step.do === 'type');
+    expect(typedPrompt && typedPrompt.do === 'type' ? typedPrompt.text : '').toContain('with AppProof');
+  });
+
+  it('loads the shipped 0.13.0 version file as a 100% Web UI demo focused on Blast Radius and AppProof', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const plan = buildDemoPlan(repoRoot, parseDemoVideoArgs(['--version', '0.13.0']));
+    expect(plan.scenes.map((scene) => [scene.id, scene.surface ?? 'terminal'])).toEqual([
+      ['blast-and-crash-caught', 'webui-desktop'],
+      ['auto-repair-verified', 'webui-desktop'],
+      ['visual-proof-and-diffs', 'webui-desktop'],
+    ]);
+    const firstSceneSteps = plan.scenes[0]?.steps ?? [];
+    const typedPrompt = firstSceneSteps.find((step) => step.do === 'typeWeb');
+    expect(typedPrompt && typedPrompt.do === 'typeWeb' ? typedPrompt.text : '').toContain('with AppProof');
+    const allStepJson = JSON.stringify(plan.scenes.map((scene) => scene.steps));
+    expect(allStepJson).not.toContain('acceptEdits');
+    expect(allStepJson).not.toContain('/webui');
   });
 });

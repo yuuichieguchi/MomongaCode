@@ -1,16 +1,16 @@
 {
-  "subtitle": "Live Blast Radius + Headless Chrome Proof, Auto-Skills, Standalone HTML Export, Undo/Fork & Worktree Lanes.",
+  "subtitle": "Catch cross-package breakage and runtime UI crashes in headless Chrome before finishing.",
   "websiteUrl": "https://momongacode.com",
   "highlights": [
-    "Blast Radius + Chrome AppProof",
-    "Auto-Skills & HTML Proof Export",
-    "Worktree Lanes, Undo & Fork UI"
+    "Live Blast Radius on Edit",
+    "Headless Chrome Crash Proof",
+    "Before/After Visual Diffs"
   ],
   "project": {
     "gitCommit": true,
     "files": {
       ".gitignore": ".momonga/\n",
-      ".momonga/settings.json": "{\n  \"memory\": {\n    \"reflection\": { \"enabled\": false }\n  },\n  \"verification\": {\n    \"commands\": [\"node --test packages/web/app.test.mjs\"]\n  }\n}\n",
+      ".momonga/settings.json": "{\n  \"permissions\": {\n    \"defaultMode\": \"acceptEdits\"\n  },\n  \"memory\": {\n    \"reflection\": { \"enabled\": false }\n  },\n  \"verification\": {\n    \"commands\": [\"node --test packages/web/app.test.mjs\"]\n  }\n}\n",
       "package.json": "{\n  \"name\": \"checkout-demo\",\n  \"type\": \"module\"\n}\n",
       "packages/core/pricing.js": "export function computeTotal({ subtotal, rate }) {\n  return Math.round(subtotal * (1 + rate) * 100) / 100;\n}\n",
       "packages/core/index.js": "export { computeTotal } from './pricing.js';\n",
@@ -21,63 +21,44 @@
   },
   "scenes": [
     {
-      "id": "blast-and-live-proof",
-      "surface": "terminal",
-      "badge": "1/3 · Blast Radius + Live Chrome Proof",
-      "caption": "1/3  Edit shows live Blast Radius. AppProof clicks the real page in Chrome and catches the crash.",
-      "steps": [
-        { "do": "hold", "ms": 350 },
-        { "do": "click", "on": "◇ manual" },
-        { "do": "wait", "for": "✓ manual" },
-        { "do": "hold", "ms": 200 },
-        { "do": "click", "on": "acceptEdits" },
-        { "do": "wait", "gone": "✓ manual" },
-        { "do": "hold", "ms": 250 },
-        { "do": "type", "text": "Require currency in computeTotal and verify packages/web/checkout.html with AppProof." },
-        { "do": "wait", "for": "AppProof failed:", "maxMs": 10000 },
-        { "do": "focus", "on": "Blast radius", "ms": 1800, "zoom": 1.12 },
-        { "do": "wait", "for": "AppProof verified", "maxMs": 10000 },
-        { "do": "focus", "on": "AppProof passed:", "ms": 1600, "zoom": 1.12 },
-        { "do": "hold", "ms": 500 }
-      ]
-    },
-    {
-      "id": "webui-switch",
-      "surface": "terminal",
-      "badge": "2/3 · HTML Proof, Worktree Lane & Fork Tree",
-      "caption": "2/3  Export standalone HTML proof, create a parallel lane, fork a branch, then open /webui.",
-      "steps": [
-        { "do": "type", "text": "/proof export" },
-        { "do": "wait", "for": "Exported standalone HTML proof report" },
-        { "do": "hold", "ms": 600 },
-        { "do": "type", "text": "/worktree create alt-eur" },
-        { "do": "wait", "for": "Created worktree" },
-        { "do": "hold", "ms": 500 },
-        { "do": "type", "text": "/fork --keep-turns 1 --name alt-branch --stay" },
-        { "do": "wait", "for": "Created forked session" },
-        { "do": "hold", "ms": 500 },
-        { "do": "type", "text": "/webui" },
-        { "do": "wait", "for": "Press Ctrl+C to stop." },
-        { "do": "hold", "ms": 1100 }
-      ]
-    },
-    {
-      "id": "changes-proof-review",
+      "id": "blast-and-crash-caught",
       "surface": "webui-desktop",
-      "badge": "3/3 · Proof, Auto-Skills, Undo/Fork & Diffs",
-      "caption": "3/3  Review Chrome screenshots, 0 errors, Auto-Skills, Undo/Fork, and Blast Radius diffs in one view.",
+      "badge": "1/3 · Blast Radius + Live Crash Caught",
+      "caption": "1/3  Edit shows cross-package Blast Radius. AppProof clicks the live UI and catches a runtime crash.",
       "steps": [
-        { "do": "waitWeb", "text": "AppProof verified" },
-        { "do": "hold", "ms": 900 },
-        { "do": "clickWeb", "selector": "#topbar-proof-btn" },
-        { "do": "waitWeb", "text": "Verified in Headless Chrome" },
-        { "do": "hold", "ms": 900 },
-        { "do": "clickWeb", "selector": ".proof-step-btn[data-frame-idx=\"0\"]" },
-        { "do": "hold", "ms": 1100 },
-        { "do": "clickWeb", "selector": ".proof-step-btn[data-frame-idx=\"1\"]" },
-        { "do": "hold", "ms": 1600 },
-        { "do": "scrollWeb", "selector": ".panel-scroll", "to": "bottom" },
-        { "do": "hold", "ms": 2200 }
+        { "do": "hold", "ms": 300 },
+        { "do": "typeWeb", "selector": "#composer-input", "text": "Require currency in computeTotal and verify packages/web/checkout.html with AppProof.", "submit": true, "zoom": 1.18 },
+        { "do": "waitWeb", "selector": ".blast-radius-callout", "maxMs": 10000 },
+        { "do": "focusWeb", "selector": ".blast-radius-callout", "ms": 1800, "zoom": 1.18 },
+        { "do": "waitWeb", "selector": ".entry-tool.tool-status-failed", "maxMs": 10000 },
+        { "do": "focusWeb", "selector": ".entry-tool.tool-status-failed", "ms": 2100, "zoom": 1.18 }
+      ]
+    },
+    {
+      "id": "auto-repair-verified",
+      "surface": "webui-desktop",
+      "badge": "2/3 · Auto-Repair & 0-Error Re-Verify",
+      "caption": "2/3  MomongaCode updates every impacted caller and re-verifies in Chrome with 0 runtime errors.",
+      "steps": [
+        { "do": "waitWeb", "text": "AppProof verified $110.00 USD in headless Chrome with 0 runtime errors.", "maxMs": 10000 },
+        { "do": "focusWeb", "selector": ".entry-assistant:last-of-type", "ms": 1800, "zoom": 1.16 },
+        { "do": "clickWeb", "selector": "#topbar-proof-btn", "zoom": 1.18 },
+        { "do": "waitWeb", "selector": ".proof-verdict-pill.passed", "maxMs": 10000 },
+        { "do": "hold", "ms": 600 }
+      ]
+    },
+    {
+      "id": "visual-proof-and-diffs",
+      "surface": "webui-desktop",
+      "badge": "3/3 · Before/After Screenshots & Diffs",
+      "caption": "3/3  Compare before/after Chrome screenshots, 0-error proof, and Blast Radius diffs in one view.",
+      "steps": [
+        { "do": "clickWeb", "selector": ".proof-select-btn[data-proof-idx=\"1\"]", "zoom": 1.14 },
+        { "do": "hold", "ms": 1500 },
+        { "do": "clickWeb", "selector": ".proof-select-btn[data-proof-idx=\"0\"]", "zoom": 1.14 },
+        { "do": "clickWeb", "selector": ".proof-step-btn[data-frame-idx=\"1\"]", "zoom": 1.14 },
+        { "do": "focusWeb", "selector": ".proof-card", "ms": 2200, "zoom": 1.08 },
+        { "do": "focusWeb", "selector": ".proof-file-card", "ms": 2200, "zoom": 1.14 }
       ]
     }
   ],
@@ -103,7 +84,7 @@
         ]
       }
     },
-    { "tool": "Read", "delayMs": 2800, "args": { "file_path": "packages/web/app.js" } },
+    { "tool": "Read", "delayMs": 4500, "args": { "file_path": "packages/web/app.js" } },
     {
       "tool": "Edit",
       "args": {
@@ -133,7 +114,6 @@
         ]
       }
     },
-    { "text": "Fixed packages/web/app.js and packages/web/checkout.html. AppProof verified $110.00 USD in headless Chrome with 0 console/page errors." },
-    { "text": "Run /webui to review screenshots and diffs" }
+    { "text": "Updated computeTotal and all callers. AppProof verified $110.00 USD in headless Chrome with 0 runtime errors." }
   ]
 }
