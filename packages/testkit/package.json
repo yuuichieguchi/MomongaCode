@@ -18,7 +18,7 @@
     "@modelcontextprotocol/server": "2.4.0",
     "@momonga/foundation": "*",
     "@momonga/protocol": "*",
-    "hono": "4.13.16"
+    "hono": "4.13.28"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
