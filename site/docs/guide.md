@@ -101,6 +101,17 @@ See [Natural-language prompt recipes](#natural-language-prompt-recipes) for copy
 
 All of these optimizations are on by default and can be toggled individually (see [Configuration](#6-configuration)).
 
+### Desktop App and Bot Mode
+
+Install the native Desktop App (macOS `.dmg`, Linux `.AppImage`, Windows `.exe`) with the installer flag:
+
+```sh
+curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash
+```
+
+- **Native Desktop App (`momonga --desktop`):** Lightweight platform-native WebView wrapper (`WKWebView` / `WebKitGTK` / `WebView2`, no Electron) that launches the local daemon with a loopback token, lets you switch folders cleanly, shows a safe onboarding banner when no model is configured (no automatic sign-in), and stays in the menu bar / system tray only while bots are active.
+- **Bot Mode (`/bot`, `momonga bot`, `BotManage`):** Configure multiple named bots isolated in dedicated git worktrees with `auto` Auto-Review by default, scheduled (`cron`, `every`, `at` with `skip` missed slots by default; `coalesce` optional) and event-driven (`file_watch`, `git_watch`, loopback Bearer `webhook`) routines, bot-to-bot handoff bounded by `maxHandoffHops`, Approval Cards (`Allow once`, `Always allow`, `Deny`) with 24-hour expiry auto-deny, daily USD budgets, and auto-pause after 3 consecutive failures. AI tools expose only security-safe operations via the deferred optional `BotManage` tool (human-only mutations such as permission mode changes, approvals, webhook secrets, deleting bots, and clearing global pause stay restricted to the UI and CLI).
+
 ### Evolving CodeGraph Oracles
 
 MomongaCode detects broken callers, missing companion files, forbidden import edges, compiler errors, and failing impacted tests automatically across multi-package monorepos so a model cannot declare a change done while something downstream is still broken. Nothing to set up: protection runs automatically on every file edit and before completion.

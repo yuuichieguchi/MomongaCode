@@ -101,6 +101,7 @@ type RootOptions = {
   continue?: true;
   screenReader?: true;
   webui?: true;
+  desktop?: true;
   lan?: true;
   webuiPort?: number;
   browser: boolean;
@@ -245,6 +246,7 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
     .option('--continue', 'reopen the newest conversation of this folder')
     .option('--screen-reader', 'draw the interactive session as plain appended lines for a screen reader')
     .option('--webui', 'start the local browser Web UI instead of the terminal UI')
+    .option('--desktop', 'start the Web UI in native Desktop App mode (implies --webui --no-browser)')
     .option('--lan', 'with --webui: listen on all network interfaces (0.0.0.0) so mobile devices and tablets on the LAN can connect')
     .option('--webui-port <port>', 'with --webui: TCP port to listen on (0 for an automatic port)', integerBetween(0, 65535))
     .option('--no-browser', 'with --webui: print the Web UI address without opening the browser')
@@ -256,7 +258,8 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
       }
       const printing = options.print !== undefined || options.issue !== undefined;
       const typed = (name: keyof RootOptions): boolean => command.getOptionValueSource(name) === 'cli';
-      if (options.webui !== true) {
+      const useWebUi = options.webui === true || options.desktop === true;
+      if (!useWebUi) {
         const webuiOnly = WEBUI_ONLY_OPTIONS.find((option) => typed(option.name));
         if (webuiOnly !== undefined) throw new UsageError(`${webuiOnly.flag} requires --webui`);
       } else {
@@ -296,7 +299,7 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
         deps.complete(await runHeadless(moved.ports, paths, { capabilitiesOf, modelList, prompt: headlessPrompt, ...(options.issue === undefined ? {} : { issue: options.issue }), format: options.outputFormat, verbose: options.verbose === true, interrupt: deps.interrupt, ...(options.skill === undefined ? {} : { skill: options.skill }), images: options.image, ...bounds, ...session, ...(resumed === undefined ? {} : { reopen: resumed }), ...(moved.resumedIn === undefined ? {} : { resumedIn: moved.resumedIn }) }));
         return;
       }
-      if (options.webui === true) {
+      if (options.webui === true || options.desktop === true) {
         const interactivePaths = await pathsOf(ports);
         const moved = await inResumedFolder(ports, interactivePaths, reopen);
         const { runWebUi } = await import('./webui/run-webui.ts');
@@ -313,7 +316,8 @@ export const buildProgram = (given: ProgramDeps, options: { embedded?: boolean }
               ...(reopen === undefined ? {} : { reopen }),
               lan: options.lan === true,
               ...(options.webuiPort === undefined ? {} : { port: options.webuiPort }),
-              openBrowser: options.browser,
+              openBrowser: options.desktop === true ? false : options.browser,
+              desktop: options.desktop === true,
             },
             await deps.update(),
             createShellPort({ ...given, ports: { ...given.ports, cwd: moved.ports.cwd } }),

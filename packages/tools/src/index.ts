@@ -389,3 +389,5 @@ export {
   prepareMacOsComputerUseApp,
 } from './node-ports.ts';
 export type { MacOsAppComputerUseTransportOptions } from './node-ports.ts';
+export { BOT_MANAGE_ACTIONS, BOT_MANAGE_TOOL_NAME, createBotTools } from './bots/tools.ts';
+export type { BotManageAction, BotManageInput, BotManageToolPort, BotToolsOptions } from './bots/tools.ts';

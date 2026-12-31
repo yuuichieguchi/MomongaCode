@@ -1833,6 +1833,14 @@
         ]
       },
       {
+        "name": "DESKTOP_SHUTDOWN_GRACE_MS",
+        "file": "packages/cli/src/webui/server.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
         "name": "KEY_HEX_CHARS",
         "file": "packages/config/src/file-lock.ts",
         "lacks": [
@@ -2273,6 +2281,13 @@
         ]
       },
       {
+        "name": "BOT_MIN_EVERY_SECONDS",
+        "file": "packages/protocol/src/bot.ts",
+        "lacks": [
+          "row"
+        ]
+      },
+      {
         "name": "HOOK_DEFAULT_TIMEOUT_SECONDS",
         "file": "packages/protocol/src/hooks.ts",
         "lacks": [
@@ -2420,6 +2435,22 @@
         ]
       },
       {
+        "name": "BOT_GIT_REF_TIMEOUT_MS",
+        "file": "packages/runtime/src/process/bot-runner.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "BOT_POLL_INTERVAL_MS",
+        "file": "packages/runtime/src/process/bot-runner.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
         "name": "JOB_ID_HEX_CHARS",
         "file": "packages/runtime/src/process/constants.ts",
         "lacks": [
@@ -2516,6 +2547,22 @@
       {
         "name": "APP_PROOF_WAIT_TIMEOUT_MS",
         "file": "packages/runtime/src/service/app-proof.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "SCHEDULE_GRACE_MS",
+        "file": "packages/runtime/src/service/bot-cron.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "DEFAULT_TICK_INTERVAL_MS",
+        "file": "packages/runtime/src/service/bot-service.ts",
         "lacks": [
           "kind",
           "row"
@@ -2696,6 +2743,14 @@
       {
         "name": "GENERIC_KILL_GRACE_MS",
         "file": "packages/supervisor/src/reaper-pass.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "BOT_TOOL_TIMEOUT_MS",
+        "file": "packages/tools/src/bots/tools.ts",
         "lacks": [
           "kind",
           "row"

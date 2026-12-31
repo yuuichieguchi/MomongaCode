@@ -1,0 +1,20 @@
+import { createBotTools } from '@momonga/tools';
+import type { BotToolPort } from '../ports.ts';
+import type { BotService } from '../service/bot-service.ts';
+
+export const createBotToolPort = (service: BotService): BotToolPort => ({
+  load: async () => ({
+    tools: createBotTools({
+      port: {
+        status: () => service.snapshot(),
+        getBot: (botIdOrName) => service.getBot(botIdOrName),
+        listRoutinesFor: (botId) => service.snapshot().routines.filter((routine) => routine.botId === botId),
+        listInbox: (unreadOnly) => service.listInbox(unreadOnly),
+        createRoutine: (request, signal) => service.createRoutine(request, signal),
+        updateRoutine: (routineId, request, signal) => service.updateRoutine(routineId, request, signal),
+        triggerBot: (botIdOrName, request, signal) => service.triggerBot(botIdOrName, request, signal),
+        handoff: (request, signal) => service.handoff(request, signal),
+      },
+    }),
+  }),
+});

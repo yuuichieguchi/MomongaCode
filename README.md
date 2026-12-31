@@ -6,6 +6,24 @@ MomongaCode is an open-source coding agent built to stop **false-done edits** on
 
 ## Installation
 
+### Desktop App (recommended)
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash
+```
+
+Windows, in PowerShell:
+
+```powershell
+$env:MOMONGA_INSTALL_DESKTOP='1'; irm https://momongacode.com/install.ps1 | iex
+```
+
+Prebuilt native Desktop packages (macOS `.dmg`, Windows NSIS `.exe`, Linux `.AppImage`) and CLI binaries are distributed on [GitHub Releases](https://github.com/yuuichieguchi/MomongaCode/releases); both installers verify release checksums against an embedded Ed25519 public key before installing. See [CONTRIBUTING.md](CONTRIBUTING.md) to build from source (`npm run desktop:build`).
+
+### CLI only
+
 macOS and Linux:
 
 ```sh
@@ -18,23 +36,21 @@ Windows, in PowerShell:
 irm https://momongacode.com/install.ps1 | iex
 ```
 
-Both installers verify release checksums against an embedded Ed25519 public key before installing. Prebuilt binaries are also available on [GitHub Releases](https://github.com/yuuichieguchi/MomongaCode/releases); see [CONTRIBUTING.md](CONTRIBUTING.md) to build from source.
-
 ## Quickstart
 
-Launch the browser Web UI in any folder:
+Launch the **MomongaCode Desktop App** (or run `momonga --desktop` / `momonga --webui` in any folder):
 
 ```sh
-momonga --webui
+momonga --desktop
 ```
 
-To continue on a phone or tablet over local Wi-Fi (prints a QR code):
+For browser-only or phone/tablet handoff over local Wi-Fi (prints a QR code):
 
 ```sh
 momonga --webui --lan
 ```
 
-Prefer the terminal UI? Start `momonga` directly and run `/webui` (or `/webui --lan`) anytime to hand off the same live session to your browser.
+Inside the Desktop App or Web UI, open **Bots** to create named bots, add scheduled (`cron` / `every` / `at`) or event-driven (`file_watch` / `git_watch` / loopback `webhook`) routines, and review **Approval Cards** (`Allow once` / `Always allow` / `Deny`). Prefer the terminal UI? Start `momonga` directly and use `/bot` or `/webui` anytime.
 
 Connect a local server (Ollama, LM Studio, or Apple's `fm`) from the model menu or `/model`, or sign in with `/login` for a subscription account (`Use Google Antigravity` via `agy` / `momonga acp`, ChatGPT, Grok, or Claude Code) or an API key (see [Getting Started](https://momongacode.com/docs/getting-started)).
 
@@ -55,6 +71,7 @@ momonga -p "explain what this repository does"
 
 ## Why MomongaCode?
 
+- **Lightweight native Desktop App & local-first Bot Mode (`/bot`, `BotManage`).** Ships a native WebView desktop shell (`WKWebView` on macOS, `GTK3+WebKitGTK` on Linux, `Win32+WebView2` on Windows — no Electron) that manages the local daemon automatically, switches folders in-place, and keeps running in the menu bar or system tray while bots are active. Run multiple named bots isolated in dedicated git worktrees with scheduled (`cron` / `every` / `at`, skip missed slots by default; `coalesce` optional) and event-driven (`file_watch`, `git_watch`, Bearer-authenticated loopback `webhook`) routines, bot-to-bot handoff with loop-stopping hop bounds, Auto-Review (`auto` mode), interactive Approval Cards (`Allow once` / `Always allow` / `Deny`), daily budget bounds, and automatic pause after 3 consecutive failures.
 - **Live visual & runtime proof, standalone HTML export, auto-skills, parallel worktree lanes, and Blast Radius (`/proof`, `AppProof`, `/worktree`, `/undo`, `/fork`, Web UI `Changes & Proof`).** Run headless Chrome checks directly against loopback URLs or workspace HTML files (with all external requests blocked and Keychain isolation enforced), click through real UI flows, catch uncaught page exceptions and console errors before finishing, export self-contained single-file HTML proof reports (`/proof export`), automatically crystallize verified failure-to-fix recoveries into folder-native `.momonga/skills/auto-*/SKILL.md` skills, compare and conflict-check parallel git worktree lanes by diff stats, Blast Radius callers, and `AppProof` status (`/worktree compare`, `/worktree apply --dry-run`), and review screenshots, Undo/Redo/Fork controls, auto-skills, lanes, and git diffs in the Browser Web UI (`Changes & Proof`). Live `Blast radius` callers and contract mismatches render directly beneath every `Edit` and `Write` diff in both TUI and Web UI.
 - **Prevent false-done edits automatically across real monorepos (zero setup).** When `Edit` or `Write` changes an exported symbol signature, removes an export, or mutates an options object or exported `interface`/`type`, MomongaCode walks multi-hop barrel re-exports (`index.ts`, `@scope/pkg`, `__init__.py`, `pub use`) across up to `5,000` incrementally cached source files (prioritizing production files first) and immediately appends referencing callers, `co_change` companion files, static arity/property/reference mismatches, and caller LSP `[error]` diagnostics to the tool result. Before a run can complete, a non-destructive Stage 1 gate enforces `.momonga/oracles.json` rules (`co_change`, `forbid_edge`, `impact_verified`), checks LSP errors across impacted files, runs zero-config `tsc --noEmit` on modified TypeScript repositories, and runs auto-discovered impacted tests inside the OS sandbox. Good edits stay on disk for incremental repair, and a one-line `Caught before completion:` notice reports every broken caller or contract fixed before finishing. On our `6`-case multi-package monorepo suite, the deterministic gate catches `6/6` cross-package false-done traps (`0` false positives) where standard public-test loops ship `6/6` false-done results; end-to-end through `momonga -p` with `qwen3.5:4b`, false-done drops from `6/6` to `1/6` (`4/6` passing both public and hidden contract suites plus `1/6` blocked architectural violation). On MomongaCode's own `1,704`-file source tree, warm graph rebuilds run in about `40ms`, and cold CLI launcher startup (`momonga --version`) runs in about `35ms`. See [Evolving oracles](https://momongacode.com/docs/evolving-oracles).
 - **Cut exploration tokens 50-80% with `CodeGraph` (`/context graph`).** Extract multi-language L0 symbol and import skeletons (with optional LSP enrichment), per-symbol SHA-256 hashes, and transitive reverse-importer deltas against `git HEAD`. On `64K+` context models, `CodeGraph` and `OracleCheck` are offered from turn 1 with no `LoadTools` delay; on tighter `4K-16K` local windows, optional tools defer cleanly so core editing tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`, `Bash`) remain available.

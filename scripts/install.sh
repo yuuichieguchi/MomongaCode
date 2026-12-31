@@ -170,3 +170,34 @@ else
   printf 'PATH line added to %s\n' "$rc_file"
 fi
 printf 'To use momonga in this shell now, run:\n\n  %s\n' "$path_line"
+
+if [ "${MOMONGA_INSTALL_DESKTOP:-0}" = "1" ]; then
+  desktop_asset=""
+  case "$os/$machine" in
+    Darwin/arm64) desktop_asset="MomongaCode-macos-arm64.dmg" ;;
+    Linux/x86_64) desktop_asset="MomongaCode-linux-x86_64.AppImage" ;;
+    Linux/aarch64 | Linux/arm64) desktop_asset="MomongaCode-linux-aarch64.AppImage" ;;
+  esac
+  if [ -n "$desktop_asset" ]; then
+    desktop_target="$bin_dir/$desktop_asset"
+    if fetch "$base_url/$desktop_asset" "$staging/$desktop_asset" 2>/dev/null; then
+      expected_desktop="$(awk -v asset="$desktop_asset" '{ name = $2; sub(/^\*/, "", name) } name == asset { print $1 }' "$staging/$CHECKSUMS_NAME" || true)"
+      if [ "${#expected_desktop}" -eq 64 ]; then
+        if command -v sha256sum > /dev/null; then
+          actual_desktop="$(sha256sum "$staging/$desktop_asset" | awk '{ print $1 }')"
+        else
+          actual_desktop="$(shasum -a 256 "$staging/$desktop_asset" | awk '{ print $1 }')"
+        fi
+        if [ "$actual_desktop" = "$expected_desktop" ]; then
+          chmod 755 "$staging/$desktop_asset"
+          mv -f "$staging/$desktop_asset" "$desktop_target"
+          printf 'installed desktop package to %s\n' "$desktop_target"
+        else
+          fail "desktop package $desktop_asset checksum mismatch; nothing was installed"
+        fi
+      fi
+    else
+      printf 'note: desktop package %s is not available in this release yet; launch Web UI with momonga --webui\n' "$desktop_asset"
+    fi
+  fi
+fi

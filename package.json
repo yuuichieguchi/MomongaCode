@@ -27,7 +27,9 @@
     "test:install": "vitest run --project packaging scripts/install.test.ts",
     "test:release": "vitest run --project packaging scripts/release.test.ts",
     "check:colab": "node scripts/colab-real-check.ts",
-    "demo:video": "node scripts/demo-video.ts"
+    "demo:video": "node scripts/demo-video.ts",
+    "desktop:build": "node scripts/desktop.ts",
+    "desktop:smoke": "node scripts/desktop.ts --smoke"
   },
   "devDependencies": {
     "typescript": "7.0.2",

@@ -1,5 +1,5 @@
 import { isAgentAccountsResponse, malformedAnswerText } from './gateway-client.ts';
-import type { AdvisorConsultRequest, AdvisorConsultResponse, AppProofRequest, AppProofResponse, CodeGraphRequest, CodeGraphResponse, CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, JobWatchRequest, JobWatchResponse, LspStatusView, McpQuotaStatusResponse, McpReapRequest, McpReapResponse, OracleCheckRequest, OracleCheckResponse, OracleEvolveRequest, OracleEvolveResponse, OracleListRequest, OracleListResponse, OracleMutateRequest, OracleMutateResponse, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView, WorkspaceChangesRequest, WorkspaceChangesResponse, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
+import type { AdvisorConsultRequest, AdvisorConsultResponse, AppProofRequest, AppProofResponse, BotCreateRequest, BotHandoffRequest, BotInboxItem, BotInboxResolveDecision, BotRecord, BotRoutineCreateRequest, BotRoutineMutationResponse, BotRoutineUpdateRequest, BotStatusSnapshot, BotTriggerRequest, BotTriggerResponse, BotUpdateRequest, BotWebhookTriggerResponse, CodeGraphRequest, CodeGraphResponse, CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, JobWatchRequest, JobWatchResponse, LspStatusView, McpQuotaStatusResponse, McpReapRequest, McpReapResponse, OracleCheckRequest, OracleCheckResponse, OracleEvolveRequest, OracleEvolveResponse, OracleListRequest, OracleListResponse, OracleMutateRequest, OracleMutateResponse, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView, WorkspaceChangesRequest, WorkspaceChangesResponse, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -331,6 +331,22 @@ export type RuntimeClient = {
   mutateOracle(request: OracleMutateRequest, signal?: AbortSignal): Promise<OracleMutateResponse>;
   runAppProof(request: AppProofRequest, signal?: AbortSignal): Promise<AppProofResponse>;
   workspaceChanges(request: WorkspaceChangesRequest, signal?: AbortSignal): Promise<WorkspaceChangesResponse>;
+  botStatus(signal?: AbortSignal): Promise<BotStatusSnapshot>;
+  createBot(request: BotCreateRequest, signal?: AbortSignal): Promise<BotRecord>;
+  getBot(botIdOrName: string, signal?: AbortSignal): Promise<{ bot: BotRecord; memory: string }>;
+  updateBot(botIdOrName: string, request: BotUpdateRequest, signal?: AbortSignal): Promise<BotRecord>;
+  deleteBot(botIdOrName: string, signal?: AbortSignal): Promise<void>;
+  triggerBot(botIdOrName: string, request: BotTriggerRequest, signal?: AbortSignal): Promise<BotTriggerResponse>;
+  createBotRoutine(request: BotRoutineCreateRequest, signal?: AbortSignal): Promise<BotRoutineMutationResponse>;
+  updateBotRoutine(routineId: string, request: BotRoutineUpdateRequest, signal?: AbortSignal): Promise<BotRoutineMutationResponse>;
+  deleteBotRoutine(routineId: string, signal?: AbortSignal): Promise<void>;
+  pauseAllBots(reason?: string, signal?: AbortSignal): Promise<BotStatusSnapshot>;
+  resumeAllBots(signal?: AbortSignal): Promise<BotStatusSnapshot>;
+  handoffBot(request: BotHandoffRequest, signal?: AbortSignal): Promise<BotTriggerResponse>;
+  listBotInbox(unreadOnly?: boolean, signal?: AbortSignal): Promise<{ items: BotInboxItem[] }>;
+  markBotInboxRead(itemId: string, signal?: AbortSignal): Promise<BotInboxItem>;
+  resolveBotInbox(itemId: string, decision: BotInboxResolveDecision, signal?: AbortSignal): Promise<BotInboxItem>;
+  triggerBotWebhook(slug: string, bearerToken: string | undefined, payload: unknown, signal?: AbortSignal): Promise<BotWebhookTriggerResponse>;
   guidelines(): Promise<GuidelinesResponse>;
   adoptGuideline(request: AdoptGuidelineRequest): Promise<GuidelineView>;
   rollbackGuideline(version: number): Promise<GuidelineView>;
@@ -1517,6 +1533,73 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
       const path = '/v1/proof/changes';
       const { body } = await send('POST', path, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
       return checkWorkspaceChanges(body, `POST ${path}`);
+    },
+    botStatus: async (signal) => {
+      const { body } = await send('GET', '/v1/bots/status', [200], signal === undefined ? {} : { signal });
+      return body as BotStatusSnapshot;
+    },
+    createBot: async (request, signal) => {
+      const { body } = await send('POST', '/v1/bots', [201], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return body as BotRecord;
+    },
+    getBot: async (botIdOrName, signal) => {
+      const { body } = await send('GET', `/v1/bots/${pathSegment(botIdOrName)}`, [200], signal === undefined ? {} : { signal });
+      return body as { bot: BotRecord; memory: string };
+    },
+    updateBot: async (botIdOrName, request, signal) => {
+      const { body } = await send('PATCH', `/v1/bots/${pathSegment(botIdOrName)}`, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return body as BotRecord;
+    },
+    deleteBot: async (botIdOrName, signal) => {
+      await send('DELETE', `/v1/bots/${pathSegment(botIdOrName)}`, [200], signal === undefined ? {} : { signal });
+    },
+    triggerBot: async (botIdOrName, request, signal) => {
+      const { body } = await send('POST', `/v1/bots/${pathSegment(botIdOrName)}/run`, [200, 202], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return body as BotTriggerResponse;
+    },
+    createBotRoutine: async (request, signal) => {
+      const { body } = await send('POST', '/v1/bots/routines', [200, 201], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return body as BotRoutineMutationResponse;
+    },
+    updateBotRoutine: async (routineId, request, signal) => {
+      const { body } = await send('PATCH', `/v1/bots/routines/${pathSegment(routineId)}`, [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return body as BotRoutineMutationResponse;
+    },
+    deleteBotRoutine: async (routineId, signal) => {
+      await send('DELETE', `/v1/bots/routines/${pathSegment(routineId)}`, [200], signal === undefined ? {} : { signal });
+    },
+    pauseAllBots: async (reason, signal) => {
+      const { body } = await send('POST', '/v1/bots/pause-all', [200], { body: reason === undefined ? {} : { reason }, ...(signal === undefined ? {} : { signal }) });
+      return body as BotStatusSnapshot;
+    },
+    resumeAllBots: async (signal) => {
+      const { body } = await send('POST', '/v1/bots/resume-all', [200], signal === undefined ? {} : { signal });
+      return body as BotStatusSnapshot;
+    },
+    handoffBot: async (request, signal) => {
+      const { body } = await send('POST', '/v1/bots/handoff', [200, 202], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return body as BotTriggerResponse;
+    },
+    listBotInbox: async (unreadOnly, signal) => {
+      const path = unreadOnly ? '/v1/bots/inbox?unread=1' : '/v1/bots/inbox';
+      const { body } = await send('GET', path, [200], signal === undefined ? {} : { signal });
+      return body as { items: BotInboxItem[] };
+    },
+    markBotInboxRead: async (itemId, signal) => {
+      const { body } = await send('POST', `/v1/bots/inbox/${pathSegment(itemId)}/read`, [200], signal === undefined ? {} : { signal });
+      return body as BotInboxItem;
+    },
+    resolveBotInbox: async (itemId, decision, signal) => {
+      const { body } = await send('POST', `/v1/bots/inbox/${pathSegment(itemId)}/resolve`, [200], { body: { decision }, ...(signal === undefined ? {} : { signal }) });
+      return body as BotInboxItem;
+    },
+    triggerBotWebhook: async (slug, bearerToken, payload, signal) => {
+      const { body } = await send('POST', `/v1/bots/webhook/${pathSegment(slug)}`, [200, 202, 401, 403, 404, 409], {
+        body: payload === undefined ? {} : payload,
+        ...(bearerToken === undefined ? {} : { headers: { authorization: `Bearer ${bearerToken}` } }),
+        ...(signal === undefined ? {} : { signal }),
+      });
+      return body as BotWebhookTriggerResponse;
     },
     guidelines,
     adoptGuideline,

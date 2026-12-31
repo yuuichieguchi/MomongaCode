@@ -24,6 +24,7 @@ import { ruleAdd, ruleHistory, ruleList, ruleRetire } from './rule.ts';
 import { listJobs, watchJob } from './jobs.ts';
 import { advisorConsultCommand, forkSessionCommand, parseUndoScope, undoSessionCommand, worktreeCommand } from './workflow.ts';
 import { oracleCheckCommand, oracleEvolveCommand, oracleListCommand, oracleMutateCommand } from './oracle.ts';
+import { botCreateCommand, botInboxCommand, botListCommand, botPauseCommand, botRemoveCommand, botResolveCommand, botResumeCommand, botRoutineAddCommand, botRoutineRemoveCommand, botRunCommand } from './bot.ts';
 import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } from './models.ts';
 import type { FormOption, ModelsForm, ModelsShell } from './models.ts';
 import { computerUseDoctor, computerUseVerify } from './computer-use.ts';
@@ -1246,7 +1247,191 @@ export const registerOracle: CommandGroup = (program, deps) => {
     });
 };
 
-export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerWorkflow, registerOracle, registerMemory, registerRule, registerSessions, registerSkill, registerComputerUse, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
+const registerBot: CommandGroup = (program, deps) => {
+  const bot = program.command('bot').description('manage named bots, routines, inbox items, and approval cards');
+  bot
+    .command('list')
+    .description('show bots, routines, and inbox summary')
+    .option('--json', 'print the bot status snapshot as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await botListCommand(deps.ports, await pathsOf(deps.ports), options.json === true));
+    });
+  bot
+    .command('create <name>')
+    .description('create a named bot')
+    .option('--role <role>', 'bot role: primary or specialist')
+    .option('--description <text>', 'short bot description')
+    .option('--instructions <text>', 'system instructions for the bot')
+    .option('--cwd <folder>', 'folder for the bot (defaults to current folder)')
+    .option('--model <model>', 'model reference for the bot')
+    .option('--permission-mode <mode>', 'permission mode: auto, manual, acceptEdits, or plan')
+    .option('--worktree-mode <mode>', 'worktree mode: isolated or shared')
+    .option('--overlap <policy>', 'overlap policy: skip or queue_one')
+    .option('--max-cost-run <usd>', 'per-run budget in USD', Number)
+    .option('--max-cost-day <usd>', 'daily budget in USD', Number)
+    .option('--json', 'print the created bot as JSON')
+    .action(
+      async (
+        name: string,
+        options: {
+          role?: string;
+          description?: string;
+          instructions?: string;
+          cwd?: string;
+          model?: string;
+          permissionMode?: string;
+          worktreeMode?: string;
+          overlap?: string;
+          maxCostRun?: number;
+          maxCostDay?: number;
+          json?: true;
+        },
+      ) => {
+        deps.complete(
+          await botCreateCommand(deps.ports, await pathsOf(deps.ports), {
+            name,
+            ...(options.role === undefined ? {} : { role: options.role }),
+            ...(options.description === undefined ? {} : { description: options.description }),
+            ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
+            ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+            ...(options.model === undefined ? {} : { model: options.model }),
+            ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
+            ...(options.worktreeMode === undefined ? {} : { worktreeMode: options.worktreeMode }),
+            ...(options.overlap === undefined ? {} : { overlapPolicy: options.overlap }),
+            ...(options.maxCostRun === undefined ? {} : { maxCostPerRunUsd: options.maxCostRun }),
+            ...(options.maxCostDay === undefined ? {} : { maxCostPerDayUsd: options.maxCostDay }),
+            json: options.json === true,
+          }),
+        );
+      },
+    );
+  bot
+    .command('remove <bot>')
+    .description('remove a bot and its routines')
+    .option('--json', 'print the result as JSON')
+    .action(async (nameOrId: string, options: { json?: true }) => {
+      deps.complete(await botRemoveCommand(deps.ports, await pathsOf(deps.ports), nameOrId, options.json === true));
+    });
+  bot
+    .command('pause [bot]')
+    .description('pause one bot or --all bots')
+    .option('--all', 'pause all bots and cancel active runs')
+    .option('--json', 'print the result as JSON')
+    .action(async (target: string | undefined, options: { all?: true; json?: true }) => {
+      deps.complete(await botPauseCommand(deps.ports, await pathsOf(deps.ports), target, options.all === true, options.json === true));
+    });
+  bot
+    .command('resume [bot]')
+    .description('resume one bot or --all bots')
+    .option('--all', 'resume global bot scheduling')
+    .option('--json', 'print the result as JSON')
+    .action(async (target: string | undefined, options: { all?: true; json?: true }) => {
+      deps.complete(await botResumeCommand(deps.ports, await pathsOf(deps.ports), target, options.all === true, options.json === true));
+    });
+  bot
+    .command('run <bot>')
+    .description('trigger a manual run for a bot')
+    .requiredOption('--prompt <text>', 'prompt to run')
+    .option('--dry-run', 'preview without dispatching')
+    .option('--json', 'print the result as JSON')
+    .action(async (target: string, options: { prompt: string; dryRun?: true; json?: true }) => {
+      deps.complete(
+        await botRunCommand(deps.ports, await pathsOf(deps.ports), target, {
+          prompt: options.prompt,
+          dryRun: options.dryRun === true,
+          json: options.json === true,
+        }),
+      );
+    });
+  const routine = bot.command('routine').description('manage bot routines');
+  routine
+    .command('list')
+    .description('list configured routines')
+    .option('--json', 'print the status snapshot as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await botListCommand(deps.ports, await pathsOf(deps.ports), options.json === true));
+    });
+  routine
+    .command('add <bot> <name>')
+    .description('add a scheduled or event-driven routine to a bot')
+    .requiredOption('--prompt <text>', 'prompt to run when triggered')
+    .option('--cron <expression>', '5-field cron expression')
+    .option('--every <seconds>', 'run every N seconds (>=10)', Number)
+    .option('--at <iso>', 'run once at an ISO-8601 timestamp')
+    .option('--missed <policy>', 'missed schedule policy: coalesce or skip')
+    .option('--watch <path>', 'watch a folder or file path for changes', collect, [])
+    .option('--git-watch', 'watch git HEAD for new commits')
+    .option('--webhook <slug>', 'create a loopback Bearer-authenticated webhook trigger')
+    .option('--dry-run', 'validate and preview next fire times without saving')
+    .option('--json', 'print the result as JSON')
+    .action(
+      async (
+        botId: string,
+        name: string,
+        options: {
+          prompt: string;
+          cron?: string;
+          every?: number;
+          at?: string;
+          missed?: string;
+          watch: string[];
+          gitWatch?: true;
+          webhook?: string;
+          dryRun?: true;
+          json?: true;
+        },
+      ) => {
+        deps.complete(
+          await botRoutineAddCommand(deps.ports, await pathsOf(deps.ports), {
+            bot: botId,
+            name,
+            prompt: options.prompt,
+            ...(options.cron === undefined ? {} : { cron: options.cron }),
+            ...(options.every === undefined ? {} : { every: options.every }),
+            ...(options.at === undefined ? {} : { at: options.at }),
+            ...(options.missed === undefined ? {} : { missed: options.missed }),
+            ...(options.watch.length === 0 ? {} : { watch: options.watch }),
+            ...(options.gitWatch === true ? { gitWatch: true } : {}),
+            ...(options.webhook === undefined ? {} : { webhook: options.webhook }),
+            dryRun: options.dryRun === true,
+            json: options.json === true,
+          }),
+        );
+      },
+    );
+  routine
+    .command('remove <routineId>')
+    .description('remove a routine')
+    .option('--json', 'print the result as JSON')
+    .action(async (routineId: string, options: { json?: true }) => {
+      deps.complete(await botRoutineRemoveCommand(deps.ports, await pathsOf(deps.ports), routineId, options.json === true));
+    });
+  bot
+    .command('inbox')
+    .description('list Bot inbox items and approval cards')
+    .option('--unread', 'only show unread items')
+    .option('--json', 'print the inbox items as JSON')
+    .action(async (options: { unread?: true; json?: true }) => {
+      deps.complete(await botInboxCommand(deps.ports, await pathsOf(deps.ports), { unread: options.unread === true, json: options.json === true }));
+    });
+  bot
+    .command('approve <itemId>')
+    .description('approve a pending Bot approval card')
+    .option('--always', 'always allow matching actions')
+    .option('--json', 'print the resolved item as JSON')
+    .action(async (itemId: string, options: { always?: true; json?: true }) => {
+      deps.complete(await botResolveCommand(deps.ports, await pathsOf(deps.ports), itemId, options.always ? 'always_allow' : 'allow_once', options.json === true));
+    });
+  bot
+    .command('deny <itemId>')
+    .description('deny a pending Bot approval card')
+    .option('--json', 'print the resolved item as JSON')
+    .action(async (itemId: string, options: { json?: true }) => {
+      deps.complete(await botResolveCommand(deps.ports, await pathsOf(deps.ports), itemId, 'deny', options.json === true));
+    });
+};
+
+export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerWorkflow, registerOracle, registerBot, registerMemory, registerRule, registerSessions, registerSkill, registerComputerUse, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
 
 export const registerProductCommands = (program: Command, deps: ProgramDeps): void => {
   for (const group of PRODUCT_COMMAND_GROUPS) group(program, deps);

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MomongaCode
+Comment=Local-first coding agent and Bot Mode desktop app
+Exec=MomongaDesktop
+Icon=momongacode
+Terminal=false
+Categories=Development;IDE;

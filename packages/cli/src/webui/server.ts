@@ -4,6 +4,14 @@ import { SETTINGS_SCHEMA, SETTING_READ_POINTS, settingReadPointOf } from '@momon
 import type { SettingsLayer, SettingsOperation } from '@momonga/config';
 import type {
   AppProofRequest,
+  BotCreateRequest,
+  BotHandoffRequest,
+  BotInboxResolveDecision,
+  BotRoutineCreateRequest,
+  BotRoutineUpdateRequest,
+  BotStatusSnapshot,
+  BotTriggerRequest,
+  BotUpdateRequest,
   CodeGraphRequest,
   ElicitationAnswerRecord,
   ImageAttachment,
@@ -37,8 +45,19 @@ import {
   sessionCookieHeader,
 } from './security.ts';
 import type { WebUiSessionHub } from './session-hub.ts';
-import type { WebUiServerInfo, WebUiSettingRowMeta } from './types.ts';
+import { isBotInboxResolveDecision } from '@momonga/protocol';
+import type { RuntimeClient } from '../client/runtime-client.ts';
+import type { WebUiEvent, WebUiServerInfo, WebUiSettingRowMeta } from './types.ts';
 import { WEBUI_CSS, WEBUI_FAVICON_SVG, WEBUI_HTML, WEBUI_JS } from './webui-assets.generated.ts';
+
+export type WebUiDesktopContext = {
+  readonly desktopMode: boolean;
+  readonly cwd: () => string;
+  readonly recentFolders: () => readonly string[];
+  readonly switchFolder: (folder: string) => Promise<{ readonly backend: TuiBackend; readonly hub: WebUiSessionHub; readonly cwd: string }>;
+  readonly shutdown: () => void;
+  readonly withBotClient: <T>(use: (client: RuntimeClient) => Promise<T>) => Promise<T>;
+};
 
 export type WebUiServerOptions = {
   readonly ports: CliPorts;
@@ -47,6 +66,7 @@ export type WebUiServerOptions = {
   readonly lan: boolean;
   readonly port?: number;
   readonly token?: string;
+  readonly desktop?: WebUiDesktopContext;
   readonly assets?: {
     readonly html: string;
     readonly js: string;
@@ -62,6 +82,7 @@ export type WebUiServerHandle = {
 };
 
 const SSE_KEEPALIVE_INTERVAL = 15_000;
+const DESKTOP_SHUTDOWN_GRACE_MS = 50;
 
 const MANIFEST_JSON = JSON.stringify({
   name: 'MomongaCode',
@@ -137,15 +158,32 @@ const listenOn = (server: Server, host: string, port: number): Promise<number> =
 const stringField = (body: Record<string, unknown>, key: string): string | undefined => (typeof body[key] === 'string' ? body[key] : undefined);
 
 export const startWebUiServer = async (options: WebUiServerOptions): Promise<WebUiServerHandle> => {
-  const { ports, backend, hub } = options;
+  const { ports, desktop } = options;
+  let backend = options.backend;
+  let hub = options.hub;
   const startedAllInterfaces = options.lan;
   let lan = options.lan;
   const assets = options.assets ?? { html: WEBUI_HTML, js: WEBUI_JS, css: WEBUI_CSS, faviconSvg: WEBUI_FAVICON_SVG };
   const token = options.token ?? ports.webuiHost?.randomHex(32) ?? `${ports.uuid().replaceAll('-', '')}${ports.uuid().replaceAll('-', '')}`;
   let lanAddresses = lan ? (ports.webuiHost?.lanAddresses() ?? []) : [];
-  const sseClients = new Set<{ res: ServerResponse; close(): void }>();
+  const sseClients = new Set<{ res: ServerResponse; send(event: WebUiEvent): void; rebind(): void; close(): void }>();
   const lanServers: Server[] = [];
   let boundPort = 0;
+
+  const broadcastEvent = (event: WebUiEvent): void => {
+    for (const client of sseClients) client.send(event);
+  };
+
+  const broadcastBotStatus = (snap: BotStatusSnapshot): void => {
+    broadcastEvent({
+      type: 'bot.status',
+      pausedAll: snap.pausedAll,
+      activeBots: snap.activeBots,
+      runningBotRuns: snap.runningBotRuns,
+      pendingApprovals: snap.pendingApprovals,
+      unreadInbox: snap.unreadInbox,
+    });
+  };
 
   const isAuthenticated = (req: IncomingMessage): boolean => {
     const given = extractRequestToken(req.headers);
@@ -219,6 +257,43 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       return;
     }
 
+    // Desktop readiness probe (unauthenticated loopback only)
+    if (method === 'GET' && pathname === '/api/desktop/health') {
+      sendJson(res, 200, {
+        ok: true,
+        desktopMode: desktop?.desktopMode === true,
+        version: ports.version,
+      });
+      return;
+    }
+
+    // Loopback Bot webhook ingress (Bearer-authenticated by BotService)
+    if (method === 'POST' && pathname.startsWith('/api/bots/webhook/')) {
+      const remoteAddr = req.socket.remoteAddress ?? '';
+      const isLoopback = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1';
+      if (!isLoopback) {
+        sendJson(res, 403, { error: 'Bot webhooks accept loopback requests only.' });
+        return;
+      }
+      if (desktop === undefined) {
+        sendJson(res, 501, { error: 'Bot runtime is unavailable.' });
+        return;
+      }
+      const slug = decodeURIComponent(pathname.slice('/api/bots/webhook/'.length));
+      const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+      const bearer = match?.[1]?.trim();
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = await readJsonBody(req);
+      } catch {
+        payload = {};
+      }
+      const answer = await desktop.withBotClient((client) => client.triggerBotWebhook(slug, bearer, payload, ports.interrupt));
+      sendJson(res, answer.status, answer);
+      return;
+    }
+
     // Auth endpoints
     if (method === 'POST' && pathname === '/api/auth/session') {
       const body = await readJsonBody(req);
@@ -275,12 +350,25 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
           }
         }, SSE_KEEPALIVE_INTERVAL);
       };
-      const unsubscribe = hub.subscribe((event) => {
+      let unsubscribe = hub.subscribe((event) => {
         writeFrame(event.type, event);
         armKeepAlive();
       });
       const clientHandle = {
         res,
+        send: (event: WebUiEvent) => {
+          writeFrame(event.type, event);
+          armKeepAlive();
+        },
+        rebind: () => {
+          unsubscribe();
+          unsubscribe = hub.subscribe((event) => {
+            writeFrame(event.type, event);
+            armKeepAlive();
+          });
+          writeFrame('snapshot', { type: 'snapshot', state: hub.snapshot() });
+          armKeepAlive();
+        },
         close: () => {
           unsubscribe();
           if (timer !== undefined) {
@@ -945,6 +1033,191 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       hub.resizeTerminal(cols, rows);
       sendJson(res, 200, { ok: true });
       return;
+    }
+
+    // Desktop & Bot Mode routes
+    if (method === 'GET' && pathname === '/api/desktop/status') {
+      let botCounts = { pausedAll: false, activeBots: 0, runningBotRuns: 0, pendingApprovals: 0, unreadInbox: 0 };
+      if (desktop !== undefined) {
+        try {
+          const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt));
+          botCounts = {
+            pausedAll: snap.pausedAll,
+            activeBots: snap.activeBots,
+            runningBotRuns: snap.runningBotRuns,
+            pendingApprovals: snap.pendingApprovals,
+            unreadInbox: snap.unreadInbox,
+          };
+        } catch {
+          // Bot status unavailable while daemon is stopped.
+        }
+      }
+      sendJson(res, 200, {
+        desktopMode: desktop?.desktopMode === true,
+        cwd: desktop?.cwd() ?? hub.snapshot().cwd,
+        recentFolders: desktop?.recentFolders() ?? [hub.snapshot().cwd],
+        ...botCounts,
+      });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/desktop/folder') {
+      if (desktop === undefined) {
+        sendJson(res, 501, { error: 'Folder switching is unavailable.' });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const folder = stringField(body, 'folder')?.trim();
+      if (folder === undefined || folder === '') {
+        sendJson(res, 400, { error: 'folder is required.' });
+        return;
+      }
+      const switched = await desktop.switchFolder(folder);
+      backend = switched.backend;
+      hub = switched.hub;
+      for (const client of sseClients) client.rebind();
+      sendJson(res, 200, {
+        ok: true,
+        cwd: switched.cwd,
+        recentFolders: desktop.recentFolders(),
+      });
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/desktop/shutdown') {
+      if (desktop === undefined || !desktop.desktopMode) {
+        sendJson(res, 403, { error: 'Shutdown route is only available in desktop mode.' });
+        return;
+      }
+      sendJson(res, 200, { ok: true });
+      ports.timers.setTimeout(() => desktop.shutdown(), DESKTOP_SHUTDOWN_GRACE_MS);
+      return;
+    }
+
+    if (pathname.startsWith('/api/bots')) {
+      if (desktop === undefined) {
+        sendJson(res, 501, { error: 'Bot mode is unavailable.' });
+        return;
+      }
+      if (method === 'GET' && pathname === '/api/bots/status') {
+        const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt));
+        sendJson(res, 200, snap);
+        return;
+      }
+      if (method === 'POST' && pathname === '/api/bots') {
+        const body = (await readJsonBody(req)) as unknown as BotCreateRequest;
+        const created = await desktop.withBotClient((client) => client.createBot(body, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastBotStatus(snap);
+        sendJson(res, 201, created);
+        return;
+      }
+      if (method === 'POST' && pathname === '/api/bots/pause-all') {
+        const body = await readJsonBody(req);
+        const reason = stringField(body, 'reason');
+        const snap = await desktop.withBotClient((client) => client.pauseAllBots(reason, ports.interrupt));
+        broadcastBotStatus(snap);
+        sendJson(res, 200, snap);
+        return;
+      }
+      if (method === 'POST' && pathname === '/api/bots/resume-all') {
+        const snap = await desktop.withBotClient((client) => client.resumeAllBots(ports.interrupt));
+        broadcastBotStatus(snap);
+        sendJson(res, 200, snap);
+        return;
+      }
+      if (method === 'POST' && pathname === '/api/bots/handoff') {
+        const body = (await readJsonBody(req)) as unknown as BotHandoffRequest;
+        const resBody = await desktop.withBotClient((client) => client.handoffBot(body, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastBotStatus(snap);
+        sendJson(res, 200, resBody);
+        return;
+      }
+      if (method === 'POST' && pathname === '/api/bots/routines') {
+        const body = (await readJsonBody(req)) as unknown as BotRoutineCreateRequest;
+        const resBody = await desktop.withBotClient((client) => client.createBotRoutine(body, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastBotStatus(snap);
+        sendJson(res, resBody.dryRun ? 200 : 201, resBody);
+        return;
+      }
+      if (pathname.startsWith('/api/bots/routines/')) {
+        const routineId = decodeURIComponent(pathname.slice('/api/bots/routines/'.length));
+        if (method === 'PATCH') {
+          const body = (await readJsonBody(req)) as unknown as BotRoutineUpdateRequest;
+          const resBody = await desktop.withBotClient((client) => client.updateBotRoutine(routineId, body, ports.interrupt));
+          const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+          if (snap !== undefined) broadcastBotStatus(snap);
+          sendJson(res, 200, resBody);
+          return;
+        }
+        if (method === 'DELETE') {
+          await desktop.withBotClient((client) => client.deleteBotRoutine(routineId, ports.interrupt));
+          const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+          if (snap !== undefined) broadcastBotStatus(snap);
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+      }
+      if (method === 'GET' && pathname === '/api/bots/inbox') {
+        const unread = parsedUrl.searchParams.get('unread') === '1' || parsedUrl.searchParams.get('unread') === 'true';
+        sendJson(res, 200, await desktop.withBotClient((client) => client.listBotInbox(unread, ports.interrupt)));
+        return;
+      }
+      if (method === 'POST' && pathname.startsWith('/api/bots/inbox/') && pathname.endsWith('/read')) {
+        const itemId = decodeURIComponent(pathname.slice('/api/bots/inbox/'.length, -'/read'.length));
+        const updated = await desktop.withBotClient((client) => client.markBotInboxRead(itemId, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastBotStatus(snap);
+        sendJson(res, 200, updated);
+        return;
+      }
+      if (method === 'POST' && pathname.startsWith('/api/bots/inbox/') && pathname.endsWith('/resolve')) {
+        const itemId = decodeURIComponent(pathname.slice('/api/bots/inbox/'.length, -'/resolve'.length));
+        const body = await readJsonBody(req);
+        const decision = stringField(body, 'decision');
+        if (decision === undefined || !isBotInboxResolveDecision(decision)) {
+          sendJson(res, 400, { error: 'decision must be allow_once, always_allow, or deny.' });
+          return;
+        }
+        const updated = await desktop.withBotClient((client) =>
+          client.resolveBotInbox(itemId, decision as BotInboxResolveDecision, ports.interrupt),
+        );
+        const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastBotStatus(snap);
+        sendJson(res, 200, updated);
+        return;
+      }
+      if (method === 'POST' && pathname.startsWith('/api/bots/') && pathname.endsWith('/run')) {
+        const botId = decodeURIComponent(pathname.slice('/api/bots/'.length, -'/run'.length));
+        const body = (await readJsonBody(req)) as unknown as BotTriggerRequest;
+        const resBody = await desktop.withBotClient((client) => client.triggerBot(botId, body, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastBotStatus(snap);
+        sendJson(res, resBody.dryRun ? 200 : resBody.accepted ? 202 : 200, resBody);
+        return;
+      }
+      if (pathname.startsWith('/api/bots/')) {
+        const botId = decodeURIComponent(pathname.slice('/api/bots/'.length));
+        if (method === 'GET') {
+          sendJson(res, 200, await desktop.withBotClient((client) => client.getBot(botId, ports.interrupt)));
+          return;
+        }
+        if (method === 'PATCH') {
+          const body = (await readJsonBody(req)) as unknown as BotUpdateRequest;
+          const updated = await desktop.withBotClient((client) => client.updateBot(botId, body, ports.interrupt));
+          const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+          if (snap !== undefined) broadcastBotStatus(snap);
+          sendJson(res, 200, updated);
+          return;
+        }
+        if (method === 'DELETE') {
+          await desktop.withBotClient((client) => client.deleteBot(botId, ports.interrupt));
+          const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+          if (snap !== undefined) broadcastBotStatus(snap);
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+      }
     }
 
     sendJson(res, 404, { error: `Unknown API route ${method} ${pathname}.` });

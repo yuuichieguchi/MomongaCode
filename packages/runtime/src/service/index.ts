@@ -28,3 +28,9 @@ export { createWorkflowService, parseGitWorktreePorcelain, parsePsPgidRss } from
 export type { ActiveMcpPoolEntry, WorkflowForgeLookup, WorkflowJobPeeker, WorkflowService, WorkflowServiceOptions } from './workflow-service.ts';
 export { registerWorkflowRoutes } from './workflow-routes.ts';
 export type { WorkflowRoutesDeps } from './workflow-routes.ts';
+export { createBotService } from './bot-service.ts';
+export type { BotExecutionHooks, BotExecutionResult, BotGitHeadPort, BotRunnerPort, BotService, BotServiceOptions, BotWorktreePort } from './bot-service.ts';
+export { registerBotRoutes } from './bot-routes.ts';
+export type { BotRoutesDeps } from './bot-routes.ts';
+export { computeNextFireAt, evaluateMissedSchedule, parseCronExpression, previewNextFireTimes, validateBotSchedule } from './bot-cron.ts';
+export { botMemoryFileOf, botStateFileOf, botsDirOf, hashWebhookToken, loadBotMemory, loadBotState, saveBotMemory, saveBotState, tokenHintOf } from './bot-store.ts';

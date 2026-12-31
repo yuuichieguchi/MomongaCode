@@ -306,3 +306,7 @@ export type TracerPort = {
   startAgentSpan(input: AgentSpanInput): TraceSpan;
   startToolSpan(parent: TraceSpan, input: ToolSpanInput): TraceSpan;
 };
+
+export type BotToolPort = {
+  load(session: Session, runId: string, signal: AbortSignal): Promise<{ tools: readonly AnyTool[] }>;
+};

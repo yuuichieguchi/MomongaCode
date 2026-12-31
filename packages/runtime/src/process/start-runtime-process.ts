@@ -83,6 +83,9 @@ import { createSessionMessagingService } from '../service/session-messaging.ts';
 import { createSessionMessagingPort } from './session-messaging-port.ts';
 import { createWorkflowService } from '../service/workflow-service.ts';
 import type { WorkflowService } from '../service/workflow-service.ts';
+import { createBotService } from '../service/bot-service.ts';
+import { createBotToolPort } from './bot-tool-port.ts';
+import { createGitHeadPort, createRuntimeBotRunner } from './bot-runner.ts';
 import { createDiagnosticsPort } from './diagnostics-port.ts';
 import { recomputeFactsOf, startFactsSweeper } from '../service/facts-sweeper.ts';
 import { startMemorySweeper } from '../service/memory-sweeper.ts';
@@ -1033,6 +1036,26 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       }),
     });
     ports.setWorkflowRef(workflowService);
+    const botService = createBotService({
+      files: fileSystem,
+      home: canonicalHome,
+      clock,
+      timers,
+      random: systemRandom,
+      worktree: workflowService,
+      gitHead: createGitHeadPort(),
+      runner: createRuntimeBotRunner({
+        store,
+        timers,
+        defaultModel: async () => {
+          const listing = await gatewayClient.listing({ signal: lifetime.signal });
+          return listing.start ?? undefined;
+        },
+        defaults: RUNTIME_DEFAULTS,
+      }),
+      onError: (error) => logger.error('bot service error', { data: { error: error instanceof Error ? error.message : String(error) } }),
+    });
+    const botToolPort = createBotToolPort(botService);
     const diagnosticsPort = createDiagnosticsPort({
       store,
       home: canonicalHome,
@@ -1072,6 +1095,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         inspectorState,
         sessionMessaging,
         workflow: workflowService,
+        bots: botService,
         gateway: gatewayClient,
         home: canonicalHome,
         lock: kernelLock,
@@ -1199,6 +1223,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           governance: governancePort,
           sessionMessaging: sessionMessagingPort,
           diagnostics: diagnosticsPort,
+          bots: botToolPort,
           codeGraphOracle: {
             inspectPostWrite: (input) => workflowService.inspectPostWriteBlastRadius(input),
             checkStopGate: (input, signal) => workflowService.checkStopGateOracles(input, signal),

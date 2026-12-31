@@ -1,5 +1,131 @@
-export type WebUiPanel = 'chat' | 'proof' | 'inspect' | 'codegraph' | 'oracles' | 'models' | 'settings' | 'memory' | 'extensions' | 'terminal';
+export type WebUiPanel = 'chat' | 'bots' | 'proof' | 'inspect' | 'codegraph' | 'oracles' | 'models' | 'settings' | 'memory' | 'extensions' | 'terminal';
 export type ThemeId = 'auto' | 'dark' | 'light' | 'dark-colorblind' | 'light-colorblind';
+
+export type DesktopBridge = {
+  readonly isDesktop: boolean;
+  readonly platform: string;
+  pickFolder(initialPath?: string): Promise<string | null>;
+  openExternal(url: string): void;
+  revealPath(path: string): void;
+  copyText(text: string): boolean;
+  notify(title: string, body: string): void;
+  setBotBadge(activeBots: number, pendingApprovals: number): void;
+  setLaunchAtLogin(enabled: boolean): Promise<boolean>;
+  getLaunchAtLogin(): Promise<boolean>;
+  restartServer(): void;
+};
+
+declare global {
+  interface Window {
+    momongaDesktop?: DesktopBridge;
+  }
+}
+
+export type DesktopStatus = {
+  readonly desktopMode: boolean;
+  readonly cwd: string;
+  readonly recentFolders: readonly string[];
+  readonly pausedAll: boolean;
+  readonly activeBots: number;
+  readonly runningBotRuns: number;
+  readonly pendingApprovals: number;
+  readonly unreadInbox: number;
+};
+
+export type BotRecord = {
+  readonly id: string;
+  readonly name: string;
+  readonly role: 'primary' | 'specialist';
+  readonly description: string;
+  readonly instructions: string;
+  readonly cwd: string;
+  readonly model?: string;
+  readonly permissionMode: 'auto' | 'manual' | 'acceptEdits' | 'plan';
+  readonly worktreeMode: 'isolated' | 'shared';
+  readonly overlapPolicy: 'skip' | 'queue_one';
+  readonly skills: readonly string[];
+  readonly mcpServers: readonly string[];
+  readonly maxCostPerRunUsd?: number;
+  readonly maxCostPerDayUsd?: number;
+  readonly maxHandoffHops: number;
+  readonly approvalTimeoutHours: number;
+  readonly paused: boolean;
+  readonly pausedReason?: string;
+  readonly activeRunId?: string;
+  readonly lastRunAt?: string;
+  readonly lastRunStatus?: string;
+  readonly dailySpendUsd: number;
+  readonly worktreePath?: string;
+};
+
+export type BotTrigger =
+  | { readonly kind: 'schedule'; readonly schedule: { readonly mode: 'every'; readonly intervalSeconds: number } | { readonly mode: 'cron'; readonly expression: string } | { readonly mode: 'at'; readonly isoTime: string }; readonly missedPolicy: 'coalesce' | 'skip' }
+  | { readonly kind: 'file_watch'; readonly paths: readonly string[]; readonly debounceMs?: number }
+  | { readonly kind: 'git_watch'; readonly refs?: readonly string[] }
+  | { readonly kind: 'webhook'; readonly pathSlug: string; readonly enabled: boolean; readonly tokenHint?: string }
+  | { readonly kind: 'manual' }
+  | { readonly kind: 'handoff'; readonly allowedSenders?: readonly string[] };
+
+export type BotRoutineRecord = {
+  readonly id: string;
+  readonly botId: string;
+  readonly name: string;
+  readonly prompt: string;
+  readonly trigger: BotTrigger;
+  readonly enabled: boolean;
+  readonly paused: boolean;
+  readonly pausedReason?: string;
+  readonly consecutiveFailures: number;
+  readonly lastFireAt?: string;
+  readonly nextFireAt?: string;
+  readonly lastStatus?: string;
+};
+
+export type BotRunRecord = {
+  readonly id: string;
+  readonly botId: string;
+  readonly botName: string;
+  readonly triggerKind: string;
+  readonly prompt: string;
+  readonly status: string;
+  readonly summary?: string;
+  readonly error?: string;
+  readonly worktreePath?: string;
+  readonly startedAt: string;
+  readonly finishedAt?: string;
+};
+
+export type BotInboxItem = {
+  readonly id: string;
+  readonly botId: string;
+  readonly botName: string;
+  readonly runId?: string;
+  readonly routineId?: string;
+  readonly kind: 'summary' | 'approval' | 'error' | 'alert' | 'handoff';
+  readonly title: string;
+  readonly detail: string;
+  readonly read: boolean;
+  readonly createdAt: string;
+  readonly approvalId?: string;
+  readonly approvalTool?: string;
+  readonly approvalSummary?: string;
+  readonly expiresAt?: string;
+  readonly resolution?: 'allow_once' | 'always_allow' | 'deny' | 'expired';
+  readonly worktreePath?: string;
+  readonly diffSummary?: string;
+};
+
+export type BotStatusSnapshot = {
+  readonly pausedAll: boolean;
+  readonly bots: readonly BotRecord[];
+  readonly routines: readonly BotRoutineRecord[];
+  readonly runs: readonly BotRunRecord[];
+  readonly inbox: readonly BotInboxItem[];
+  readonly activeBots: number;
+  readonly runningBotRuns: number;
+  readonly pendingApprovals: number;
+  readonly unreadInbox: number;
+};
 
 export type WebUiUserQuestion = {
   readonly key: string;
@@ -285,4 +411,5 @@ export type WebUiEvent =
   | { readonly type: 'theme'; readonly theme: ThemeId }
   | { readonly type: 'clipboard'; readonly text: string }
   | { readonly type: 'terminal.frame'; readonly terminal: WebUiTerminalState }
-  | { readonly type: 'sessions.changed' };
+  | { readonly type: 'sessions.changed' }
+  | { readonly type: 'bot.status'; readonly pausedAll: boolean; readonly activeBots: number; readonly runningBotRuns: number; readonly pendingApprovals: number; readonly unreadInbox: number };

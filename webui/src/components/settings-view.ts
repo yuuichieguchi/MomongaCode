@@ -130,6 +130,23 @@ export const renderSettingsView = async (
           </div>
 
           ${
+            window.momongaDesktop?.isDesktop
+              ? `
+                <div class="card">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                    <h3 style="margin:0;">Desktop App</h3>
+                    <span class="badge">${escapeHtml(window.momongaDesktop.platform)}</span>
+                  </div>
+                  <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                    <input type="checkbox" id="desktop-launch-at-login" />
+                    <span>Launch at login (starts minimized to tray when bots are configured)</span>
+                  </label>
+                </div>
+              `
+              : ''
+          }
+
+          ${
             mandate !== undefined
               ? `
                 <div class="card">
@@ -275,6 +292,19 @@ export const renderSettingsView = async (
       btn.addEventListener('click', () => {
         pathEl.value = btn.dataset['key'] ?? '';
         valEl.value = btn.dataset['val'] ?? '';
+      });
+    }
+
+    const loginToggle = container.querySelector<HTMLInputElement>('#desktop-launch-at-login');
+    if (loginToggle && window.momongaDesktop?.isDesktop) {
+      void window.momongaDesktop.getLaunchAtLogin().then((enabled) => {
+        loginToggle.checked = enabled;
+      }).catch(() => undefined);
+      loginToggle.addEventListener('change', () => {
+        void window.momongaDesktop?.setLaunchAtLogin(loginToggle.checked).then((saved) => {
+          loginToggle.checked = saved;
+          onToast(saved ? 'Launch at login enabled.' : 'Launch at login disabled.');
+        }).catch((err) => onToast(err instanceof Error ? err.message : String(err)));
       });
     }
 

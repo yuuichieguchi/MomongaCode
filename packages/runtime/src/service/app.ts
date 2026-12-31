@@ -97,6 +97,8 @@ import type { SessionMessagingService } from './session-messaging.ts';
 import { registerSessionMessagingRoutes } from './session-messaging-routes.ts';
 import { registerWorkflowRoutes } from './workflow-routes.ts';
 import type { WorkflowService } from './workflow-service.ts';
+import { registerBotRoutes } from './bot-routes.ts';
+import type { BotService } from './bot-service.ts';
 import { runTermsOf } from './delegation.ts';
 import type { DelegationPort, RunTerms, RunTermsRequest } from './delegation.ts';
 
@@ -199,6 +201,7 @@ export type RunAppDeps = {
   inspectorState?: SessionInspectorState;
   sessionMessaging?: SessionMessagingService;
   workflow?: WorkflowService;
+  bots?: BotService;
   hooks: (session: Session) => Promise<HooksSettings>;
   shellFolderOf(sessionId: string): string;
   generation: number;
@@ -1344,6 +1347,14 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   if (deps.workflow !== undefined) {
     registerWorkflowRoutes(route, {
       workflow: deps.workflow,
+      maxBodyBytes: deps.maxBodyBytes,
+      closeSignal: deps.closeSignal,
+      refuseWhileRetiring,
+    });
+  }
+  if (deps.bots !== undefined) {
+    registerBotRoutes(route, {
+      bots: deps.bots,
       maxBodyBytes: deps.maxBodyBytes,
       closeSignal: deps.closeSignal,
       refuseWhileRetiring,

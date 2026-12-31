@@ -106,6 +106,8 @@ export type {
   SessionInspectorState,
 } from './service/index.ts';
 export { createSessionInspectorState, registerInspectorRoutes, createWorkflowService, registerWorkflowRoutes, parseGitWorktreePorcelain, parsePsPgidRss } from './service/index.ts';
+export { createBotService, registerBotRoutes, computeNextFireAt, evaluateMissedSchedule, parseCronExpression, previewNextFireTimes, validateBotSchedule } from './service/index.ts';
+export type { BotExecutionHooks, BotExecutionResult, BotGitHeadPort, BotRunnerPort, BotService, BotServiceOptions, BotWorktreePort, BotRoutesDeps } from './service/index.ts';
 export type { ActiveMcpPoolEntry, WorkflowForgeLookup, WorkflowJobPeeker, WorkflowRoutesDeps, WorkflowService, WorkflowServiceOptions } from './service/index.ts';
 export { ownCapabilitiesOf, windowOf } from './model-capabilities.ts';
 export { GATEWAY_UNAVAILABLE_CODE, GatewayRequestError, MODEL_NOT_FOUND_CODE, ModelUnlistedError, createGatewayClient, gatewayListingOf, gatewayModelIn, isGatewayNeverReached, isGenerationRetiredRefusal, isModelNotFound } from './gateway-client.ts';

@@ -3,6 +3,8 @@ import { renderAuthScreen } from './components/auth-screen.ts';
 import { mountChatView } from './components/chat-view.ts';
 import type { ChatController } from './components/chat-view.ts';
 import { renderChangesProofView } from './components/changes-proof-view.ts';
+import { renderBotsView } from './components/bots-view.ts';
+import { renderOnboardingBanner } from './components/onboarding-view.ts';
 import { renderCodeGraphView } from './components/codegraph-view.ts';
 import { renderExtensionsView } from './components/extensions-view.ts';
 import { renderInspectView } from './components/inspect-view.ts';
@@ -176,6 +178,9 @@ const bootstrap = async (): Promise<void> => {
   let unsubscribeSse: (() => void) | undefined;
   let moreMenuOpen = false;
   let toolsExpanded = false;
+  let botBadge = { pausedAll: false, activeBots: 0, runningBotRuns: 0, pendingApprovals: 0, unreadInbox: 0 };
+  let prevPendingApprovals = 0;
+  let recentFolders: readonly string[] = [snapshot.cwd];
 
   appEl.innerHTML = `
     <div class="app-shell" id="app-shell">
@@ -186,10 +191,11 @@ const bootstrap = async (): Promise<void> => {
             ${BRAND_SVG}
             <span class="brand-name">MomongaCode</span>
           </button>
-          <span class="cwd-pill mono" id="cwd-pill"></span>
+          <button type="button" class="cwd-pill mono" id="cwd-pill" title="Switch folder"></button>
         </div>
         <div class="topbar-right">
           <span class="status-dot" id="conn-dot" title="Connected"></span>
+          <button type="button" class="topbar-pill hidden" id="topbar-bots-pause-btn" title="Emergency pause or resume all bots"></button>
           <button type="button" class="topbar-pill topbar-proof-btn" id="topbar-proof-btn" title="Open Changes &amp; Visual Proof">
             <span>Changes &amp; Proof</span>
           </button>
@@ -237,7 +243,8 @@ const bootstrap = async (): Promise<void> => {
 
   const shellEl = appEl.querySelector('#app-shell') as HTMLElement;
   const brandBtn = appEl.querySelector('#brand-home-btn') as HTMLButtonElement;
-  const cwdPill = appEl.querySelector('#cwd-pill') as HTMLElement;
+  const cwdPill = appEl.querySelector('#cwd-pill') as HTMLButtonElement;
+  const botsPauseBtn = appEl.querySelector('#topbar-bots-pause-btn') as HTMLButtonElement;
   const connDot = appEl.querySelector('#conn-dot') as HTMLElement;
   const modelPillBtn = appEl.querySelector('#model-pill-btn') as HTMLButtonElement;
   const modelPillLabel = appEl.querySelector('#model-pill-label') as HTMLElement;
@@ -284,13 +291,79 @@ const bootstrap = async (): Promise<void> => {
   });
   backdropEl.addEventListener('click', closeSidebarMobile);
 
+  const updateBotBadge = (next: { pausedAll: boolean; activeBots: number; runningBotRuns: number; pendingApprovals: number; unreadInbox: number }): void => {
+    const newApprovals = next.pendingApprovals > prevPendingApprovals;
+    prevPendingApprovals = next.pendingApprovals;
+    botBadge = next;
+    window.momongaDesktop?.setBotBadge(next.activeBots, next.pendingApprovals);
+    if (newApprovals) {
+      window.momongaDesktop?.notify('MomongaCode Bot Approval', `${next.pendingApprovals} pending approval card(s) require review.`);
+    }
+    const showPause = next.activeBots > 0 || next.runningBotRuns > 0 || next.pausedAll;
+    botsPauseBtn.classList.toggle('hidden', !showPause);
+    botsPauseBtn.textContent = next.pausedAll ? 'Resume Bots' : 'Pause All Bots';
+    botsPauseBtn.classList.toggle('bot-pause-active', next.pausedAll);
+    renderNav();
+  };
+
+  void api.desktopStatus().then((st) => {
+    recentFolders = st.recentFolders;
+    updateBotBadge(st);
+  }).catch(() => undefined);
+
+  botsPauseBtn.addEventListener('click', () => {
+    const call = botBadge.pausedAll ? api.resumeAllBots() : api.pauseAllBots('Paused from top bar');
+    void call
+      .then((snap) => {
+        updateBotBadge(snap);
+        toast(snap.pausedAll ? 'All bots paused.' : 'Bots resumed.');
+      })
+      .catch((err) => toast(err instanceof Error ? err.message : String(err)));
+  });
+
+  cwdPill.addEventListener('click', () => {
+    const openPicker = async (): Promise<void> => {
+      if (window.momongaDesktop?.isDesktop) {
+        const picked = await window.momongaDesktop.pickFolder(snapshot.cwd);
+        if (!picked) return;
+        const switched = await api.switchFolder(picked);
+        recentFolders = switched.recentFolders;
+        const nextSnap = await api.state();
+        applySnapshot(nextSnap);
+        void refreshSessions();
+        toast(`Switched folder to ${switched.cwd}`);
+        return;
+      }
+      const typed = window.prompt(`Switch folder (recent: ${recentFolders.slice(0, 3).join(', ')}):`, snapshot.cwd);
+      if (!typed || typed.trim() === '' || typed.trim() === snapshot.cwd) return;
+      const switched = await api.switchFolder(typed.trim());
+      recentFolders = switched.recentFolders;
+      const nextSnap = await api.state();
+      applySnapshot(nextSnap);
+      void refreshSessions();
+      toast(`Switched folder to ${switched.cwd}`);
+    };
+    void openPicker().catch((err) => toast(err instanceof Error ? err.message : String(err)));
+  });
+
   const renderNav = (): void => {
     const activeTool = TOOLS_NAV.find((item) => item.id === activePanel);
     const toolButtons = TOOLS_NAV.map(
       (item) =>
         `<button type="button" class="nav-btn${item.id === activePanel ? ' active' : ''}" data-panel="${item.id}">${item.icon}<span>${escapeHtml(item.label)}</span></button>`,
     ).join('');
+    const botCountText =
+      botBadge.pendingApprovals > 0
+        ? `<span class="badge badge-awaiting">${botBadge.pendingApprovals}</span>`
+        : botBadge.activeBots > 0
+          ? `<span class="sidebar-agents-count">${botBadge.activeBots}</span>`
+          : '';
     navEl.innerHTML = `
+      <button type="button" class="nav-btn${activePanel === 'bots' ? ' active' : ''}" data-panel="bots">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4.5" width="10" height="8" rx="2"/><circle cx="6.2" cy="8.5" r="1"/><circle cx="9.8" cy="8.5" r="1"/><path d="M8 2v2.5M5.5 14h5" stroke-linecap="round"/></svg>
+        <span>Bots</span>
+        <span class="sidebar-tools-right">${botCountText}</span>
+      </button>
       <button type="button" class="nav-btn sidebar-tools-toggle${!toolsExpanded && activeTool !== undefined ? ' active' : ''}" id="sidebar-tools-toggle" aria-expanded="${toolsExpanded ? 'true' : 'false'}">
         ${TOOLS_ICON_SVG}
         <span>Tools</span>
@@ -361,6 +434,21 @@ const bootstrap = async (): Promise<void> => {
     if (panel === 'chat') {
       chatCtrl = mountChatView(mainAreaEl, toast);
       chatCtrl.update(snapshot);
+      if (!snapshot.model && !snapshot.shownModel) {
+        renderOnboardingBanner(mainAreaEl, toast, () => switchPanel('models'));
+      }
+    } else if (panel === 'bots') {
+      void renderBotsView(
+        mainAreaEl,
+        snapshot.cwd,
+        toast,
+        () => {
+          toolsExpanded = true;
+          switchPanel('proof');
+        },
+        updateBotBadge,
+        tab,
+      );
     } else if (panel === 'proof') {
       void renderChangesProofView(mainAreaEl, toast);
     } else if (panel === 'inspect') {
@@ -747,6 +835,7 @@ const bootstrap = async (): Promise<void> => {
       } else if (event.type === 'navigate') switchPanel(event.panel, event.tab);
       else if (event.type === 'terminal.frame') terminalCtrl?.update(event.terminal);
       else if (event.type === 'sessions.changed') void refreshSessions();
+      else if (event.type === 'bot.status') updateBotBadge(event);
     },
     (connected) => {
       connDot.classList.toggle('reconnecting', !connected);

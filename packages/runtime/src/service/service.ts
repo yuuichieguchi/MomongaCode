@@ -43,6 +43,8 @@ import type { SessionInspectorState } from './session-inspector-state.ts';
 import type { SessionMessagingService } from './session-messaging.ts';
 import { createWorkflowService } from './workflow-service.ts';
 import type { WorkflowService } from './workflow-service.ts';
+import { createBotService } from './bot-service.ts';
+import type { BotService } from './bot-service.ts';
 import { reportOutsideLifetimeEnd } from './lifetime-report.ts';
 
 export { SWEEP_INTERVAL_MS };
@@ -86,6 +88,7 @@ export type RunServiceOptions = {
   gatewayStanding: (signal: AbortSignal) => Promise<GatewayStanding>;
   sessionMessaging?: SessionMessagingService;
   workflow?: WorkflowService;
+  bots?: BotService;
   userInput: UserInputPort;
   terminal: TerminalPort;
   gateway: SuggestionGateway;
@@ -206,6 +209,32 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
   };
   const runTimeoutMs = options.defaults.runTimeoutMs ?? SIX_HOURS_MS;
   const personCapability = await personCapabilityOf({ files: options.files, random: systemRandom, lock: options.lock }, options.home);
+  const workflowService =
+    options.workflow ??
+    createWorkflowService({
+      store: options.store,
+      clock: options.clock,
+      timers,
+      files: options.files,
+      random: systemRandom,
+      lock: options.lock,
+      notifier: options.notifier,
+      defaults: { runTimeoutMs, limits: options.defaults.limits },
+      gateway: options.gateway,
+      modelListing: options.modelListing,
+      modelReasoningNotices: options.modelReasoningNotices,
+    });
+  const botService =
+    options.bots ??
+    createBotService({
+      files: options.files,
+      home: options.home,
+      clock: options.clock,
+      timers,
+      random: systemRandom,
+      worktree: workflowService,
+      onError: report,
+    });
   const routes = createRunRoutes({
     store: options.store,
     clock: options.clock,
@@ -271,21 +300,8 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     redactor: options.redactor,
     ...(options.inspectorState === undefined ? {} : { inspectorState: options.inspectorState }),
     ...(options.sessionMessaging === undefined ? {} : { sessionMessaging: options.sessionMessaging }),
-    workflow:
-      options.workflow ??
-      createWorkflowService({
-        store: options.store,
-        clock: options.clock,
-        timers,
-        files: options.files,
-        random: systemRandom,
-        lock: options.lock,
-        notifier: options.notifier,
-        defaults: { runTimeoutMs, limits: options.defaults.limits },
-        gateway: options.gateway,
-        modelListing: options.modelListing,
-        modelReasoningNotices: options.modelReasoningNotices,
-      }),
+    workflow: workflowService,
+    bots: botService,
     hooks: options.hooks,
     shellFolderOf: options.hookCommands.shellFolderOf,
     generation,
@@ -428,8 +444,10 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     if (options.role.current() !== 'serving') {
       void closeSweepers().catch(report);
       void hookHost?.retire().catch(report);
+      void botService.stop().catch(report);
       return;
     }
+    void botService.start().catch(report);
     hookHost ??= startHookHost({ ...options.hookCommands, store: options.store, generation, hooksOf, acceptWake: routes.acceptWake, record: recordHostResult, onError: report });
     hostCommits ??= options.notifier.subscribe(() => void hookHost?.tick());
     sweepers ??= startSweepers();
@@ -444,6 +462,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
   };
 
   const stop = async (): Promise<void> => {
+    await botService.stop().catch(report);
     await closeSweepers();
     hostCommits?.();
     await hookHost?.stop();
