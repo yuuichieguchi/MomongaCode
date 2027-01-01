@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_COMPOSER_PLACEHOLDER,
+  IME_POST_COMPOSITION_GUARD_MS,
   browserKeyToSpec,
+  composerPlaceholderFor,
   computeSuggestionGhost,
+  createImeGuard,
   filterSlashCompletions,
   formatElapsedSeconds,
   formatStatusMetrics,
   formatThoughtHeader,
   isImeComposingKey,
   renderMomongaFigureHtml,
+  resolveComposerEnter,
   resolveEffectiveTheme,
   resolveWaitingIndicator,
   shouldToolStartExpanded,
@@ -288,10 +293,95 @@ describe('Embedded Web UI assets', () => {
     expect(WEBUI_JS).not.toContain('Suggested:');
     expect(WEBUI_JS).not.toContain('data-suggestion');
     expect(WEBUI_JS).not.toContain('id="attach-img-btn"');
+    expect(WEBUI_JS).not.toContain('delivery-select');
+    expect(WEBUI_CSS).not.toContain('composer-delivery-select');
     expect(WEBUI_CSS).toContain('waiting-orb-pulse');
     expect(WEBUI_CSS).toContain('text-shimmer');
     expect(WEBUI_CSS).toContain('.scroll-bottom-btn');
     expect(WEBUI_CSS).toContain('.question-option-row');
+  });
+
+  it('guards Japanese IME confirmation Enter across Chrome and Safari/WKWebView (Phollama state machine)', () => {
+    let nowMs = 0;
+    const guard = createImeGuard(() => nowMs);
+
+    // Chrome flow: Enter during composition sets imeEnterDuringComp, then compositionend clears pending guard
+    guard.onCompositionStart();
+    expect(guard.isComposing()).toBe(true);
+    expect(guard.handleKeydown({ isComposing: true, key: 'Enter', keyCode: 229 })).toEqual({ ignore: true, preventDefault: false });
+    nowMs = 100;
+    guard.onCompositionEnd();
+    expect(guard.isComposing()).toBe(false);
+    nowMs = 105;
+    expect(guard.handleKeydown({ isComposing: false, key: 'Enter', keyCode: 13 })).toEqual({ ignore: false, preventDefault: false });
+
+    // Safari / WKWebView flow: compositionend fires BEFORE confirmation Enter (keyCode=13) within 50ms
+    nowMs = 200;
+    guard.onCompositionStart();
+    nowMs = 300;
+    guard.onCompositionEnd();
+    nowMs = 310;
+    expect(guard.handleKeydown({ isComposing: false, key: 'Enter', keyCode: 13 })).toEqual({ ignore: true, preventDefault: true });
+    // Step 4: subsequent send Enter passes cleanly
+    nowMs = 320;
+    expect(guard.handleKeydown({ isComposing: false, key: 'Enter', keyCode: 13 })).toEqual({ ignore: false, preventDefault: false });
+
+    // Safari / WKWebView flow with keyCode=229 after compositionend
+    guard.onCompositionStart();
+    nowMs = 400;
+    guard.onCompositionEnd();
+    nowMs = 405;
+    expect(guard.handleKeydown({ isComposing: false, key: 'Enter', keyCode: 229 })).toEqual({ ignore: true, preventDefault: true });
+
+    // Enter after post-composition guard window elapses submits normally
+    guard.onCompositionStart();
+    nowMs = 500;
+    guard.onCompositionEnd();
+    nowMs = 500 + IME_POST_COMPOSITION_GUARD_MS;
+    expect(guard.handleKeydown({ isComposing: false, key: 'Enter', keyCode: 13 })).toEqual({ ignore: false, preventDefault: false });
+
+    // Non-Enter key after compositionend clears pending guard immediately
+    guard.onCompositionStart();
+    nowMs = 600;
+    guard.onCompositionEnd();
+    nowMs = 605;
+    expect(guard.handleKeydown({ isComposing: false, key: 'a', keyCode: 65 })).toEqual({ ignore: false, preventDefault: false });
+    nowMs = 610;
+    expect(guard.handleKeydown({ isComposing: false, key: 'Enter', keyCode: 13 })).toEqual({ ignore: false, preventDefault: false });
+
+    // Blur/reset clear stuck composing flags
+    guard.onCompositionStart();
+    guard.onBlur();
+    expect(guard.isComposing()).toBe(false);
+    expect(guard.handleKeydown({ isComposing: false, key: 'Enter', keyCode: 13 })).toEqual({ ignore: false, preventDefault: false });
+
+    // Stale composing flag recovers automatically when !isComposing && keyCode !== 229
+    guard.onCompositionStart();
+    expect(guard.handleKeydown({ isComposing: false, key: 'Enter', keyCode: 13 })).toEqual({ ignore: false, preventDefault: false });
+    expect(guard.isComposing()).toBe(false);
+  });
+
+  it('maps Enter/Ctrl+Enter/Cmd+Enter/Shift+Enter and placeholders without a delivery dropdown', () => {
+    expect(resolveComposerEnter({ key: 'Enter' }, { busy: false, shellRunning: false })).toBe('send');
+    expect(resolveComposerEnter({ key: 'Enter', ctrlKey: true }, { busy: false, shellRunning: false })).toBe('send');
+    expect(resolveComposerEnter({ key: 'Enter', metaKey: true }, { busy: false, shellRunning: false })).toBe('send');
+    expect(resolveComposerEnter({ key: 'Enter', shiftKey: true }, { busy: false, shellRunning: false })).toBe('newline');
+    expect(resolveComposerEnter({ key: 'Enter', altKey: true }, { busy: false, shellRunning: false })).toBe('newline');
+
+    expect(resolveComposerEnter({ key: 'Enter' }, { busy: true, shellRunning: false })).toBe('queue');
+    expect(resolveComposerEnter({ key: 'Enter', ctrlKey: true }, { busy: true, shellRunning: false })).toBe('steer');
+    expect(resolveComposerEnter({ key: 'Enter', metaKey: true }, { busy: true, shellRunning: false })).toBe('steer');
+    expect(resolveComposerEnter({ key: 'Enter', shiftKey: true }, { busy: true, shellRunning: false })).toBe('newline');
+    expect(resolveComposerEnter({ key: 'Enter', altKey: true }, { busy: true, shellRunning: false })).toBe('newline');
+
+    expect(resolveComposerEnter({ key: 'Enter' }, { busy: true, shellRunning: true })).toBe('send');
+    expect(resolveComposerEnter({ key: 'Enter', ctrlKey: true }, { busy: true, shellRunning: true })).toBe('send');
+    expect(resolveComposerEnter({ key: 'a' }, { busy: true, shellRunning: false })).toBe('none');
+
+    expect(composerPlaceholderFor(false, false, true)).toBe(DEFAULT_COMPOSER_PLACEHOLDER);
+    expect(composerPlaceholderFor(true, false, true)).toBe('Running… (Enter: queue · ⌘/Ctrl+Enter: steer)');
+    expect(composerPlaceholderFor(true, false, false)).toBe('Running… (Enter: queue · Ctrl+Enter: steer)');
+    expect(composerPlaceholderFor(true, true, true)).toBe(DEFAULT_COMPOSER_PLACEHOLDER);
   });
 
   it('renders both protocol string lines and structured diff lines without undefined', () => {

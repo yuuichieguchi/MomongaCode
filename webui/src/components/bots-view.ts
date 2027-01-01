@@ -8,6 +8,7 @@ import {
   latestInboxOf,
   latestRunOf,
 } from '../bot-thread.ts';
+import { createImeGuard } from '../format.ts';
 import { escapeHtml } from '../markdown.ts';
 import type { BotInboxItem, BotRecord, BotRoutineRecord, BotRunRecord, BotStatusSnapshot } from '../types.ts';
 
@@ -744,6 +745,7 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
     const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-select-bot]');
     if (!btn) return;
     selectedBotId = btn.dataset['selectBot']!;
+    botImeGuard.reset();
     leftDrawerOpen = false;
     confirmDeleteRoutineId = undefined;
     renderAll(true);
@@ -811,16 +813,48 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
     }
   });
 
+  const botImeGuard = createImeGuard();
+
+  centerEl.addEventListener('compositionstart', (ev) => {
+    if ((ev.target as HTMLElement | null)?.id === 'mbot-message-input') botImeGuard.onCompositionStart();
+  });
+
+  centerEl.addEventListener('compositionend', (ev) => {
+    if ((ev.target as HTMLElement | null)?.id === 'mbot-message-input') botImeGuard.onCompositionEnd();
+  });
+
+  centerEl.addEventListener('focusout', (ev) => {
+    if ((ev.target as HTMLElement | null)?.id === 'mbot-message-input') botImeGuard.onBlur();
+  });
+
+  centerEl.addEventListener('keydown', (ev) => {
+    if ((ev.target as HTMLElement | null)?.id !== 'mbot-message-input') return;
+    const ime = botImeGuard.handleKeydown(ev);
+    if (ime.ignore) {
+      if (ime.preventDefault) ev.preventDefault();
+      return;
+    }
+  });
+
   centerEl.addEventListener('submit', (ev) => {
     const form = ev.target as HTMLFormElement;
     if (form.id !== 'mbot-message-form') return;
     ev.preventDefault();
+    if (botImeGuard.isComposing()) return;
     const activeBot = ensureSelectedBot();
     if (!activeBot) return;
     const input = form.querySelector<HTMLInputElement>('#mbot-message-input');
     const prompt = input?.value.trim() ?? '';
     if (prompt === '') return;
-    if (input) input.value = '';
+    if (input) {
+      const wasFocused = document.activeElement === input;
+      botImeGuard.reset();
+      input.value = '';
+      if (wasFocused) {
+        input.blur();
+        input.focus();
+      }
+    }
     pendingOptimisticPrompt = { botId: activeBot.id, text: prompt };
     renderAll(true);
     void api

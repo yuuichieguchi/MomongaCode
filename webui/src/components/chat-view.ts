@@ -1,8 +1,11 @@
 import { api } from '../api.ts';
 import {
+  DEFAULT_COMPOSER_PLACEHOLDER,
   TAIL_WAG_FRAMES,
   TAIL_WAG_INTERVAL_MS,
+  composerPlaceholderFor,
   computeSuggestionGhost,
+  createImeGuard,
   filterSlashCompletions,
   formatElapsedSeconds,
   formatStatusMetrics,
@@ -10,6 +13,7 @@ import {
   formatTokensCompact,
   isImeComposingKey,
   renderMomongaFigureHtml,
+  resolveComposerEnter,
   resolveWaitingIndicator,
   shouldToolStartExpanded,
 } from '../format.ts';
@@ -284,7 +288,12 @@ export type ChatController = {
 const PLUS_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>`;
 const SEND_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5V3.5M4 7l4-4 4 4"/></svg>`;
 const STOP_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="3.5" width="9" height="9" rx="1.8"/></svg>`;
-const DEFAULT_PLACEHOLDER = 'Ask MomongaCode, /command, @file, or !shell...';
+const DEFAULT_PLACEHOLDER = DEFAULT_COMPOSER_PLACEHOLDER;
+const isApplePlatform = (): boolean =>
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad|iPod/i.test(
+    (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent ?? '',
+  );
 const browserNow = (): number => new Date().getTime();
 
 export const mountChatView = (container: HTMLElement, onToast: (text: string) => void): ChatController => {
@@ -319,10 +328,6 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
               <div class="composer-ghost hidden" id="composer-ghost" aria-hidden="true"></div>
               <textarea id="composer-input" class="composer-input" rows="1" placeholder="${DEFAULT_PLACEHOLDER}"></textarea>
             </div>
-            <select class="pill-select composer-delivery-select hidden" id="delivery-select" title="Message delivery while busy">
-              <option value="steer">Steer</option>
-              <option value="queue">Queue</option>
-            </select>
             <button type="button" class="icon-btn stop-run-btn hidden" id="stop-run-btn" title="Stop run" aria-label="Stop run">${STOP_ICON_SVG}</button>
             <button type="button" class="icon-btn send-btn" id="send-btn" title="Send message" aria-label="Send message">${SEND_ICON_SVG}</button>
           </div>
@@ -347,7 +352,6 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   const plusMenu = container.querySelector('#composer-plus-menu') as HTMLElement;
   const ghostEl = container.querySelector('#composer-ghost') as HTMLElement;
   const textarea = container.querySelector('#composer-input') as HTMLTextAreaElement;
-  const deliverySelect = container.querySelector('#delivery-select') as HTMLSelectElement;
   const stopBtn = container.querySelector('#stop-run-btn') as HTMLButtonElement;
   const sendBtn = container.querySelector('#send-btn') as HTMLButtonElement;
 
@@ -374,9 +378,8 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   const toolOffsets = new Map<string, number>();
   const copyResetTimers = new Map<HTMLButtonElement, number>();
   let focusOtherOnRender = false;
-  let otherImeComposing = false;
-  let otherImeJustEnded = false;
-  let otherImeJustEndedTimer: number | undefined;
+  const imeGuard = createImeGuard();
+  const otherImeGuard = createImeGuard();
 
   void api
     .history()
@@ -708,10 +711,6 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     return false;
   };
 
-  let imeComposing = false;
-  let imeJustEnded = false;
-  let imeJustEndedTimer: number | undefined;
-
   const stopWaitingTicker = (): void => {
     if (waitingTimer !== undefined) {
       window.clearInterval(waitingTimer);
@@ -723,7 +722,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     if (!currentSnapshot || currentSnapshot.busy || currentSnapshot.shellRunning) return undefined;
     if (currentSnapshot.mode === 'plan' || currentSnapshot.shownAgent !== undefined) return undefined;
     if (!currentSnapshot.suggestion || dismissedSuggestion === currentSnapshot.suggestion) return undefined;
-    if (autocompleteItems.length > 0 || imeComposing) return undefined;
+    if (autocompleteItems.length > 0 || imeGuard.isComposing()) return undefined;
     const selStart = textarea.selectionStart ?? textarea.value.length;
     const selEnd = textarea.selectionEnd ?? textarea.value.length;
     if (selStart !== selEnd || textarea.value.includes('\n')) return undefined;
@@ -740,7 +739,11 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     } else {
       ghostEl.classList.add('hidden');
       ghostEl.innerHTML = '';
-      textarea.placeholder = DEFAULT_PLACEHOLDER;
+      textarea.placeholder = composerPlaceholderFor(
+        currentSnapshot?.busy === true,
+        currentSnapshot?.shellRunning === true,
+        isApplePlatform(),
+      );
     }
 
     if (currentSnapshot === undefined) {
@@ -841,7 +844,18 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     renderPopover();
   };
 
-  const submit = async (): Promise<void> => {
+  const clearComposerInput = (): void => {
+    const wasFocused = document.activeElement === textarea;
+    imeGuard.reset();
+    textarea.value = '';
+    textarea.style.height = 'auto';
+    if (wasFocused) {
+      textarea.blur();
+      textarea.focus();
+    }
+  };
+
+  const submit = async (explicitDelivery?: 'steer' | 'queue'): Promise<void> => {
     closePlusMenu();
     const raw = textarea.value;
     const trimmed = raw.trim();
@@ -855,8 +869,7 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     savedDraft = '';
     const images = pendingImages.map(({ mediaType, data }) => ({ mediaType, data }));
     dismissedSuggestion = currentSnapshot?.suggestion ?? null;
-    textarea.value = '';
-    textarea.style.height = 'auto';
+    clearComposerInput();
     pendingImages = [];
     renderAttachments();
     syncGhostAndStatus();
@@ -869,7 +882,8 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       } else if (trimmed.startsWith('!') && trimmed.length > 1) {
         await api.runShell(trimmed.slice(1).trim(), true);
       } else {
-        const delivery = currentSnapshot?.busy === true ? (deliverySelect.value === 'queue' ? 'queue' : 'steer') : undefined;
+        const delivery =
+          currentSnapshot?.busy === true && !currentSnapshot.shellRunning ? (explicitDelivery ?? 'queue') : undefined;
         await api.prompt(raw, images.length > 0 ? images : undefined, delivery);
       }
     } catch (error) {
@@ -890,24 +904,17 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
     void api.withdrawInbox(id).then(update).catch((err) => onToast(err instanceof Error ? err.message : String(err)));
   });
 
+  textarea.addEventListener('blur', () => {
+    imeGuard.onBlur();
+  });
+
   textarea.addEventListener('compositionstart', () => {
-    imeComposing = true;
-    imeJustEnded = false;
-    if (imeJustEndedTimer !== undefined) {
-      window.clearTimeout(imeJustEndedTimer);
-      imeJustEndedTimer = undefined;
-    }
+    imeGuard.onCompositionStart();
     syncGhostAndStatus();
   });
 
   textarea.addEventListener('compositionend', () => {
-    imeComposing = false;
-    imeJustEnded = true;
-    if (imeJustEndedTimer !== undefined) window.clearTimeout(imeJustEndedTimer);
-    imeJustEndedTimer = window.setTimeout(() => {
-      imeJustEnded = false;
-      imeJustEndedTimer = undefined;
-    }, 0);
+    imeGuard.onCompositionEnd();
     syncGhostAndStatus();
   });
 
@@ -925,7 +932,11 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
   });
 
   textarea.addEventListener('keydown', (ev) => {
-    if (isImeComposingKey(ev, imeComposing, imeJustEnded)) return;
+    const ime = imeGuard.handleKeydown(ev);
+    if (ime.ignore) {
+      if (ime.preventDefault) ev.preventDefault();
+      return;
+    }
     if (autocompleteItems.length > 0) {
       if (ev.key === 'ArrowDown') {
         ev.preventDefault();
@@ -1019,14 +1030,18 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       }
       return;
     }
-    if (ev.key === 'Enter' && !ev.shiftKey) {
+    const enterAction = resolveComposerEnter(ev, {
+      busy: currentSnapshot?.busy === true,
+      shellRunning: currentSnapshot?.shellRunning === true,
+    });
+    if (enterAction === 'send' || enterAction === 'queue' || enterAction === 'steer') {
       ev.preventDefault();
-      void submit();
+      void submit(enterAction === 'steer' ? 'steer' : enterAction === 'queue' ? 'queue' : undefined);
     }
   });
 
   const onDocKeydown = (ev: KeyboardEvent): void => {
-    if (destroyed || isImeComposingKey(ev, imeComposing, imeJustEnded)) return;
+    if (destroyed || imeGuard.isComposing() || isImeComposingKey(ev)) return;
     if (handleQuestionKey(ev)) return;
     if (ev.key !== 'Escape') return;
     if (!currentSnapshot?.busy && !currentSnapshot?.shellRunning) return;
@@ -1302,22 +1317,15 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
           otherInput.focus();
           otherInput.setSelectionRange(preservedOtherCursor.start, preservedOtherCursor.end);
         }
+        otherImeGuard.reset();
+        otherInput.addEventListener('blur', () => {
+          otherImeGuard.onBlur();
+        });
         otherInput.addEventListener('compositionstart', () => {
-          otherImeComposing = true;
-          otherImeJustEnded = false;
-          if (otherImeJustEndedTimer !== undefined) {
-            window.clearTimeout(otherImeJustEndedTimer);
-            otherImeJustEndedTimer = undefined;
-          }
+          otherImeGuard.onCompositionStart();
         });
         otherInput.addEventListener('compositionend', () => {
-          otherImeComposing = false;
-          otherImeJustEnded = true;
-          if (otherImeJustEndedTimer !== undefined) window.clearTimeout(otherImeJustEndedTimer);
-          otherImeJustEndedTimer = window.setTimeout(() => {
-            otherImeJustEnded = false;
-            otherImeJustEndedTimer = undefined;
-          }, 0);
+          otherImeGuard.onCompositionEnd();
         });
         otherInput.addEventListener('input', () => {
           ui.otherText[q.key] = otherInput.value;
@@ -1325,8 +1333,12 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
           if (nextBtn !== null) nextBtn.disabled = !questionHasAnswer(ui, q) || ui.submitting === true;
         });
         otherInput.addEventListener('keydown', (ev) => {
-          if (isImeComposingKey(ev, otherImeComposing, otherImeJustEnded)) return;
-          if (ev.key === 'Enter' && !ev.shiftKey) {
+          const ime = otherImeGuard.handleKeydown(ev);
+          if (ime.ignore) {
+            if (ime.preventDefault) ev.preventDefault();
+            return;
+          }
+          if (ev.key === 'Enter' && !ev.shiftKey && !ev.altKey) {
             ev.preventDefault();
             ev.stopPropagation();
             if (questionHasAnswer(ui, q)) advanceOrSubmitQuestion();
@@ -1422,7 +1434,6 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
 
     syncGhostAndStatus();
 
-    deliverySelect.classList.toggle('hidden', !snapshot.busy || snapshot.shellRunning);
     stopBtn.classList.toggle('hidden', !snapshot.busy && !snapshot.shellRunning);
     sendBtn.classList.toggle('hidden', snapshot.busy || snapshot.shellRunning);
     if (wasAtBottom) scrollEl.scrollTop = scrollEl.scrollHeight;
@@ -1444,14 +1455,6 @@ export const mountChatView = (container: HTMLElement, onToast: (text: string) =>
       stopWaitingTicker();
       for (const timer of copyResetTimers.values()) window.clearTimeout(timer);
       copyResetTimers.clear();
-      if (imeJustEndedTimer !== undefined) {
-        window.clearTimeout(imeJustEndedTimer);
-        imeJustEndedTimer = undefined;
-      }
-      if (otherImeJustEndedTimer !== undefined) {
-        window.clearTimeout(otherImeJustEndedTimer);
-        otherImeJustEndedTimer = undefined;
-      }
       scrollEl.removeEventListener('scroll', syncScrollBottomBtn);
       document.removeEventListener('pointerdown', onDocPointerDown);
       document.removeEventListener('keydown', onDocKeydown);

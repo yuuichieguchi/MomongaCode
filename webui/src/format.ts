@@ -7,6 +7,107 @@ export type ImeKeyEventLike = {
   readonly keyCode?: number;
 };
 
+export const IME_POST_COMPOSITION_GUARD_MS = 50;
+
+export type ImeKeydownDecision = {
+  readonly ignore: boolean;
+  readonly preventDefault: boolean;
+};
+
+export type ImeGuard = {
+  onCompositionStart(): void;
+  onCompositionEnd(): void;
+  onBlur(): void;
+  reset(): void;
+  isComposing(): boolean;
+  handleKeydown(ev: ImeKeyEventLike): ImeKeydownDecision;
+};
+
+/**
+ * Stateful IME composition guard matching Phollama's WKWebView/Safari/Chrome handling:
+ * blocks confirmation Enter during composition, keyCode 229, and the post-compositionend
+ * window unless an Enter already occurred inside the composition (Chrome).
+ */
+export const createImeGuard = (
+  now: () => number = () => (typeof performance !== 'undefined' ? performance.now() : new Date().getTime()),
+): ImeGuard => {
+  let imeComposing = false;
+  let imeEnterDuringComp = false;
+  let pendingPostCompEnter = false;
+  let lastCompEnd = 0;
+
+  const reset = (): void => {
+    imeComposing = false;
+    imeEnterDuringComp = false;
+    pendingPostCompEnter = false;
+  };
+
+  return {
+    onCompositionStart: () => {
+      imeComposing = true;
+      imeEnterDuringComp = false;
+      pendingPostCompEnter = false;
+    },
+    onCompositionEnd: () => {
+      imeComposing = false;
+      pendingPostCompEnter = !imeEnterDuringComp;
+      imeEnterDuringComp = false;
+      lastCompEnd = now();
+    },
+    onBlur: reset,
+    reset,
+    isComposing: () => imeComposing,
+    handleKeydown: (ev) => {
+      if (!ev.isComposing && ev.keyCode !== 229 && imeComposing) {
+        imeComposing = false;
+      }
+      if (ev.key !== 'Enter') {
+        if (!ev.isComposing && !imeComposing) pendingPostCompEnter = false;
+        if (ev.isComposing === true || imeComposing || ev.key === 'Process' || ev.keyCode === 229) {
+          return { ignore: true, preventDefault: false };
+        }
+        return { ignore: false, preventDefault: false };
+      }
+      if (ev.isComposing === true || imeComposing) {
+        imeEnterDuringComp = true;
+        return { ignore: true, preventDefault: false };
+      }
+      if (ev.keyCode === 229 || (pendingPostCompEnter && now() - lastCompEnd < IME_POST_COMPOSITION_GUARD_MS)) {
+        pendingPostCompEnter = false;
+        return { ignore: true, preventDefault: true };
+      }
+      pendingPostCompEnter = false;
+      return { ignore: false, preventDefault: false };
+    },
+  };
+};
+
+export type ComposerEnterAction = 'none' | 'newline' | 'send' | 'queue' | 'steer';
+
+/** Resolve Enter key action in the chat composer (Phollama-style: Enter=queue, Ctrl/Cmd+Enter=steer while busy). */
+export const resolveComposerEnter = (
+  ev: { readonly key?: string; readonly shiftKey?: boolean; readonly altKey?: boolean; readonly ctrlKey?: boolean; readonly metaKey?: boolean },
+  state: { readonly busy: boolean; readonly shellRunning: boolean },
+): ComposerEnterAction => {
+  if (ev.key !== 'Enter') return 'none';
+  if (ev.shiftKey === true || ev.altKey === true) return 'newline';
+  if (ev.ctrlKey === true || ev.metaKey === true) {
+    return state.busy && !state.shellRunning ? 'steer' : 'send';
+  }
+  return state.busy && !state.shellRunning ? 'queue' : 'send';
+};
+
+export const DEFAULT_COMPOSER_PLACEHOLDER = 'Ask MomongaCode, /command, @file, or !shell...';
+
+export const composerPlaceholderFor = (busy: boolean, shellRunning: boolean, isApplePlatform: boolean): string => {
+  if (busy && !shellRunning) {
+    return isApplePlatform
+      ? 'Running… (Enter: queue · ⌘/Ctrl+Enter: steer)'
+      : 'Running… (Enter: queue · Ctrl+Enter: steer)';
+  }
+  return DEFAULT_COMPOSER_PLACEHOLDER;
+};
+
 /** Detect whether a KeyboardEvent is part of active or just-confirmed IME composition. */
 export const isImeComposingKey = (
   ev: ImeKeyEventLike,
