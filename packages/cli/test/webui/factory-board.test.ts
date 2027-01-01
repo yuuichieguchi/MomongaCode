@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  andonStatusOf,
   columnTitlesForLane,
   filterFactoryItems,
   isEligibleForBatchApprove,
   renderFactoryBoardHtml,
   renderFactoryDrawerHtml,
+  renderFactoryFloorSvg,
   renderTrendSvg,
 } from '../../../../webui/src/factory-board.ts';
 import type { FactoryItem, FactoryStatusSnapshot } from '../../../../webui/src/types.ts';
@@ -32,9 +34,9 @@ const makeItem = (overrides: Partial<FactoryItem>): FactoryItem => ({
   ...overrides,
 });
 
-const makeSnapshot = (items: FactoryItem[]): FactoryStatusSnapshot => ({
-  config: { autoDispatch: true, maxConcurrent: 3, paused: false, scheduleEnabled: true },
-  pausedEffective: false,
+const makeSnapshot = (items: FactoryItem[], pausedEffective = false): FactoryStatusSnapshot => ({
+  config: { autoDispatch: true, maxConcurrent: 3, paused: pausedEffective, scheduleEnabled: true },
+  pausedEffective,
   kpis: {
     repeatsPerHour: 12,
     rulesLiveToday: 2,
@@ -75,20 +77,31 @@ const makeSnapshot = (items: FactoryItem[]): FactoryStatusSnapshot => ({
   updatedAt: '2026-12-31T09:10:00.000Z',
 });
 
-describe('factory-board pure renderer', () => {
-  it('computes lane titles and filters items accurately', () => {
+describe('factory-board real-factory renderer (Option A)', () => {
+  it('computes factory station titles, Andon states, and filters items accurately', () => {
     expect(columnTitlesForLane('improve')).toEqual({
-      intake: 'Mistakes',
-      working: 'Writing the rule',
-      review: 'Your yes',
-      live: 'Rules live',
+      intake: 'Defect Intake',
+      working: 'Rule Forge',
+      review: 'QA Gate',
+      live: 'Live Rules',
     });
     expect(columnTitlesForLane('build')).toEqual({
-      intake: 'Backlog',
-      working: 'Building & Verifying',
-      review: 'Your yes',
-      live: 'Shipped',
+      intake: 'Work Orders',
+      working: 'Worktree Bay',
+      review: 'QA Gate',
+      live: 'Merged',
     });
+    expect(columnTitlesForLane('all')).toEqual({
+      intake: 'Intake Bay',
+      working: 'Assembly Line',
+      review: 'QA Gate',
+      live: 'Dispatch',
+    });
+
+    expect(andonStatusOf(makeSnapshot([], true))).toEqual({ kind: 'halted', label: 'LINE HALTED' });
+    expect(andonStatusOf(makeSnapshot([makeItem({ stage: 'review' })]))).toEqual({ kind: 'hold', label: 'QA HOLD · 1' });
+    expect(andonStatusOf(makeSnapshot([makeItem({ stage: 'working' })]))).toEqual({ kind: 'running', label: 'LINE RUNNING' });
+    expect(andonStatusOf(makeSnapshot([]))).toEqual({ kind: 'standby', label: 'STANDBY' });
 
     const items = [
       makeItem({ id: 'a', lane: 'improve', assignedBotId: 'b1' }),
@@ -98,48 +111,94 @@ describe('factory-board pure renderer', () => {
     expect(filterFactoryItems(items, 'all', 'b2').map((i) => i.id)).toEqual(['b']);
   });
 
-  it('renders KPIs, Team SVG progress rings, Trend SVG, Approve N excluding conflicts, and escapes HTML', () => {
+  it('renders live conveyor SVG, operator bays, barrier arm state, hazard stripe when halted, and QC proof stamps', () => {
     const items = [
       makeItem({ id: 'i1', number: 101, stage: 'intake', title: '<script>alert(1)</script>' }),
       makeItem({ id: 'w1', number: 102, stage: 'working', subStage: 'writing', progressPct: 70, assignedBotId: 'b1', assignedBotName: 'Scheduler' }),
-      makeItem({ id: 'r1', number: 103, stage: 'review', subStage: 'ready_for_approval', verificationPassed: true, hasConflict: false }),
+      makeItem({
+        id: 'r1',
+        number: 103,
+        lane: 'build',
+        stage: 'review',
+        subStage: 'ready_for_approval',
+        branch: 'momonga/factory-103',
+        verificationPassed: true,
+        hasConflict: false,
+        verificationChecks: [
+          { kind: 'oracle', passed: true, summary: 'Oracle ok' },
+          { kind: 'merge_dry_run', passed: true, summary: 'Merge clean' },
+        ],
+      }),
       makeItem({ id: 'r2', number: 104, stage: 'review', subStage: 'ready_for_approval', verificationPassed: true, hasConflict: true, conflictReason: 'Overlap' }),
       makeItem({ id: 'r3', number: 105, stage: 'review', subStage: 'ready_for_approval', verificationPassed: false, hasConflict: false }),
       makeItem({ id: 'l1', number: 106, stage: 'live', subStage: 'deployed', liveAt: '2026-12-31T09:05:00.000Z', repeatsAfterLive: 0 }),
     ];
+
     const html = renderFactoryBoardHtml(makeSnapshot(items), {
       laneFilter: 'all',
       botFilterId: undefined,
       selectedItemId: 'r1',
-      clockText: '09:10',
-      isDaytime: true,
+      floorCollapsed: false,
     });
 
     expect(html).toContain('MomongaFactory');
-    expect(html).toContain('Repeats/hour');
-    expect(html).toContain('12');
-    expect(html).toContain('Approve 1');
-    expect(html).not.toContain('Approve 3');
-    expect(html).toContain('mf-ring-svg');
-    expect(html).toContain('#102');
-    expect(html).toContain('0 repeats');
+    expect(html).toContain('DEFECTS/H');
+    expect(html).toContain('mf-floor-svg');
+    expect(html).toContain('mf-barrier-arm closed');
+    expect(html).toContain('mf-belt-moving');
+    expect(html).toContain('mf-gantry-arm active');
+    expect(html).toContain('Release 1');
+    expect(html).not.toContain('Release 3');
+    expect(html).toContain('✓ ORACLE');
+    expect(html).toContain('✓ MERGE-TREE');
+    expect(html).toContain('momonga/factory-103');
+    expect(html).toContain('0 DEFECTS');
+    expect(html).toContain('QA HOLD · 3');
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+
+    const collapsed = renderFactoryBoardHtml(makeSnapshot(items), {
+      laneFilter: 'all',
+      botFilterId: undefined,
+      selectedItemId: undefined,
+      floorCollapsed: true,
+    });
+    expect(collapsed).not.toContain('mf-floor-svg');
+    expect(collapsed).toContain('Show Floor');
+
+    const openGateSvg = renderFactoryFloorSvg(
+      makeSnapshot([], false),
+      { laneFilter: 'all', botFilterId: undefined, selectedItemId: undefined, floorCollapsed: false },
+      { intake: [], working: [], review: [], live: [] },
+    );
+    expect(openGateSvg).toContain('mf-barrier-arm open');
+    expect(openGateSvg).toContain('QA GATE: OPEN');
+
+    const haltedSvg = renderFactoryFloorSvg(
+      makeSnapshot(items, true),
+      { laneFilter: 'all', botFilterId: undefined, selectedItemId: undefined, floorCollapsed: false },
+      { intake: [items[0]!], working: [items[1]!], review: [items[2]!], live: [items[5]!] },
+    );
+    expect(haltedSvg).toContain('url(#mf-hazard-stripe)');
+    expect(haltedSvg).toContain('LINE HALTED');
+    expect(haltedSvg).not.toContain('mf-belt-moving');
 
     const trendSvg = renderTrendSvg(makeSnapshot([]).trend);
     expect(trendSvg).toContain('<polyline');
     expect(trendSvg).toContain('<rect');
   });
 
-  it('shows Dispatch now ONLY for intake items in the detail drawer', () => {
+  it('shows Feed to Line ONLY for intake items in the detail drawer', () => {
     const team = makeSnapshot([]).team;
     const intakeDrawer = renderFactoryDrawerHtml(makeItem({ stage: 'intake' }), team);
     const workingDrawer = renderFactoryDrawerHtml(makeItem({ stage: 'working', subStage: 'writing' }), team);
     const reviewDrawer = renderFactoryDrawerHtml(makeItem({ stage: 'review', verificationPassed: false }), team);
 
     expect(intakeDrawer).toContain('id="mf-dispatch-btn"');
+    expect(intakeDrawer).toContain('Feed to Line');
     expect(workingDrawer).not.toContain('id="mf-dispatch-btn"');
     expect(reviewDrawer).toContain('id="mf-approve-btn"');
+    expect(reviewDrawer).toContain('Release');
     expect(reviewDrawer).toContain('disabled');
   });
 });

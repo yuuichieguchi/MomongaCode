@@ -1,11 +1,11 @@
 {
-  "subtitle": "MomongaFactory — self-improving bot team & dual-lane software factory with isolated worktrees and human approval gates.",
+  "subtitle": "MomongaFactory — live software factory floor with isolated worktrees, QC gates, and self-improving rules.",
   "installCommand": "curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash",
   "websiteUrl": "https://momongacode.com",
   "highlights": [
-    "Self-Improving Rules Loop",
-    "Isolated Build Worktrees",
-    "One-Click Approve N Gate"
+    "Live Conveyor & Assembly Bays",
+    "QC Stamps & QA Barrier Gate",
+    "One-Click Release N"
   ],
   "project": {
     "gitCommit": true,
@@ -19,10 +19,10 @@
   },
   "scenes": [
     {
-      "id": "improve-and-review",
+      "id": "intake-and-qa-gate",
       "surface": "webui-desktop",
-      "badge": "1/3 · Improve Lane & Rule Review",
-      "caption": "1/3  Log a recurring mistake — your bot drafts a standing rule, runs replay verification, and opens it for review.",
+      "badge": "1/3 · Intake, Rule Forge & QA Gate",
+      "caption": "1/3  Log a defect — it rides the conveyor through your Assembly Bay, gets stamped at the QA Gate, and awaits inspection.",
       "steps": [
         { "do": "hold", "ms": 100 },
         { "do": "clickWeb", "selector": "#mode-bot-btn", "zoom": 1.0 },
@@ -40,7 +40,7 @@
         { "do": "typeWeb", "selector": "#mf-f-title", "text": "Skipped edge-case test check", "submit": false, "zoom": 1.0 },
         { "do": "typeWeb", "selector": "#mf-f-desc", "text": "Bot reported green without checking empty-input edge cases.", "submit": false, "zoom": 1.0 },
         { "do": "clickWeb", "selector": "#mf-create-form button[type=\"submit\"]", "zoom": 1.0 },
-        { "do": "waitWeb", "text": "Test passed", "maxMs": 10000 },
+        { "do": "waitWeb", "text": "QA PASSED", "maxMs": 10000 },
         { "do": "hold", "ms": 900 },
         { "do": "clickWeb", "selector": ".mf-card-review", "zoom": 1.0 },
         { "do": "waitWeb", "text": "target: factory/tests", "maxMs": 10000 },
@@ -49,24 +49,24 @@
       ]
     },
     {
-      "id": "approve-live-rule",
+      "id": "release-qa-gate",
       "surface": "webui-desktop",
-      "badge": "2/3 · One-Click Approve N Gate",
-      "caption": "2/3  Approve N activates verified rules live while skipping conflicts or failures automatically.",
+      "badge": "2/3 · One-Click Release N",
+      "caption": "2/3  Release lifts the QA barrier gate and dispatches verified rules live while holding conflicts automatically.",
       "steps": [
         { "do": "clickWeb", "selector": "#mf-approve-all-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mf-batch-confirm", "maxMs": 10000 },
         { "do": "hold", "ms": 900 },
         { "do": "clickWeb", "selector": "#mf-batch-confirm", "zoom": 1.0 },
-        { "do": "waitWeb", "text": "0 repeats", "maxMs": 10000 },
+        { "do": "waitWeb", "text": "0 DEFECTS", "maxMs": 10000 },
         { "do": "hold", "ms": 1300 }
       ]
     },
     {
-      "id": "build-lane-factorymanage",
+      "id": "build-worktree-factorymanage",
       "surface": "webui-desktop",
-      "badge": "3/3 · Build Lane with FactoryManage",
-      "caption": "3/3  Queue Build tasks from chat with FactoryManage — verified in isolated worktrees before human approval.",
+      "badge": "3/3 · Work Orders via FactoryManage",
+      "caption": "3/3  Queue Work Orders from chat with FactoryManage — verified with Oracle and merge-tree stamps before merge.",
       "steps": [
         { "do": "clickWeb", "selector": "#mode-code-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#composer-input", "maxMs": 10000 },
@@ -76,12 +76,12 @@
         { "do": "clickWeb", "selector": "#mode-factory-btn", "zoom": 1.0 },
         { "do": "waitWeb", "text": "Add empty-input handler test", "maxMs": 10000 },
         { "do": "waitWeb", "selector": ".mf-card-review", "maxMs": 10000 },
-        { "do": "waitWeb", "text": "Test passed", "maxMs": 10000 },
+        { "do": "waitWeb", "text": "QA PASSED", "maxMs": 10000 },
         { "do": "hold", "ms": 1000 },
         { "do": "clickWeb", "selector": "#mf-approve-all-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mf-batch-confirm", "maxMs": 10000 },
         { "do": "clickWeb", "selector": "#mf-batch-confirm", "zoom": 1.0 },
-        { "do": "waitWeb", "text": "Shipped", "maxMs": 10000 },
+        { "do": "waitWeb", "text": "MERGED", "maxMs": 10000 },
         { "do": "hold", "ms": 1500 }
       ]
     }

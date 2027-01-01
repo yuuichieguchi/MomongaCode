@@ -45,26 +45,16 @@ const CATEGORIES: readonly FactoryCategory[] = [
   'other',
 ];
 
-const currentClock = (): { clockText: string; isDaytime: boolean } => {
-  const now = new Date();
-  const h = now.getHours();
-  const m = now.getMinutes();
-  return {
-    clockText: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`,
-    isDaytime: h >= 6 && h < 18,
-  };
-};
-
 export const mountFactoryView = (container: HTMLElement, options: MountFactoryOptions): FactoryController => {
   let destroyed = false;
   let snapshot: FactoryStatusSnapshot | undefined;
   let laneFilter: FactoryLaneFilter = 'all';
   let botFilterId: string | undefined;
   let selectedItemId: string | undefined;
+  let floorCollapsed = false;
   let refreshTimer: number | undefined;
-  let clockTimer: number | undefined;
 
-  container.innerHTML = `<div class="mf-root"><div class="mf-loading">Loading MomongaFactory…</div></div>`;
+  container.innerHTML = `<div class="mf-root"><div class="mf-loading mono">Booting MomongaFactory floor…</div></div>`;
   const rootEl = container.querySelector('.mf-root') as HTMLElement;
   const modalLayer = document.createElement('div');
   modalLayer.className = 'mf-modal-layer';
@@ -166,7 +156,7 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
   const openCreateModal = (initialLane: FactoryLane): void => {
     const team = snapshot?.team ?? [];
     const botOptions = [
-      '<option value="">Auto-assign</option>',
+      '<option value="">Auto-assign bay</option>',
       ...team.map((s) => `<option value="${escapeHtml(s.botId)}">${escapeHtml(s.botName)}</option>`),
     ].join('');
     const catOptions = CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('');
@@ -175,15 +165,15 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
       <div class="modal-backdrop" id="mf-create-backdrop">
         <div class="modal-card" role="dialog" aria-modal="true" style="max-width:500px;">
           <div class="modal-header">
-            <h3>${isBuild ? 'Add Build Task' : 'Log Mistake (Improve Lane)'}</h3>
+            <h3>${isBuild ? 'Add Work Order (Build Lane)' : 'Log Defect (Improve Lane)'}</h3>
             <button type="button" class="btn btn-sm" id="mf-create-close">Close</button>
           </div>
           <form id="mf-create-form" class="modal-body mf-form">
             <label class="mf-field">
-              <span>Lane</span>
+              <span>Production Lane</span>
               <select id="mf-f-lane" class="input-field">
-                <option value="improve"${!isBuild ? ' selected' : ''}>Improve (self-improving rule)</option>
-                <option value="build"${isBuild ? ' selected' : ''}>Build (isolated worktree code task)</option>
+                <option value="improve"${!isBuild ? ' selected' : ''}>Improve (Rule Forge standing rule)</option>
+                <option value="build"${isBuild ? ' selected' : ''}>Build (isolated worktree change)</option>
               </select>
             </label>
             <label class="mf-field">
@@ -191,8 +181,8 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
               <input id="mf-f-title" class="input-field" type="text" required placeholder="${isBuild ? 'e.g. Split oversized PR diff helper' : 'e.g. Wrong time zone in weekly digest'}" autocomplete="off" />
             </label>
             <label class="mf-field">
-              <span>Description</span>
-              <textarea id="mf-f-desc" class="input-field mf-textarea" rows="3" placeholder="What happened or what should be built…"></textarea>
+              <span>Specification / Evidence</span>
+              <textarea id="mf-f-desc" class="input-field mf-textarea" rows="3" placeholder="What happened or what should be fabricated…"></textarea>
             </label>
             <div class="mf-form-row">
               <label class="mf-field">
@@ -200,7 +190,7 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
                 <select id="mf-f-cat" class="input-field">${catOptions}</select>
               </label>
               <label class="mf-field">
-                <span>Assign bot</span>
+                <span>Operator Bay</span>
                 <select id="mf-f-bot" class="input-field">${botOptions}</select>
               </label>
             </div>
@@ -210,7 +200,7 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
             </label>
             <div class="action-row" style="justify-content:flex-end;">
               <button type="button" class="btn" id="mf-create-cancel">Cancel</button>
-              <button type="submit" class="btn btn-primary">${isBuild ? 'Add Task' : 'Log Mistake'}</button>
+              <button type="submit" class="btn btn-primary">${isBuild ? 'Queue Work Order' : 'Log Defect'}</button>
             </div>
           </form>
         </div>
@@ -262,23 +252,23 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
       <div class="modal-backdrop" id="mf-batch-backdrop">
         <div class="modal-card" role="dialog" aria-modal="true" style="max-width:520px;">
           <div class="modal-header">
-            <h3>Approve ${eligible.length} verified item${eligible.length === 1 ? '' : 's'}</h3>
+            <h3>Release ${eligible.length} verified ticket${eligible.length === 1 ? '' : 's'}</h3>
             <button type="button" class="btn btn-sm" id="mf-batch-close">Close</button>
           </div>
           <div class="modal-body mf-form">
             <div class="mf-batch-group">
-              <div class="mf-batch-label">Will activate / merge (${eligible.length}):</div>
+              <div class="mf-batch-label">Will deploy / merge (${eligible.length}):</div>
               <ul class="mf-batch-list">
-                ${eligible.map((it) => `<li><span class="mono">#${it.number}</span> <strong>${escapeHtml(it.title)}</strong> <span class="mf-lane-tag mf-lane-${it.lane}">${it.lane === 'improve' ? 'Rule' : 'Merge'}</span></li>`).join('')}
+                ${eligible.map((it) => `<li><span class="mono">#${it.number}</span> <strong>${escapeHtml(it.title)}</strong> <span class="mf-lane-tag mf-lane-${it.lane}">${it.lane === 'improve' ? 'RULE' : 'MERGE'}</span></li>`).join('')}
               </ul>
             </div>
             ${
               skipped.length > 0
                 ? `
               <div class="mf-batch-group mf-batch-skipped">
-                <div class="mf-batch-label">Automatically skipped (${skipped.length}):</div>
+                <div class="mf-batch-label">Held at QA Gate (${skipped.length}):</div>
                 <ul class="mf-batch-list">
-                  ${skipped.map((it) => `<li><span class="mono">#${it.number}</span> ${escapeHtml(it.title)} — <span class="error-text">${escapeHtml(it.hasConflict ? (it.conflictReason ?? 'Conflict') : 'Verification failed')}</span></li>`).join('')}
+                  ${skipped.map((it) => `<li><span class="mono">#${it.number}</span> ${escapeHtml(it.title)} — <span class="error-text">${escapeHtml(it.hasConflict ? (it.conflictReason ?? 'Conflict') : 'QC failed')}</span></li>`).join('')}
                 </ul>
               </div>
             `
@@ -286,7 +276,7 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
             }
             <div class="action-row" style="justify-content:flex-end;">
               <button type="button" class="btn" id="mf-batch-cancel">Cancel</button>
-              <button type="button" class="btn btn-primary" id="mf-batch-confirm">Approve ${eligible.length}</button>
+              <button type="button" class="btn btn-primary" id="mf-batch-confirm">Release ${eligible.length}</button>
             </div>
           </div>
         </div>
@@ -302,8 +292,8 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
       void api
         .approveAllFactoryItems(laneFilter === 'all' ? undefined : laneFilter)
         .then((res) => {
-          const skipMsg = res.skipped.length > 0 ? ` (${res.skipped.length} skipped)` : '';
-          options.toast(`Approved ${res.approved.length} item(s)${skipMsg}.`);
+          const skipMsg = res.skipped.length > 0 ? ` (${res.skipped.length} held)` : '';
+          options.toast(`Released ${res.approved.length} ticket(s)${skipMsg}.`);
           return load();
         })
         .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
@@ -312,12 +302,11 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
 
   const render = (): void => {
     if (destroyed || !snapshot) return;
-    const { clockText, isDaytime } = currentClock();
     const selectedItem = selectedItemId ? snapshot.items.find((i) => i.id === selectedItemId) : undefined;
     if (selectedItemId && !selectedItem) selectedItemId = undefined;
 
     rootEl.innerHTML =
-      renderFactoryBoardHtml(snapshot, { laneFilter, botFilterId, selectedItemId, clockText, isDaytime }) +
+      renderFactoryBoardHtml(snapshot, { laneFilter, botFilterId, selectedItemId, floorCollapsed }) +
       (selectedItem ? renderFactoryDrawerHtml(selectedItem, snapshot.team) : '');
 
     // Lane filter
@@ -327,28 +316,40 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
         render();
       });
     }
-    // Team bot filter
-    for (const btn of rootEl.querySelectorAll<HTMLButtonElement>('[data-factory-bot-filter]')) {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset['factoryBotFilter'];
+    // Operator Bay filter (works on both SVG <g> and HTML buttons)
+    for (const node of rootEl.querySelectorAll<Element>('[data-factory-bot-filter]')) {
+      const toggleBay = (): void => {
+        const id = node.getAttribute('data-factory-bot-filter') ?? undefined;
         botFilterId = botFilterId === id ? undefined : id;
         render();
+      };
+      node.addEventListener('click', toggleBay);
+      node.addEventListener('keydown', (ev) => {
+        const key = (ev as KeyboardEvent).key;
+        if (key === 'Enter' || key === ' ') {
+          ev.preventDefault();
+          toggleBay();
+        }
       });
     }
     rootEl.querySelector('#mf-clear-bot-filter')?.addEventListener('click', () => {
       botFilterId = undefined;
       render();
     });
-    // Header actions
+    // Console controls
     rootEl.querySelector('#mf-add-task-btn')?.addEventListener('click', () => openCreateModal('build'));
     rootEl.querySelector('#mf-add-mistake-btn')?.addEventListener('click', () => openCreateModal('improve'));
+    rootEl.querySelector('#mf-toggle-floor-btn')?.addEventListener('click', () => {
+      floorCollapsed = !floorCollapsed;
+      render();
+    });
     rootEl.querySelector('#mf-toggle-auto-btn')?.addEventListener('click', () => {
       if (!snapshot) return;
       const nextAuto = !snapshot.config.autoDispatch;
       void api
         .updateFactoryConfig({ autoDispatch: nextAuto })
         .then(() => {
-          options.toast(`Auto-dispatch ${nextAuto ? 'enabled' : 'disabled'}.`);
+          options.toast(`Auto-feed ${nextAuto ? 'enabled' : 'disabled'}.`);
           return load();
         })
         .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
@@ -358,30 +359,38 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
       void api
         .updateFactoryConfig({ maxConcurrent: value })
         .then(() => {
-          options.toast(`Max parallel workers set to ${value}.`);
+          options.toast(`Line capacity set to ${value}.`);
           return load();
         })
         .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
     });
     rootEl.querySelector('#mf-pause-btn')?.addEventListener('click', () => {
       if (!snapshot) return;
-      const call = snapshot.pausedEffective ? api.resumeFactory() : api.pauseFactory('Paused from Factory board');
+      const call = snapshot.pausedEffective ? api.resumeFactory() : api.pauseFactory('Halted from control console');
       void call
         .then((next) => {
           snapshot = next;
           emitBadge(next);
           render();
-          options.toast(next.pausedEffective ? 'Factory paused.' : 'Factory resumed.');
+          options.toast(next.pausedEffective ? 'Production line halted.' : 'Production line resumed.');
         })
         .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
     });
     rootEl.querySelector('#mf-approve-all-btn')?.addEventListener('click', openApproveAllModal);
 
-    // Card open drawer
-    for (const card of rootEl.querySelectorAll<HTMLButtonElement>('[data-factory-item-id]')) {
-      card.addEventListener('click', () => {
-        selectedItemId = card.dataset['factoryItemId'];
+    // Ticket & SVG crate open drawer
+    for (const node of rootEl.querySelectorAll<Element>('[data-factory-item-id]')) {
+      const openTicket = (): void => {
+        selectedItemId = node.getAttribute('data-factory-item-id') ?? undefined;
         render();
+      };
+      node.addEventListener('click', openTicket);
+      node.addEventListener('keydown', (ev) => {
+        const key = (ev as KeyboardEvent).key;
+        if (key === 'Enter' || key === ' ') {
+          ev.preventDefault();
+          openTicket();
+        }
       });
     }
 
@@ -417,10 +426,10 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
       });
       rootEl.querySelector('#mf-requeue-btn')?.addEventListener('click', () => {
         openReasonModal({
-          title: `Request revision for #${selectedItem.number}`,
-          label: 'Revision instructions (optional)',
-          placeholder: 'Describe what should be updated before approval…',
-          confirmLabel: 'Request revision',
+          title: `Rework #${selectedItem.number}`,
+          label: 'Rework instructions (optional)',
+          placeholder: 'Describe what should be corrected before QA release…',
+          confirmLabel: 'Send to Rework',
           onConfirm: (reason) => {
             void api
               .rejectFactoryItem(selectedItem.id, { requeue: true, ...(reason ? { reason } : {}) })
@@ -434,10 +443,10 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
       });
       rootEl.querySelector('#mf-reject-btn')?.addEventListener('click', () => {
         openReasonModal({
-          title: `Reject #${selectedItem.number}`,
-          label: 'Reason for rejecting (optional)',
-          placeholder: 'Why should this item not be activated?',
-          confirmLabel: 'Reject',
+          title: `Scrap #${selectedItem.number}`,
+          label: 'Reason for scrapping (optional)',
+          placeholder: 'Why should this ticket not be released?',
+          confirmLabel: 'Scrap',
           danger: true,
           onConfirm: (reason) => {
             void api
@@ -494,10 +503,6 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
     }, 150);
   };
 
-  clockTimer = window.setInterval(() => {
-    if (!destroyed && snapshot) render();
-  }, 30_000);
-
   void load();
 
   return {
@@ -505,7 +510,6 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
     destroy: () => {
       destroyed = true;
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
-      if (clockTimer !== undefined) window.clearInterval(clockTimer);
       closeModal();
     },
   };
