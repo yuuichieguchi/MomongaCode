@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BROWSER_DESKTOP_RECT,
+  BROWSER_MOBILE_RECT,
   FIT_RATIO,
   POINTER_FADE_OUT_MS,
   POINTER_LINGER_MS,
@@ -9,6 +11,7 @@ import {
   SUSTAIN_MS,
   TERMINAL_HEIGHT,
   TERMINAL_LEFT,
+  TERMINAL_RECT,
   TERMINAL_TOP,
   TERMINAL_WIDTH,
   TYPE_SUSTAIN_MS,
@@ -334,5 +337,101 @@ describe('mouse pointer', () => {
     expect(pointerAt(shortened, videoPressFrame).x).toBeCloseTo(cellX(clickTo.col), 2);
     expect(pointerAt(shortened, videoPressFrame).y).toBeCloseTo(cellY(clickTo.row), 2);
     expect(pointerAt(shortened, videoPressFrame).opacity).toBe(1);
+  });
+});
+
+describe('surface-aware pointer and camera coordinates', () => {
+  const normalizedPointToCell = (nx: number, ny: number): CellPoint => ({
+    col: nx * grid.cols - 0.5,
+    row: ny * grid.rows - 0.5,
+  });
+
+  const surfaceScene = (
+    surface: 'terminal' | 'webui-desktop' | 'webui-mobile',
+    segments: readonly RecordedSegment[],
+    viaBrowserMeta = false,
+  ): RecordedScene => ({
+    spec: {
+      id: `surface-${surface}`,
+      badge: 'B',
+      caption: 'C',
+      ...(viaBrowserMeta ? {} : { surface }),
+      steps: [{ do: 'hold', ms: 0 }],
+    },
+    endedAtMs: segments.at(-1)?.endMs ?? 0,
+    segments,
+    snapshots: [snapshotAt(0)],
+    ...(viaBrowserMeta && surface !== 'terminal'
+      ? { browser: { surface, viewport: { width: 1414, height: 730 }, displayUrl: 'http://127.0.0.1:3742/' } }
+      : {}),
+  });
+
+  it('projects webui-desktop clicks and focus zoom onto BROWSER_DESKTOP_RECT', () => {
+    const samples: readonly (readonly [number, number])[] = [
+      [0.12, 0.04],
+      [0.68, 0.58],
+      [0.82, 0.92],
+    ];
+    for (const viaBrowserMeta of [false, true]) {
+      for (const [nx, ny] of samples) {
+        const to = normalizedPointToCell(nx, ny);
+        const from = normalizedPointToCell(0.5, 0.5);
+        const track = buildSceneTrack(
+          surfaceScene('webui-desktop', [hold(0, 200), click(200, 600, 1000, from, to, 1.5), hold(1000, 3000)], viaBrowserMeta),
+          grid,
+          fps,
+        );
+        const expectedX = BROWSER_DESKTOP_RECT.left + nx * BROWSER_DESKTOP_RECT.width;
+        const expectedY = BROWSER_DESKTOP_RECT.top + ny * BROWSER_DESKTOP_RECT.height;
+        const pressPointer = pointerAt(track, frameOf(600));
+        expect(Math.abs(pressPointer.x - expectedX)).toBeLessThan(0.1);
+        expect(Math.abs(pressPointer.y - expectedY)).toBeLessThan(0.1);
+      }
+    }
+
+    const focusNx = 0.5;
+    const focusNy = 0.4;
+    const focusRect: CellRect = {
+      col: (focusNx - 0.05) * grid.cols,
+      row: (focusNy - 0.05) * grid.rows,
+      cols: 0.1 * grid.cols,
+      rows: 0.1 * grid.rows,
+    };
+    const track = buildSceneTrack(
+      surfaceScene('webui-desktop', [hold(0, 500), { kind: 'focus', startMs: 500, endMs: 2500, focus: focusRect, zoom: 1.5 }, hold(2500, 4500)]),
+      grid,
+      fps,
+    );
+    const cam = cameraAt(track, frameOf(2200));
+    const cx = BROWSER_DESKTOP_RECT.left + focusNx * BROWSER_DESKTOP_RECT.width;
+    const cy = BROWSER_DESKTOP_RECT.top + focusNy * BROWSER_DESKTOP_RECT.height;
+    expect(Math.abs(cx * cam.scale + cam.tx - STAGE_WIDTH / 2)).toBeLessThan(3);
+    expect(Math.abs(cy * cam.scale + cam.ty - STAGE_HEIGHT / 2)).toBeLessThan(3);
+  });
+
+  it('projects webui-mobile clicks onto BROWSER_MOBILE_RECT', () => {
+    const nx = 0.35;
+    const ny = 0.72;
+    const track = buildSceneTrack(
+      surfaceScene('webui-mobile', [hold(0, 200), click(200, 600, 1000, normalizedPointToCell(0.5, 0.5), normalizedPointToCell(nx, ny), 1), hold(1000, 2000)], true),
+      grid,
+      fps,
+    );
+    const pressPointer = pointerAt(track, frameOf(600));
+    expect(Math.abs(pressPointer.x - (BROWSER_MOBILE_RECT.left + nx * BROWSER_MOBILE_RECT.width))).toBeLessThan(0.1);
+    expect(Math.abs(pressPointer.y - (BROWSER_MOBILE_RECT.top + ny * BROWSER_MOBILE_RECT.height))).toBeLessThan(0.1);
+  });
+
+  it('keeps terminal clicks on TERMINAL_RECT', () => {
+    const nx = 0.4;
+    const ny = 0.6;
+    const track = buildSceneTrack(
+      surfaceScene('terminal', [hold(0, 200), click(200, 600, 1000, normalizedPointToCell(0.1, 0.1), normalizedPointToCell(nx, ny), 1), hold(1000, 2000)]),
+      grid,
+      fps,
+    );
+    const pressPointer = pointerAt(track, frameOf(600));
+    expect(Math.abs(pressPointer.x - (TERMINAL_RECT.left + nx * TERMINAL_RECT.width))).toBeLessThan(0.1);
+    expect(Math.abs(pressPointer.y - (TERMINAL_RECT.top + ny * TERMINAL_RECT.height))).toBeLessThan(0.1);
   });
 });

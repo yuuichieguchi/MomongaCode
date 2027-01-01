@@ -1,12 +1,44 @@
 import type { CellPoint, RecordedScene, RecordedSegment } from './recording.ts';
 import { MAX_ZOOM } from './steps.ts';
 
+export type SurfaceRect = {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+};
+
 export const STAGE_WIDTH = 1920;
 export const STAGE_HEIGHT = 1080;
 export const TERMINAL_LEFT = 77;
 export const TERMINAL_TOP = 97;
 export const TERMINAL_WIDTH = 1768;
 export const TERMINAL_HEIGHT = 938;
+
+export const TERMINAL_RECT: SurfaceRect = {
+  left: TERMINAL_LEFT,
+  top: TERMINAL_TOP,
+  width: TERMINAL_WIDTH,
+  height: TERMINAL_HEIGHT,
+};
+export const BROWSER_DESKTOP_RECT: SurfaceRect = {
+  left: 77,
+  top: 77,
+  width: 1766,
+  height: 910,
+};
+export const BROWSER_MOBILE_RECT: SurfaceRect = {
+  left: 1152,
+  top: 158,
+  width: 432,
+  height: 820,
+};
+
+export const surfaceRectOf = (surface?: 'terminal' | 'webui-desktop' | 'webui-mobile'): SurfaceRect => {
+  if (surface === 'webui-desktop') return BROWSER_DESKTOP_RECT;
+  if (surface === 'webui-mobile') return BROWSER_MOBILE_RECT;
+  return TERMINAL_RECT;
+};
 
 export const LEAD_MS = 180;
 export const SUSTAIN_MS = 420;
@@ -45,9 +77,12 @@ const clamp = (value: number, low: number, high: number): number => Math.min(hig
 
 const easeInOutCubic = (progress: number): number => (progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2);
 
-const columnX = (col: number, grid: Grid): number => TERMINAL_LEFT + col * TERMINAL_WIDTH / grid.cols;
-const rowY = (row: number, grid: Grid): number => TERMINAL_TOP + row * TERMINAL_HEIGHT / grid.rows;
-const cellCentre = (cell: CellPoint, grid: Grid): { readonly x: number; readonly y: number } => ({ x: columnX(cell.col + 0.5, grid), y: rowY(cell.row + 0.5, grid) });
+const columnX = (col: number, grid: Grid, rect: SurfaceRect): number => rect.left + col * rect.width / grid.cols;
+const rowY = (row: number, grid: Grid, rect: SurfaceRect): number => rect.top + row * rect.height / grid.rows;
+const cellCentre = (cell: CellPoint, grid: Grid, rect: SurfaceRect): { readonly x: number; readonly y: number } => ({
+  x: columnX(cell.col + 0.5, grid, rect),
+  y: rowY(cell.row + 0.5, grid, rect),
+});
 
 const clampCentre = (scale: number, cx: number, cy: number): { readonly cx: number; readonly cy: number } => ({
   cx: clamp(cx, STAGE_WIDTH / (2 * scale), STAGE_WIDTH - STAGE_WIDTH / (2 * scale)),
@@ -85,24 +120,24 @@ const snapshotIndexAt = (scene: RecordedScene, recordedMs: number): number => {
   return found;
 };
 
-const targetOf = (segment: RecordedSegment, grid: Grid): CameraTarget | undefined => {
+const targetOf = (segment: RecordedSegment, grid: Grid, rect: SurfaceRect): CameraTarget | undefined => {
   if (segment.kind === 'click') {
     if (segment.zoom <= 1) return undefined;
-    const centre = cellCentre(segment.to, grid);
+    const centre = cellCentre(segment.to, grid, rect);
     return { scale: segment.zoom, ...clampCentre(segment.zoom, centre.x, centre.y) };
   }
   if (segment.kind !== 'type' && segment.kind !== 'focus') return undefined;
   if (segment.zoom <= 1) return undefined;
   const { focus } = segment;
-  const rectWidthPx = focus.cols * TERMINAL_WIDTH / grid.cols;
+  const rectWidthPx = focus.cols * rect.width / grid.cols;
   const scale = rectWidthPx > FIT_RATIO * STAGE_WIDTH / segment.zoom ? Math.max(1, FIT_RATIO * STAGE_WIDTH / rectWidthPx) : segment.zoom;
-  return { scale, ...clampCentre(scale, columnX(focus.col + focus.cols / 2, grid), rowY(focus.row + focus.rows / 2, grid)) };
+  return { scale, ...clampCentre(scale, columnX(focus.col + focus.cols / 2, grid, rect), rowY(focus.row + focus.rows / 2, grid, rect)) };
 };
 
-const targetIntervals = (timed: readonly TimedSegment[], totalMs: number, grid: Grid): readonly TargetInterval[] => {
+const targetIntervals = (timed: readonly TimedSegment[], totalMs: number, grid: Grid, rect: SurfaceRect): readonly TargetInterval[] => {
   const limit = Math.max(0, totalMs - SETTLE_MS);
   const cut = timed.flatMap(({ segment, outStart, outMs }) => {
-    const target = targetOf(segment, grid);
+    const target = targetOf(segment, grid, rect);
     if (target === undefined) return [];
     const start = Math.max(0, outStart - LEAD_MS);
     const end = Math.min(limit, outStart + outMs + (segment.kind === 'type' ? TYPE_SUSTAIN_MS : SUSTAIN_MS));
@@ -171,12 +206,18 @@ const opacityAt = (clicks: readonly ClickTiming[], typeStarts: readonly number[]
   return Math.max(0, level * (1 - (t - hideStart) / POINTER_FADE_OUT_MS));
 };
 
-const pointerPositionAt = (first: ClickTiming, clicks: readonly ClickTiming[], t: number, grid: Grid): { readonly x: number; readonly y: number } => {
+const pointerPositionAt = (
+  first: ClickTiming,
+  clicks: readonly ClickTiming[],
+  t: number,
+  grid: Grid,
+  rect: SurfaceRect,
+): { readonly x: number; readonly y: number } => {
   const current = [...clicks].reverse().find((click) => click.outStart <= t);
-  if (current === undefined) return cellCentre(first.from, grid);
-  if (t >= current.outPress) return cellCentre(current.to, grid);
-  const from = cellCentre(current.from, grid);
-  const to = cellCentre(current.to, grid);
+  if (current === undefined) return cellCentre(first.from, grid, rect);
+  if (t >= current.outPress) return cellCentre(current.to, grid, rect);
+  const from = cellCentre(current.from, grid, rect);
+  const to = cellCentre(current.to, grid, rect);
   const eased = easeInOutCubic((t - current.outStart) / (current.outPress - current.outStart));
   return { x: from.x + (to.x - from.x) * eased, y: from.y + (to.y - from.y) * eased };
 };
@@ -188,13 +229,13 @@ const rippleAt = (clicks: readonly ClickTiming[], t: number): number => {
   return progress >= 0 && progress < 1 ? roundTo(progress, 3) : -1;
 };
 
-const pointerTrack = (timed: readonly TimedSegment[], frameTimes: readonly number[], grid: Grid): readonly FramePointer[] => {
+const pointerTrack = (timed: readonly TimedSegment[], frameTimes: readonly number[], grid: Grid, rect: SurfaceRect): readonly FramePointer[] => {
   const clicks = clickTimings(timed);
   const [first] = clicks;
   if (first === undefined) return frameTimes.map(() => ({ x: 0, y: 0, opacity: 0, ripple: -1 }));
   const typeStarts = timed.flatMap(({ segment, outStart }) => (segment.kind === 'type' ? [outStart] : []));
   return frameTimes.map((t) => {
-    const position = pointerPositionAt(first, clicks, t, grid);
+    const position = pointerPositionAt(first, clicks, t, grid, rect);
     return { x: roundTo(position.x, 2), y: roundTo(position.y, 2), opacity: roundTo(opacityAt(clicks, typeStarts, t), 3), ripple: rippleAt(clicks, t) };
   });
 };
@@ -204,10 +245,11 @@ export const buildSceneTrack = (scene: RecordedScene, grid: Grid, fps: number): 
   const totalMs = timed.reduce((sum, { outMs }) => sum + outMs, 0);
   const frames = Math.max(1, Math.ceil(totalMs * fps / 1000));
   const frameTimes = Array.from({ length: frames }, (_, frame) => frame * 1000 / fps);
+  const rect = surfaceRectOf(scene.browser?.surface ?? scene.spec.surface);
   return {
     frames,
     snapshot: frameTimes.map((t) => snapshotIndexAt(scene, recordedMsAt(timed, totalMs, scene.endedAtMs, t))),
-    camera: cameraTrack(targetIntervals(timed, totalMs, grid), frameTimes, fps),
-    pointer: pointerTrack(timed, frameTimes, grid),
+    camera: cameraTrack(targetIntervals(timed, totalMs, grid, rect), frameTimes, fps),
+    pointer: pointerTrack(timed, frameTimes, grid, rect),
   };
 };

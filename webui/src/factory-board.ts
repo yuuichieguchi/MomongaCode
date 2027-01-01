@@ -137,257 +137,6 @@ const formatClockTime = (iso: string | undefined): string => {
 const shortText = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
-const crateStrokeColor = (item: FactoryItem): string => {
-  if (item.stage === 'live') return 'var(--success)';
-  if (item.stage === 'review') {
-    if (item.hasConflict) return 'var(--warning)';
-    return item.verificationPassed ? 'var(--success)' : 'var(--error)';
-  }
-  return item.lane === 'improve' ? 'var(--warning)' : 'var(--user)';
-};
-
-const renderFloorCrate = (item: FactoryItem, x: number, y: number, selectedId: string | undefined, statusLed?: string): string => {
-  const stroke = crateStrokeColor(item);
-  const selected = selectedId === item.id;
-  const laneFill = item.lane === 'improve' ? 'var(--warning)' : 'var(--user)';
-  return `
-    <g class="mf-floor-crate${selected ? ' selected' : ''}" data-factory-item-id="${escapeHtml(item.id)}" role="button" tabindex="0" aria-label="Item #${item.number}: ${escapeHtml(item.title)}" transform="translate(${x}, ${y})">
-      <title>#${item.number} (${item.lane}) · ${escapeHtml(item.title)}</title>
-      <rect x="0" y="0" width="52" height="30" rx="5" fill="var(--bg-elev)" stroke="${selected ? 'var(--accent-strong)' : stroke}" stroke-width="${selected ? '2.4' : '1.6'}"/>
-      <rect x="0" y="0" width="7" height="30" rx="3" fill="${laneFill}" fill-opacity="0.9"/>
-      <rect x="5" y="0" width="2" height="30" fill="${laneFill}" fill-opacity="0.9"/>
-      <text x="29" y="19" text-anchor="middle" class="mf-floor-crate-text mono">#${item.number}</text>
-      ${statusLed ? `<circle cx="44" cy="7" r="3" fill="${statusLed}"/>` : ''}
-    </g>
-  `;
-};
-
-const renderOverflowPill = (x: number, y: number, extra: number): string =>
-  extra > 0
-    ? `<g transform="translate(${x}, ${y})"><rect x="0" y="0" width="32" height="18" rx="9" fill="var(--bg-hover)" stroke="var(--border)" stroke-width="1"/><text x="16" y="12.5" text-anchor="middle" class="mf-floor-meta mono">+${extra}</text></g>`
-    : '';
-
-export const renderFactoryFloorSvg = (
-  snapshot: FactoryStatusSnapshot,
-  state: FactoryBoardState,
-  byStage: Record<FactoryStage, readonly FactoryItem[]>,
-): string => {
-  const halted = snapshot.pausedEffective;
-  const activeBelt = !halted && (byStage.intake.length > 0 || byStage.working.length > 0 || byStage.live.length > 0);
-  const gateOpen = byStage.review.length === 0;
-  const eligibleCount = byStage.review.filter(isEligibleForBatchApprove).length;
-  const titles = columnTitlesForLane(state.laneFilter);
-
-  const chevrons: string[] = [];
-  for (let cx = 24; cx < 1260; cx += 44) {
-    chevrons.push(`<path d="M${cx} 124 L${cx + 8} 131 L${cx} 138" fill="none" stroke="var(--text-muted)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.45"/>`);
-  }
-
-  const rollers: string[] = [];
-  for (let rx = 38; rx <= 1246; rx += 56) {
-    rollers.push(`<circle cx="${rx}" cy="145" r="3.4" fill="var(--bg-elev)" stroke="var(--border)" stroke-width="1.4"/>`);
-  }
-
-  // 01 INTAKE crates (left-to-right near hopper)
-  const intakeShown = byStage.intake.slice(0, 3);
-  const intakeExtra = byStage.intake.length - intakeShown.length;
-  const intakeCrates = intakeShown
-    .map((it, idx) => renderFloorCrate(it, 174 - idx * 60, 91, state.selectedItemId))
-    .join('');
-
-  // 02 ASSEMBLY Operator Bays (up to 4)
-  const visibleBots = snapshot.team.slice(0, 4);
-  const extraBots = Math.max(0, snapshot.team.length - visibleBots.length);
-  const bayAreaX = 278;
-  const bayAreaW = 456;
-  const bayCount = Math.max(1, visibleBots.length);
-  const bayGap = 10;
-  const bayW = Math.min(118, Math.floor((bayAreaW - bayGap * (bayCount - 1)) / bayCount));
-  const totalBaysW = bayW * visibleBots.length + bayGap * Math.max(0, visibleBots.length - 1);
-  const bayStartX = bayAreaX + Math.floor((bayAreaW - totalBaysW) / 2);
-
-  const operatorBays =
-    visibleBots.length === 0
-      ? `<text x="506" y="72" text-anchor="middle" class="mf-floor-meta">No operator bays assigned — add a bot in MomongaBot</text>`
-      : visibleBots
-          .map((slot, idx) => {
-            const x = bayStartX + idx * (bayW + bayGap);
-            const selected = state.botFilterId === slot.botId;
-            const color = botColorFor(slot.botName);
-            const led = slot.paused ? 'var(--warning)' : slot.busy ? 'var(--accent-strong)' : 'var(--success)';
-            const pct = Math.max(0, Math.min(100, slot.progressPct));
-            const barW = Math.max(0, bayW - 18);
-            const fillW = Math.round((barW * pct) / 100);
-            const label = shortText(slot.botName, 11);
-            const armX = x + Math.floor(bayW / 2);
-            const arm = slot.busy
-              ? `<g class="mf-gantry-arm${halted ? '' : ' active'}">
-                   <line x1="${armX}" y1="84" x2="${armX}" y2="108" stroke="${color}" stroke-width="3" stroke-linecap="round"/>
-                   <rect x="${armX - 7}" y="103" width="14" height="6" rx="2" fill="${color}"/>
-                   <circle cx="${armX}" cy="111" r="2.6" fill="var(--accent-strong)"/>
-                 </g>`
-              : `<line x1="${armX}" y1="84" x2="${armX}" y2="96" stroke="var(--border)" stroke-width="2" stroke-dasharray="3 2"/>`;
-            const statusText = slot.paused
-              ? 'PAUSED'
-              : slot.activeItemNumber !== undefined
-                ? `#${slot.activeItemNumber} · ${pct}%`
-                : slot.busy
-                  ? 'ACTIVE'
-                  : 'READY';
-            return `
-              <g class="mf-bay-slot${selected ? ' selected' : ''}${slot.paused ? ' paused' : ''}" data-factory-bot-filter="${escapeHtml(slot.botId)}" role="button" tabindex="0" aria-label="Filter by bot ${escapeHtml(slot.botName)}">
-                <title>${escapeHtml(slot.botName)} (${slot.role}) · ${statusText} · ${slot.completedCount} done</title>
-                <rect x="${x}" y="38" width="${bayW}" height="46" rx="7" fill="var(--bg-elev)" stroke="${selected ? 'var(--accent-strong)' : slot.busy ? color : 'var(--border)'}" stroke-width="${selected ? '2.2' : '1.4'}"/>
-                <circle cx="${x + 12}" cy="52" r="3.6" fill="${led}" class="${slot.busy && !halted ? 'mf-led-pulse' : ''}"/>
-                <text x="${x + 21}" y="55" class="mf-floor-bay-name">${escapeHtml(label)}</text>
-                <text x="${x + 9}" y="70" class="mf-floor-bay-status mono">${escapeHtml(statusText)}</text>
-                <rect x="${x + 9}" y="75" width="${barW}" height="4" rx="2" fill="var(--bg-hover)"/>
-                <rect x="${x + 9}" y="75" width="${slot.busy ? Math.max(4, fillW) : 0}" height="4" rx="2" fill="${color}"/>
-                ${arm}
-              </g>
-            `;
-          })
-          .join('');
-
-  // Working crates centered beneath assembly gantry
-  const workingShown = byStage.working.slice(0, 4);
-  const workingExtra = byStage.working.length - workingShown.length;
-  const workingCrates = workingShown
-    .map((it, idx) => {
-      const slotIdx = visibleBots.findIndex((b) => b.botId === it.assignedBotId);
-      const cx =
-        slotIdx >= 0
-          ? bayStartX + slotIdx * (bayW + bayGap) + Math.floor((bayW - 52) / 2)
-          : 310 + idx * 96;
-      return renderFloorCrate(it, cx, 91, state.selectedItemId, halted ? 'var(--warning)' : 'var(--accent-strong)');
-    })
-    .join('');
-
-  // 03 QA GATE inspected crates + vertical drop-gate
-  const reviewShown = byStage.review.slice(0, 3);
-  const reviewExtra = byStage.review.length - reviewShown.length;
-  const reviewCrates = reviewShown
-    .map((it, idx) => {
-      const led = it.hasConflict ? 'var(--warning)' : it.verificationPassed ? 'var(--success)' : 'var(--error)';
-      return renderFloorCrate(it, 888 - idx * 58, 91, state.selectedItemId, led);
-    })
-    .join('');
-
-  const barrierStateClass = gateOpen ? 'open' : 'closed';
-  const gateLamp = gateOpen ? 'var(--success)' : eligibleCount > 0 ? 'var(--warning)' : 'var(--error)';
-
-  // 04 DISPATCH outbound crates
-  const liveShown = byStage.live.slice(0, 3);
-  const liveExtra = byStage.live.length - liveShown.length;
-  const liveCrates = liveShown
-    .map((it, idx) => renderFloorCrate(it, 1026 + idx * 58, 91, state.selectedItemId, 'var(--success)'))
-    .join('');
-
-  return `
-    <svg class="mf-floor-svg${halted ? ' halted' : ''}" viewBox="0 0 1280 180" role="img" aria-label="MomongaFactory live production floor">
-      <defs>
-        <pattern id="mf-dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
-          <circle cx="2" cy="2" r="1" fill="var(--border)" fill-opacity="0.6"/>
-        </pattern>
-        <pattern id="mf-hazard-stripe" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <rect width="8" height="16" fill="var(--warning)" fill-opacity="0.32"/>
-          <rect x="8" width="8" height="16" fill="var(--bg-elev-2)"/>
-        </pattern>
-        <pattern id="mf-barrier-stripe" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <rect width="5" height="10" fill="var(--warning)"/>
-          <rect x="5" width="5" height="10" fill="#1f2328"/>
-        </pattern>
-        <clipPath id="mf-belt-clip">
-          <rect x="18" y="121" width="1244" height="20" rx="5"/>
-        </clipPath>
-      </defs>
-
-      <!-- Floor blueprint grid -->
-      <rect x="0" y="0" width="1280" height="180" rx="10" fill="var(--bg-elev-2)"/>
-      <rect x="0" y="0" width="1280" height="180" rx="10" fill="url(#mf-dot-grid)"/>
-
-      <!-- 4 Station Bay Zones -->
-      <rect x="14" y="10" width="234" height="160" rx="8" fill="none" stroke="var(--border)" stroke-dasharray="4 4"/>
-      <rect x="262" y="10" width="486" height="160" rx="8" fill="none" stroke="var(--border)" stroke-dasharray="4 4"/>
-      <rect x="762" y="10" width="236" height="160" rx="8" fill="none" stroke="${gateOpen ? 'var(--border)' : 'var(--warning)'}" stroke-opacity="${gateOpen ? '1' : '0.65'}" stroke-dasharray="4 4"/>
-      <rect x="1012" y="10" width="254" height="160" rx="8" fill="none" stroke="var(--success)" stroke-opacity="0.45" stroke-dasharray="4 4"/>
-
-      <!-- Zone Labels -->
-      <text x="26" y="26" class="mf-floor-zone mono">01 · ${escapeHtml(titles.intake.toUpperCase())}</text>
-      <text x="236" y="26" text-anchor="end" class="mf-floor-zone-count mono">${byStage.intake.length}</text>
-
-      <text x="274" y="26" class="mf-floor-zone mono">02 · ${escapeHtml(titles.working.toUpperCase())}</text>
-      <text x="736" y="26" text-anchor="end" class="mf-floor-zone-count mono">${byStage.working.length}${extraBots > 0 ? ` (+${extraBots} bay)` : ''}</text>
-
-      <text x="774" y="26" class="mf-floor-zone mono">03 · ${escapeHtml(titles.review.toUpperCase())}</text>
-      <text x="986" y="26" text-anchor="end" class="mf-floor-zone-count mono">${byStage.review.length}</text>
-
-      <text x="1024" y="26" class="mf-floor-zone mono">04 · ${escapeHtml(titles.live.toUpperCase())}</text>
-      <text x="1254" y="26" text-anchor="end" class="mf-floor-zone-count mono">${byStage.live.length}</text>
-
-      <!-- 01 Intake Hopper Chute -->
-      <path d="M40 38 L108 38 L92 66 L56 66 Z" fill="var(--bg-elev)" stroke="var(--border)" stroke-width="1.5"/>
-      <line x1="60" y1="66" x2="60" y2="82" stroke="var(--border)" stroke-width="1.4" stroke-dasharray="2 2"/>
-      <line x1="88" y1="66" x2="88" y2="82" stroke="var(--border)" stroke-width="1.4" stroke-dasharray="2 2"/>
-      <text x="74" y="56" text-anchor="middle" class="mf-floor-meta mono">FEED</text>
-
-      <!-- 02 Overhead Gantry Rail -->
-      <rect x="276" y="31" width="458" height="4" rx="2" fill="var(--border)"/>
-
-      <!-- 03 QA Scanner Arch -->
-      <rect x="962" y="34" width="22" height="10" rx="3" fill="var(--bg-elev)" stroke="var(--border)" stroke-width="1.5"/>
-      <rect x="969" y="44" width="8" height="77" rx="2" fill="var(--bg-elev)" stroke="var(--border)" stroke-width="1.2"/>
-      <circle cx="973" cy="39" r="3" fill="${gateLamp}" class="${!gateOpen && !halted ? 'mf-led-pulse' : ''}"/>
-      <rect x="944" y="44" width="25" height="76" fill="${gateLamp}" fill-opacity="${gateOpen ? '0.04' : '0.09'}"/>
-
-      <!-- 04 Dispatch Outbound Arch -->
-      <rect x="1216" y="52" width="36" height="68" rx="6" fill="var(--success-bg)" stroke="var(--success)" stroke-width="1.5" stroke-opacity="0.7"/>
-      <text x="1234" y="74" text-anchor="middle" class="mf-floor-out mono">OUT</text>
-      <path d="M1227 90 L1232 95 L1242 84" fill="none" stroke="var(--success)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-
-      <!-- Conveyor Belt Deck -->
-      <rect x="18" y="121" width="1244" height="20" rx="5" fill="${halted ? 'url(#mf-hazard-stripe)' : 'var(--bg-hover)'}" stroke="${halted ? 'var(--warning)' : 'var(--border)'}" stroke-width="1.5"/>
-      <g clip-path="url(#mf-belt-clip)">
-        <g class="${activeBelt ? 'mf-belt-moving' : ''}">
-          ${chevrons.join('')}
-        </g>
-      </g>
-      <rect x="18" y="142" width="1244" height="7" rx="3" fill="var(--bg-elev)" stroke="var(--border)" stroke-width="1.2"/>
-      ${rollers.join('')}
-
-      <!-- Operator Bays & Crates -->
-      ${operatorBays}
-      ${intakeCrates}
-      ${renderOverflowPill(208, 66, intakeExtra)}
-      ${workingCrates}
-      ${renderOverflowPill(706, 66, workingExtra)}
-      ${reviewCrates}
-      ${renderOverflowPill(772, 66, reviewExtra)}
-      ${liveCrates}
-      ${renderOverflowPill(1176, 66, liveExtra)}
-
-      <!-- QA Gate Physical Drop-Barrier -->
-      <g class="mf-barrier-arm ${barrierStateClass}">
-        <rect x="958" y="64" width="10" height="57" rx="2.5" fill="url(#mf-barrier-stripe)" stroke="var(--border)" stroke-width="1.2"/>
-        <rect x="955" y="114" width="16" height="7" rx="2" fill="var(--warning)" stroke="var(--border)" stroke-width="1"/>
-      </g>
-
-      <!-- Floor Footer Caption -->
-      <text x="26" y="162" class="mf-floor-meta mono">${halted ? 'CONVEYOR STOPPED · CLICK RESUME LINE TO FEED' : 'CLICK ANY BAY OR CRATE TO FILTER / INSPECT'}</text>
-      <text x="1254" y="162" text-anchor="end" class="mf-floor-meta mono">${gateOpen ? 'QA GATE: OPEN' : `QA GATE: ${eligibleCount}/${byStage.review.length} READY`}</text>
-
-      ${
-        halted
-          ? `<g transform="translate(532, 118)">
-               <rect x="0" y="0" width="216" height="26" rx="5" fill="var(--bg-elev)" stroke="var(--warning)" stroke-width="1.8"/>
-               <text x="108" y="17" text-anchor="middle" class="mf-floor-halted-text mono">⚠ LINE HALTED</text>
-             </g>`
-          : ''
-      }
-    </svg>
-  `;
-};
-
 export const renderTrendSvg = (trend: readonly FactoryTrendBucket[]): string => {
   const buckets =
     trend.length > 0
@@ -515,9 +264,10 @@ const renderCard = (item: FactoryItem, selectedId: string | undefined): string =
   `;
 };
 
-export const renderFactoryBoardHtml = (snapshot: FactoryStatusSnapshot, state: FactoryBoardState): string => {
-  const { config, kpis, team, trend } = snapshot;
-  const titles = columnTitlesForLane(state.laneFilter);
+const splitByStage = (
+  snapshot: FactoryStatusSnapshot,
+  state: FactoryBoardState,
+): Record<FactoryStage, FactoryItem[]> => {
   const filtered = filterFactoryItems(snapshot.items, state.laneFilter, state.botFilterId);
   const byStage: Record<FactoryStage, FactoryItem[]> = {
     intake: [],
@@ -528,24 +278,21 @@ export const renderFactoryBoardHtml = (snapshot: FactoryStatusSnapshot, state: F
   for (const item of filtered) {
     byStage[item.stage].push(item);
   }
+  return byStage;
+};
+
+export const renderFactoryConsoleHtml = (snapshot: FactoryStatusSnapshot, state: FactoryBoardState): string => {
+  const { config, kpis, team, trend } = snapshot;
+  const byStage = splitByStage(snapshot, state);
   const eligibleInView = byStage.review.filter(isEligibleForBatchApprove);
   const liveToday = kpis.rulesLiveToday + kpis.shippedToday;
   const activeBotFilter = state.botFilterId ? team.find((s) => s.botId === state.botFilterId) : undefined;
   const andon = andonStatusOf(snapshot);
-  const releaseLabel = `Release ${eligibleInView.length}`;
 
   const laneTab = (id: FactoryLaneFilter, label: string): string =>
     `<button type="button" class="mf-lane-btn${state.laneFilter === id ? ' active' : ''}" data-factory-lane="${id}">${label}</button>`;
 
-  const stationDot: Record<FactoryStage, string> = {
-    intake: 'var(--error)',
-    working: 'var(--accent-strong)',
-    review: 'var(--warning)',
-    live: 'var(--success)',
-  };
-
   return `
-    <div class="mf-shell${snapshot.pausedEffective ? ' mf-halted' : ''}">
       <header class="mf-console">
         <div class="mf-console-brand">
           <div class="mf-andon mf-andon-${andon.kind}" title="${escapeHtml(andon.label)}">
@@ -610,13 +357,47 @@ export const renderFactoryBoardHtml = (snapshot: FactoryStatusSnapshot, state: F
           </button>
         </div>
       </header>
+  `;
+};
 
-      ${
-        state.floorCollapsed
-          ? ''
-          : `<section class="mf-floor-panel" aria-label="Live factory floor">${renderFactoryFloorSvg(snapshot, state, byStage)}</section>`
-      }
+export const renderFactoryFloorPanelHtml = (snapshot: FactoryStatusSnapshot, state: FactoryBoardState): string => {
+  const byStage = splitByStage(snapshot, state);
+  const halted = snapshot.pausedEffective;
+  const gateOpen = byStage.review.length === 0 && !halted;
+  const activeBelt = !halted && (byStage.intake.length > 0 || byStage.working.length > 0 || byStage.live.length > 0);
+  return `
+    <section
+      class="mf-floor-panel"
+      aria-label="Live 2.5D isometric factory floor"
+      data-floor-halted="${halted ? 'true' : 'false'}"
+      data-gate-state="${gateOpen ? 'open' : 'closed'}"
+      data-active-belt="${activeBelt ? 'true' : 'false'}"
+      data-intake-count="${byStage.intake.length}"
+      data-working-count="${byStage.working.length}"
+      data-review-count="${byStage.review.length}"
+      data-live-count="${byStage.live.length}"
+    >
+      <canvas class="mf-floor-canvas" role="img" aria-label="MomongaFactory live 2.5D isometric production floor"></canvas>
+    </section>
+  `;
+};
 
+export const renderFactoryKanbanHtml = (snapshot: FactoryStatusSnapshot, state: FactoryBoardState): string => {
+  const { kpis } = snapshot;
+  const titles = columnTitlesForLane(state.laneFilter);
+  const byStage = splitByStage(snapshot, state);
+  const eligibleInView = byStage.review.filter(isEligibleForBatchApprove);
+  const liveToday = kpis.rulesLiveToday + kpis.shippedToday;
+  const releaseLabel = `Release ${eligibleInView.length}`;
+
+  const stationDot: Record<FactoryStage, string> = {
+    intake: 'var(--error)',
+    working: 'var(--accent-strong)',
+    review: 'var(--warning)',
+    live: 'var(--success)',
+  };
+
+  return `
       <div class="mf-kanban">
         <section class="mf-col">
           <div class="mf-col-head">
@@ -668,9 +449,16 @@ export const renderFactoryBoardHtml = (snapshot: FactoryStatusSnapshot, state: F
           </div>
         </section>
       </div>
-    </div>
   `;
 };
+
+export const renderFactoryBoardHtml = (snapshot: FactoryStatusSnapshot, state: FactoryBoardState): string => `
+    <div class="mf-shell${snapshot.pausedEffective ? ' mf-halted' : ''}">
+      ${renderFactoryConsoleHtml(snapshot, state)}
+      ${state.floorCollapsed ? '' : renderFactoryFloorPanelHtml(snapshot, state)}
+      ${renderFactoryKanbanHtml(snapshot, state)}
+    </div>
+  `;
 
 export const renderFactoryDrawerHtml = (item: FactoryItem, team: readonly FactoryBotSlot[]): string => {
   const canApprove = item.stage === 'review' && item.verificationPassed && !item.hasConflict;

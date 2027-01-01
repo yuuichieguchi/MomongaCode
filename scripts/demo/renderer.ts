@@ -304,8 +304,8 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
   .browser-content {
     position: relative;
     flex: 1;
-    width: 1768px;
-    height: 912px;
+    width: 100%;
+    height: 100%;
     padding: 0;
     overflow: hidden;
     background: #0d1117;
@@ -596,9 +596,9 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
   .web-frame {
     position: absolute;
     inset: 0;
-    width: 1768px;
-    height: 912px;
-    object-fit: cover;
+    width: 100%;
+    height: 100%;
+    object-fit: fill;
     display: block;
     opacity: 0;
     pointer-events: none;
@@ -997,11 +997,6 @@ const mascotCanvas = document.getElementById('mascot-canvas');
 const copyBtn = document.getElementById('copy-btn');
 const outroItems = [0, 1, 2, 3, 4, 5].map((idx) => document.getElementById('outro-el-' + idx));
 
-const M_SCREEN_LEFT = 1152;
-const M_SCREEN_TOP = 158;
-const M_SCREEN_W = 432;
-const M_SCREEN_H = 820;
-
 const setImgSrc = async (img, url) => {
   if (!url) return;
   if (img.dataset.currentSrc !== url) {
@@ -1369,10 +1364,8 @@ const applyPointerForSurface = (scene, frame) => {
   if (scene.surface === 'webui-mobile') {
     pointerEl.style.opacity = '0';
     rippleEl.style.opacity = '0';
-    const nx = (pointer.x - 77) / 1768;
-    const ny = (pointer.y - 97) / 938;
-    const tx = M_SCREEN_LEFT + nx * M_SCREEN_W;
-    const ty = M_SCREEN_TOP + ny * M_SCREEN_H;
+    const tx = pointer.x;
+    const ty = pointer.y;
     touchDot.style.left = tx.toFixed(1) + 'px';
     touchDot.style.top = ty.toFixed(1) + 'px';
     touchDot.style.opacity = String(pointer.opacity);

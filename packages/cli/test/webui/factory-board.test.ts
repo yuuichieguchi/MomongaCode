@@ -6,9 +6,15 @@ import {
   isEligibleForBatchApprove,
   renderFactoryBoardHtml,
   renderFactoryDrawerHtml,
-  renderFactoryFloorSvg,
+  renderFactoryFloorPanelHtml,
   renderTrendSvg,
 } from '../../../../webui/src/factory-board.ts';
+import {
+  buildIsoSceneModel,
+  createIsoProjector,
+  hitTestIsoTarget,
+  selectIsoThemePalette,
+} from '../../../../webui/src/factory-isometric-model.ts';
 import type { FactoryItem, FactoryStatusSnapshot } from '../../../../webui/src/types.ts';
 
 const makeItem = (overrides: Partial<FactoryItem>): FactoryItem => ({
@@ -111,7 +117,7 @@ describe('factory-board real-factory renderer (Option A)', () => {
     expect(filterFactoryItems(items, 'all', 'b2').map((i) => i.id)).toEqual(['b']);
   });
 
-  it('renders live conveyor SVG, operator bays, barrier arm state, hazard stripe when halted, and QC proof stamps', () => {
+  it('renders 2.5D isometric floor canvas, semantic gate/belt flags, and QC proof stamps', () => {
     const items = [
       makeItem({ id: 'i1', number: 101, stage: 'intake', title: '<script>alert(1)</script>' }),
       makeItem({ id: 'w1', number: 102, stage: 'working', subStage: 'writing', progressPct: 70, assignedBotId: 'b1', assignedBotName: 'Scheduler' }),
@@ -143,10 +149,10 @@ describe('factory-board real-factory renderer (Option A)', () => {
 
     expect(html).toContain('MomongaFactory');
     expect(html).toContain('DEFECTS/H');
-    expect(html).toContain('mf-floor-svg');
-    expect(html).toContain('mf-barrier-arm closed');
-    expect(html).toContain('mf-belt-moving');
-    expect(html).toContain('mf-gantry-arm active');
+    expect(html).toContain('mf-floor-canvas');
+    expect(html).toContain('data-gate-state="closed"');
+    expect(html).toContain('data-active-belt="true"');
+    expect(html).toContain('data-floor-halted="false"');
     expect(html).toContain('Release 1');
     expect(html).not.toContain('Release 3');
     expect(html).toContain('✓ ORACLE');
@@ -163,29 +169,93 @@ describe('factory-board real-factory renderer (Option A)', () => {
       selectedItemId: undefined,
       floorCollapsed: true,
     });
-    expect(collapsed).not.toContain('mf-floor-svg');
+    expect(collapsed).not.toContain('mf-floor-canvas');
     expect(collapsed).toContain('Show Floor');
 
-    const openGateSvg = renderFactoryFloorSvg(
-      makeSnapshot([], false),
-      { laneFilter: 'all', botFilterId: undefined, selectedItemId: undefined, floorCollapsed: false },
-      { intake: [], working: [], review: [], live: [] },
-    );
-    expect(openGateSvg).toContain('mf-barrier-arm open');
-    expect(openGateSvg).toContain('QA GATE: OPEN');
+    const openGateHtml = renderFactoryFloorPanelHtml(makeSnapshot([], false), {
+      laneFilter: 'all',
+      botFilterId: undefined,
+      selectedItemId: undefined,
+      floorCollapsed: false,
+    });
+    expect(openGateHtml).toContain('data-gate-state="open"');
+    expect(openGateHtml).toContain('data-active-belt="false"');
 
-    const haltedSvg = renderFactoryFloorSvg(
-      makeSnapshot(items, true),
-      { laneFilter: 'all', botFilterId: undefined, selectedItemId: undefined, floorCollapsed: false },
-      { intake: [items[0]!], working: [items[1]!], review: [items[2]!], live: [items[5]!] },
-    );
-    expect(haltedSvg).toContain('url(#mf-hazard-stripe)');
-    expect(haltedSvg).toContain('LINE HALTED');
-    expect(haltedSvg).not.toContain('mf-belt-moving');
+    const haltedHtml = renderFactoryFloorPanelHtml(makeSnapshot(items, true), {
+      laneFilter: 'all',
+      botFilterId: undefined,
+      selectedItemId: undefined,
+      floorCollapsed: false,
+    });
+    expect(haltedHtml).toContain('data-floor-halted="true"');
+    expect(haltedHtml).toContain('data-gate-state="closed"');
+    expect(haltedHtml).toContain('data-active-belt="false"');
 
     const trendSvg = renderTrendSvg(makeSnapshot([]).trend);
     expect(trendSvg).toContain('<polyline');
     expect(trendSvg).toContain('<rect');
+  });
+
+  it('builds valid isometric projection, scene model, hit testing, and theme palettes', () => {
+    const proj = createIsoProjector(1380, 320);
+    const back = proj.p(10, 0, 0);
+    const front = proj.p(10, 7, 0);
+    const ground = proj.p(10, 4, 0);
+    const high = proj.p(10, 4, 3);
+    expect(front.y).toBeGreaterThan(back.y);
+    expect(high.y).toBeLessThan(ground.y);
+    expect(back.x).toBeGreaterThan(0);
+    expect(back.x).toBeLessThan(1380);
+    expect(front.y).toBeLessThan(320);
+
+    const manyItems = [
+      makeItem({ id: 'i1', number: 1, stage: 'intake' }),
+      makeItem({ id: 'i2', number: 2, stage: 'intake' }),
+      makeItem({ id: 'i3', number: 3, stage: 'intake' }),
+      makeItem({ id: 'i4', number: 4, stage: 'intake' }),
+      makeItem({ id: 'w1', number: 5, stage: 'working', assignedBotId: 'b1' }),
+      makeItem({ id: 'r1', number: 6, stage: 'review', verificationPassed: true }),
+      makeItem({ id: 'l1', number: 7, stage: 'live' }),
+    ];
+    const model = buildIsoSceneModel(makeSnapshot(manyItems), {
+      laneFilter: 'all',
+      botFilterId: 'b1',
+      selectedItemId: 'w1',
+      floorCollapsed: false,
+    });
+    expect(model.bays).toHaveLength(2);
+    expect(model.bays[0]?.selected).toBe(true);
+    expect(model.crates).toHaveLength(1); // filtered to b1
+    expect(model.crates[0]?.selected).toBe(true);
+
+    const unfiltered = buildIsoSceneModel(makeSnapshot(manyItems), {
+      laneFilter: 'all',
+      botFilterId: undefined,
+      selectedItemId: 'r1',
+      floorCollapsed: false,
+    });
+    expect(unfiltered.overflow.intake).toBe(1);
+    expect(unfiltered.gateOpen).toBe(false);
+    expect(unfiltered.eligibleReviewCount).toBe(1);
+    expect(unfiltered.crates.find((c) => c.itemId === 'r1')?.selected).toBe(true);
+
+    const hit = hitTestIsoTarget(
+      [
+        { kind: 'bay', id: 'b1', label: 'Scheduler', x: 100, y: 100, w: 100, h: 100 },
+        { kind: 'crate', id: 'w1', label: '#5', x: 130, y: 130, w: 60, h: 60 },
+      ],
+      140,
+      140,
+    );
+    expect(hit?.kind).toBe('crate');
+    expect(hit?.id).toBe('w1');
+    expect(hitTestIsoTarget([], 10, 10)).toBeUndefined();
+
+    const dark = selectIsoThemePalette(true);
+    const light = selectIsoThemePalette(false);
+    expect(dark.isDark).toBe(true);
+    expect(light.isDark).toBe(false);
+    expect(dark.floorTop).not.toBe(light.floorTop);
   });
 
   it('shows Feed to Line ONLY for intake items in the detail drawer', () => {

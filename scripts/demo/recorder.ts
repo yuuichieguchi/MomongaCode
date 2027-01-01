@@ -540,8 +540,8 @@ const WEBUI_VIEWPORTS: Readonly<Record<BrowserSurface, { readonly width: number;
 const BROWSER_SAMPLE_MS = 65;
 
 const pointToGridCell = (x: number, y: number, vw: number, vh: number): CellPoint => ({
-  col: Math.max(0, Math.min(TERMINAL_COLS - 0.5, (x / vw) * TERMINAL_COLS - 0.5)),
-  row: Math.max(0, Math.min(TERMINAL_ROWS - 0.5, (y / vh) * TERMINAL_ROWS - 0.5)),
+  col: Math.max(-0.5, Math.min(TERMINAL_COLS - 0.5, (x / vw) * TERMINAL_COLS - 0.5)),
+  row: Math.max(-0.5, Math.min(TERMINAL_ROWS - 0.5, (y / vh) * TERMINAL_ROWS - 0.5)),
 });
 
 const rectToGridFocus = (rect: { left: number; top: number; width: number; height: number }, vw: number, vh: number): CellRect => {
