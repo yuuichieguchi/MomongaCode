@@ -45,6 +45,9 @@ import { createWorkflowService } from './workflow-service.ts';
 import type { WorkflowService } from './workflow-service.ts';
 import { createBotService } from './bot-service.ts';
 import type { BotService } from './bot-service.ts';
+import { createFactoryRuleHandlers } from './factory-rules.ts';
+import { createFactoryService } from './factory-service.ts';
+import type { FactoryService } from './factory-service.ts';
 import { reportOutsideLifetimeEnd } from './lifetime-report.ts';
 
 export { SWEEP_INTERVAL_MS };
@@ -89,6 +92,7 @@ export type RunServiceOptions = {
   sessionMessaging?: SessionMessagingService;
   workflow?: WorkflowService;
   bots?: BotService;
+  factory?: FactoryService;
   userInput: UserInputPort;
   terminal: TerminalPort;
   gateway: SuggestionGateway;
@@ -237,6 +241,23 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
       worktree: workflowService,
       onError: report,
     });
+  const factoryRuleHandlers = createFactoryRuleHandlers(options.store.governing);
+  const factoryService =
+    options.factory ??
+    createFactoryService({
+      files: options.files,
+      home: options.home,
+      clock: options.clock,
+      timers,
+      lock: options.lock,
+      bots: botService,
+      protectedRootAreas: options.protectedRootAreas,
+      random: systemRandom,
+      workflow: workflowService,
+      checkRuleDraft: factoryRuleHandlers.checkRuleDraft,
+      applyRule: factoryRuleHandlers.applyRule,
+      onError: report,
+    });
   const routes = createRunRoutes({
     store: options.store,
     clock: options.clock,
@@ -304,6 +325,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     ...(options.sessionMessaging === undefined ? {} : { sessionMessaging: options.sessionMessaging }),
     workflow: workflowService,
     bots: botService,
+    factory: factoryService,
     hooks: options.hooks,
     shellFolderOf: options.hookCommands.shellFolderOf,
     generation,
@@ -443,6 +465,7 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
 
   let stopping = false;
   let botsActive = false;
+  let factoryActive = false;
 
   const applyRole = (): void => {
     if (stopping || closeController.signal.aborted) return;
@@ -453,11 +476,19 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
         botsActive = false;
         void botService.stop().catch(report);
       }
+      if (factoryActive) {
+        factoryActive = false;
+        void factoryService.stop().catch(report);
+      }
       return;
     }
     if (!botsActive) {
       botsActive = true;
       void botService.start().catch(report);
+    }
+    if (!factoryActive) {
+      factoryActive = true;
+      void factoryService.start().catch(report);
     }
     hookHost ??= startHookHost({ ...options.hookCommands, store: options.store, generation, hooksOf, acceptWake: routes.acceptWake, record: recordHostResult, onError: report });
     hostCommits ??= options.notifier.subscribe(() => void hookHost?.tick());
@@ -474,7 +505,9 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
 
   const stop = async (): Promise<void> => {
     stopping = true;
+    factoryActive = false;
     botsActive = false;
+    await factoryService.stop().catch(report);
     await botService.stop().catch(report);
     await closeSweepers();
     hostCommits?.();
@@ -498,6 +531,23 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
       notifier: options.notifier,
       timers,
       intervalMs: options.dataVersionPollMs ?? 1000,
+      onError: report,
+    });
+  const factoryRuleHandlers = createFactoryRuleHandlers(options.store.governing);
+  const factoryService =
+    options.factory ??
+    createFactoryService({
+      files: options.files,
+      home: options.home,
+      clock: options.clock,
+      timers,
+      lock: options.lock,
+      bots: botService,
+      protectedRootAreas: options.protectedRootAreas,
+      random: systemRandom,
+      workflow: workflowService,
+      checkRuleDraft: factoryRuleHandlers.checkRuleDraft,
+      applyRule: factoryRuleHandlers.applyRule,
       onError: report,
     });
   } catch (error) {

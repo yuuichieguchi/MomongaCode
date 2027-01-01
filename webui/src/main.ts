@@ -5,6 +5,8 @@ import type { ChatController } from './components/chat-view.ts';
 import { renderChangesProofView } from './components/changes-proof-view.ts';
 import { mountBotsView } from './components/bots-view.ts';
 import type { BotsController } from './components/bots-view.ts';
+import { mountFactoryView } from './components/factory-view.ts';
+import type { FactoryBadgeState, FactoryController } from './components/factory-view.ts';
 import { renderOnboardingBanner } from './components/onboarding-view.ts';
 import { renderCodeGraphView } from './components/codegraph-view.ts';
 import { renderExtensionsView } from './components/extensions-view.ts';
@@ -176,11 +178,13 @@ const bootstrap = async (): Promise<void> => {
   let activePanel: WebUiPanel = 'chat';
   let chatCtrl: ChatController | undefined;
   let botsCtrl: BotsController | undefined;
+  let factoryCtrl: FactoryController | undefined;
   let terminalCtrl: TerminalController | undefined;
   let unsubscribeSse: (() => void) | undefined;
   let moreMenuOpen = false;
   let toolsExpanded = false;
   let botBadge = { pausedAll: false, activeBots: 0, runningBotRuns: 0, pendingApprovals: 0, unreadInbox: 0 };
+  let factoryBadge: FactoryBadgeState = { pausedEffective: false, toApproveCount: 0, eligibleBatchApproveCount: 0, workingCount: 0, rulesLiveToday: 0, shippedToday: 0, repeatsPerHour: 0 };
   let prevPendingApprovals = 0;
   let recentFolders: readonly string[] = [snapshot.cwd];
 
@@ -197,6 +201,9 @@ const bootstrap = async (): Promise<void> => {
             <button type="button" class="mode-switch-btn active" id="mode-code-btn" data-mode="code" role="tab" aria-selected="true">Code</button>
             <button type="button" class="mode-switch-btn" id="mode-bot-btn" data-mode="bot" role="tab" aria-selected="false">
               MomongaBot<span class="mode-switch-dot hidden" id="mode-bot-dot"></span>
+            </button>
+            <button type="button" class="mode-switch-btn" id="mode-factory-btn" data-mode="factory" role="tab" aria-selected="false">
+              Factory<span class="mode-switch-dot mf-mode-dot hidden" id="mode-factory-dot"></span>
             </button>
           </div>
           <button type="button" class="cwd-pill mono" id="cwd-pill" title="Switch folder"></button>
@@ -254,6 +261,8 @@ const bootstrap = async (): Promise<void> => {
   const modeCodeBtn = appEl.querySelector('#mode-code-btn') as HTMLButtonElement;
   const modeBotBtn = appEl.querySelector('#mode-bot-btn') as HTMLButtonElement;
   const modeBotDot = appEl.querySelector('#mode-bot-dot') as HTMLElement;
+  const modeFactoryBtn = appEl.querySelector('#mode-factory-btn') as HTMLButtonElement;
+  const modeFactoryDot = appEl.querySelector('#mode-factory-dot') as HTMLElement;
   const cwdPill = appEl.querySelector('#cwd-pill') as HTMLButtonElement;
   const botsPauseBtn = appEl.querySelector('#topbar-bots-pause-btn') as HTMLButtonElement;
   const connDot = appEl.querySelector('#conn-dot') as HTMLElement;
@@ -318,6 +327,24 @@ const bootstrap = async (): Promise<void> => {
     renderNav();
   };
 
+  const updateFactoryBadge = (next: FactoryBadgeState): void => {
+    factoryBadge = next;
+    modeFactoryDot.classList.toggle('hidden', next.toApproveCount === 0);
+    renderNav();
+  };
+
+  void api.factoryStatus().then((snap) => {
+    updateFactoryBadge({
+      pausedEffective: snap.pausedEffective,
+      toApproveCount: snap.kpis.toApproveCount,
+      eligibleBatchApproveCount: snap.kpis.eligibleBatchApproveCount,
+      workingCount: snap.kpis.workingCount,
+      rulesLiveToday: snap.kpis.rulesLiveToday,
+      shippedToday: snap.kpis.shippedToday,
+      repeatsPerHour: snap.kpis.repeatsPerHour,
+    });
+  }).catch(() => undefined);
+
   void api.desktopStatus().then((st) => {
     recentFolders = st.recentFolders;
     updateBotBadge(st);
@@ -370,11 +397,22 @@ const bootstrap = async (): Promise<void> => {
         : botBadge.activeBots > 0
           ? `<span class="sidebar-agents-count">${botBadge.activeBots}</span>`
           : '';
+    const factoryCountText =
+      factoryBadge.toApproveCount > 0
+        ? `<span class="badge badge-awaiting">${factoryBadge.toApproveCount}</span>`
+        : factoryBadge.workingCount > 0
+          ? `<span class="sidebar-agents-count">${factoryBadge.workingCount}</span>`
+          : '';
     navEl.innerHTML = `
       <button type="button" class="nav-btn${activePanel === 'bots' ? ' active' : ''}" data-panel="bots">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4.5" width="10" height="8" rx="2"/><circle cx="6.2" cy="8.5" r="1"/><circle cx="9.8" cy="8.5" r="1"/><path d="M8 2v2.5M5.5 14h5" stroke-linecap="round"/></svg>
         <span>MomongaBot</span>
         <span class="sidebar-tools-right">${botCountText}</span>
+      </button>
+      <button type="button" class="nav-btn${activePanel === 'factory' ? ' active' : ''}" data-panel="factory">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2 13V7l4 2V7l4 2V4h4v9H2z"/></svg>
+        <span>MomongaFactory</span>
+        <span class="sidebar-tools-right">${factoryCountText}</span>
       </button>
       <button type="button" class="nav-btn sidebar-tools-toggle${!toolsExpanded && activeTool !== undefined ? ' active' : ''}" id="sidebar-tools-toggle" aria-expanded="${toolsExpanded ? 'true' : 'false'}">
         ${TOOLS_ICON_SVG}
@@ -439,17 +477,24 @@ const bootstrap = async (): Promise<void> => {
   const switchPanel = (panel: WebUiPanel, tab?: string): void => {
     activePanel = panel;
     const isBotMode = panel === 'bots';
+    const isFactoryMode = panel === 'factory';
+    const isCodeMode = !isBotMode && !isFactoryMode;
     shellEl.classList.toggle('momongabot-mode', isBotMode);
-    modeCodeBtn.classList.toggle('active', !isBotMode);
-    modeCodeBtn.setAttribute('aria-selected', isBotMode ? 'false' : 'true');
+    shellEl.classList.toggle('factory-mode', isFactoryMode);
+    modeCodeBtn.classList.toggle('active', isCodeMode);
+    modeCodeBtn.setAttribute('aria-selected', isCodeMode ? 'true' : 'false');
     modeBotBtn.classList.toggle('active', isBotMode);
     modeBotBtn.setAttribute('aria-selected', isBotMode ? 'true' : 'false');
+    modeFactoryBtn.classList.toggle('active', isFactoryMode);
+    modeFactoryBtn.setAttribute('aria-selected', isFactoryMode ? 'true' : 'false');
     closeSidebarMobile();
     renderNav();
     chatCtrl?.destroy();
     chatCtrl = undefined;
     botsCtrl?.destroy();
     botsCtrl = undefined;
+    factoryCtrl?.destroy();
+    factoryCtrl = undefined;
     terminalCtrl = undefined;
     if (panel === 'chat') {
       chatCtrl = mountChatView(mainAreaEl, toast);
@@ -457,6 +502,26 @@ const bootstrap = async (): Promise<void> => {
       if (!snapshot.model && !snapshot.shownModel) {
         renderOnboardingBanner(mainAreaEl, toast, () => switchPanel('models'));
       }
+    } else if (panel === 'factory') {
+      factoryCtrl = mountFactoryView(mainAreaEl, {
+        defaultCwd: snapshot.cwd,
+        toast,
+        onOpenProof: (worktreePath?: string) => {
+          toolsExpanded = true;
+          activePanel = 'proof';
+          shellEl.classList.remove('factory-mode');
+          modeCodeBtn.classList.add('active');
+          modeCodeBtn.setAttribute('aria-selected', 'true');
+          modeFactoryBtn.classList.remove('active');
+          modeFactoryBtn.setAttribute('aria-selected', 'false');
+          closeSidebarMobile();
+          renderNav();
+          factoryCtrl?.destroy();
+          factoryCtrl = undefined;
+          void renderChangesProofView(mainAreaEl, toast, worktreePath, () => switchPanel('factory'));
+        },
+        onStatusUpdated: updateFactoryBadge,
+      });
     } else if (panel === 'bots') {
       botsCtrl = mountBotsView(mainAreaEl, {
         defaultCwd: snapshot.cwd,
@@ -777,10 +842,13 @@ const bootstrap = async (): Promise<void> => {
     switchPanel('chat');
   });
   modeCodeBtn.addEventListener('click', () => {
-    if (activePanel === 'bots') switchPanel('chat');
+    if (activePanel === 'bots' || activePanel === 'factory') switchPanel('chat');
   });
   modeBotBtn.addEventListener('click', () => {
     if (activePanel !== 'bots') switchPanel('bots');
+  });
+  modeFactoryBtn.addEventListener('click', () => {
+    if (activePanel !== 'factory') switchPanel('factory');
   });
 
   navEl.addEventListener('click', (ev) => {
@@ -884,6 +952,9 @@ const bootstrap = async (): Promise<void> => {
       else if (event.type === 'bot.status') {
         updateBotBadge(event);
         botsCtrl?.onBotStatus();
+      } else if (event.type === 'factory.status') {
+        updateFactoryBadge(event);
+        factoryCtrl?.onFactoryStatus();
       }
     },
     (connected) => {
@@ -896,6 +967,7 @@ const bootstrap = async (): Promise<void> => {
     unsubscribeSse?.();
     chatCtrl?.destroy();
     botsCtrl?.destroy();
+    factoryCtrl?.destroy();
   });
 };
 

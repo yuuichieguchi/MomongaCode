@@ -1,5 +1,5 @@
 import { isAgentAccountsResponse, malformedAnswerText } from './gateway-client.ts';
-import type { AdvisorConsultRequest, AdvisorConsultResponse, AppProofRequest, AppProofResponse, BotCreateRequest, BotHandoffRequest, BotInboxItem, BotInboxResolveDecision, BotRecord, BotRoutineCreateRequest, BotRoutineMutationResponse, BotRoutineUpdateRequest, BotStatusSnapshot, BotTriggerRequest, BotTriggerResponse, BotUpdateRequest, BotWebhookTriggerResponse, CodeGraphRequest, CodeGraphResponse, CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, JobWatchRequest, JobWatchResponse, LspStatusView, McpQuotaStatusResponse, McpReapRequest, McpReapResponse, OracleCheckRequest, OracleCheckResponse, OracleEvolveRequest, OracleEvolveResponse, OracleListRequest, OracleListResponse, OracleMutateRequest, OracleMutateResponse, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView, WorkspaceChangesRequest, WorkspaceChangesResponse, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
+import type { AdvisorConsultRequest, AdvisorConsultResponse, AppProofRequest, AppProofResponse, BotCreateRequest, BotHandoffRequest, BotInboxItem, BotInboxResolveDecision, BotRecord, BotRoutineCreateRequest, BotRoutineMutationResponse, BotRoutineUpdateRequest, BotStatusSnapshot, BotTriggerRequest, BotTriggerResponse, BotUpdateRequest, BotWebhookTriggerResponse, CodeGraphRequest, CodeGraphResponse, CarriedScreen, ComputerUseActionResponse, ComputerUseDoctorView, ComputerUseStatusView, ComputerUseVerifyResponse, ComputerUseViewerCommand, FactoryApproveRequest, FactoryBatchApproveResponse, FactoryConfig, FactoryCreateItemRequest, FactoryDispatchRequest, FactoryItem, FactoryLane, FactoryMutationResponse, FactoryRejectRequest, FactoryStatusSnapshot, FactoryUpdateConfigRequest, JobWatchRequest, JobWatchResponse, LspStatusView, McpQuotaStatusResponse, McpReapRequest, McpReapResponse, OracleCheckRequest, OracleCheckResponse, OracleEvolveRequest, OracleEvolveResponse, OracleListRequest, OracleListResponse, OracleMutateRequest, OracleMutateResponse, SessionForkRequest, SessionForkResponse, SessionScreen, SessionUndoRequest, SessionUndoResponse, OutputStyle, PeerMessageDecision, PeerMessageState, PeerMessageView, ReasoningEffort, SendSessionMessageRequest, SendSessionMessageResult, SessionInboundPolicy, ActiveSessionView, Surface, TrustItemsView, OpenTerminalResponse, TerminalView, WorkspaceChangesRequest, WorkspaceChangesResponse, WorktreeActionRequest, WorktreeActionResponse } from '@momonga/protocol';
 import type { McpServerConfig } from '@momonga/config';
 import { GENERATION_STARTING_CODE, HOST_READ_BOUND_MS, MOVED_CODE, createUdsClient, SSE_EVENT_MAX_BYTES, decodeSse, isRecord, parseRetryAfter } from '@momonga/foundation';
 import type { SandboxNetworkSetting, SocketResolver, UdsResponse } from '@momonga/foundation';
@@ -348,6 +348,18 @@ export type RuntimeClient = {
   markBotInboxRead(itemId: string, signal?: AbortSignal): Promise<BotInboxItem>;
   resolveBotInbox(itemId: string, decision: BotInboxResolveDecision, signal?: AbortSignal): Promise<BotInboxItem>;
   triggerBotWebhook(slug: string, bearerToken: string | undefined, payload: unknown, signal?: AbortSignal): Promise<BotWebhookTriggerResponse>;
+  factoryStatus(signal?: AbortSignal): Promise<FactoryStatusSnapshot>;
+  streamFactoryEvents(onSnapshot: (snapshot: FactoryStatusSnapshot) => void, signal: AbortSignal): Promise<void>;
+  getFactoryItem(idOrNumber: string, signal?: AbortSignal): Promise<{ item: FactoryItem }>;
+  createFactoryItem(request: FactoryCreateItemRequest, signal?: AbortSignal): Promise<FactoryMutationResponse>;
+  deleteFactoryItem(idOrNumber: string, signal?: AbortSignal): Promise<void>;
+  dispatchFactoryItem(idOrNumber: string, request?: FactoryDispatchRequest, signal?: AbortSignal): Promise<FactoryMutationResponse>;
+  approveFactoryItem(idOrNumber: string, request?: FactoryApproveRequest, signal?: AbortSignal): Promise<FactoryMutationResponse>;
+  rejectFactoryItem(idOrNumber: string, request?: FactoryRejectRequest, signal?: AbortSignal): Promise<FactoryMutationResponse>;
+  approveAllFactoryItems(lane?: FactoryLane, signal?: AbortSignal): Promise<FactoryBatchApproveResponse>;
+  pauseFactory(reason?: string, signal?: AbortSignal): Promise<FactoryStatusSnapshot>;
+  resumeFactory(signal?: AbortSignal): Promise<FactoryStatusSnapshot>;
+  updateFactoryConfig(request: FactoryUpdateConfigRequest, signal?: AbortSignal): Promise<FactoryConfig>;
   guidelines(): Promise<GuidelinesResponse>;
   adoptGuideline(request: AdoptGuidelineRequest): Promise<GuidelineView>;
   rollbackGuideline(version: number): Promise<GuidelineView>;
@@ -1615,6 +1627,78 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
         ...(signal === undefined ? {} : { signal }),
       });
       return body as BotWebhookTriggerResponse;
+    },
+    factoryStatus: async (signal) => {
+      const { body } = await send('GET', '/v1/factory/status', [200], signal === undefined ? {} : { signal });
+      return body as FactoryStatusSnapshot;
+    },
+    streamFactoryEvents: async (onSnapshot, signal) => {
+      const description = 'GET /v1/factory/events';
+      const response = await http.request({
+        method: 'GET',
+        path: '/v1/factory/events',
+        headers: await personHeaders(),
+        signal,
+      });
+      if (response.status !== 200) throw new RunApiError(description, response.status, await response.text());
+      for await (const event of decodeSse(response.body, { maxEventBytes: SSE_EVENT_MAX_BYTES })) {
+        if (event.event !== 'factory.status') continue;
+        onSnapshot(parsed(event.data, description) as FactoryStatusSnapshot);
+      }
+    },
+    getFactoryItem: async (idOrNumber, signal) => {
+      const { body } = await send('GET', `/v1/factory/items/${pathSegment(idOrNumber)}`, [200], signal === undefined ? {} : { signal });
+      return body as { item: FactoryItem };
+    },
+    createFactoryItem: async (request, signal) => {
+      const { body } = await send('POST', '/v1/factory/items', [200, 201], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return body as FactoryMutationResponse;
+    },
+    deleteFactoryItem: async (idOrNumber, signal) => {
+      await send('DELETE', `/v1/factory/items/${pathSegment(idOrNumber)}`, [200], signal === undefined ? {} : { signal });
+    },
+    dispatchFactoryItem: async (idOrNumber, request, signal) => {
+      const { body } = await send('POST', `/v1/factory/items/${pathSegment(idOrNumber)}/dispatch`, [200, 202], {
+        body: request ?? {},
+        ...(signal === undefined ? {} : { signal }),
+      });
+      return body as FactoryMutationResponse;
+    },
+    approveFactoryItem: async (idOrNumber, request, signal) => {
+      const { body } = await send('POST', `/v1/factory/items/${pathSegment(idOrNumber)}/approve`, [200], {
+        body: request ?? {},
+        ...(signal === undefined ? {} : { signal }),
+      });
+      return body as FactoryMutationResponse;
+    },
+    rejectFactoryItem: async (idOrNumber, request, signal) => {
+      const { body } = await send('POST', `/v1/factory/items/${pathSegment(idOrNumber)}/reject`, [200], {
+        body: request ?? {},
+        ...(signal === undefined ? {} : { signal }),
+      });
+      return body as FactoryMutationResponse;
+    },
+    approveAllFactoryItems: async (lane, signal) => {
+      const { body } = await send('POST', '/v1/factory/approve-all', [200], {
+        body: lane === undefined ? {} : { lane },
+        ...(signal === undefined ? {} : { signal }),
+      });
+      return body as FactoryBatchApproveResponse;
+    },
+    pauseFactory: async (reason, signal) => {
+      const { body } = await send('POST', '/v1/factory/pause', [200], {
+        body: reason === undefined ? {} : { reason },
+        ...(signal === undefined ? {} : { signal }),
+      });
+      return body as FactoryStatusSnapshot;
+    },
+    resumeFactory: async (signal) => {
+      const { body } = await send('POST', '/v1/factory/resume', [200], signal === undefined ? {} : { signal });
+      return body as FactoryStatusSnapshot;
+    },
+    updateFactoryConfig: async (request, signal) => {
+      const { body } = await send('PATCH', '/v1/factory/config', [200], { body: request, ...(signal === undefined ? {} : { signal }) });
+      return body as FactoryConfig;
     },
     guidelines,
     adoptGuideline,

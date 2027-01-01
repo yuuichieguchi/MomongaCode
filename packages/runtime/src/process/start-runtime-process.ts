@@ -85,6 +85,9 @@ import { createWorkflowService } from '../service/workflow-service.ts';
 import type { WorkflowService } from '../service/workflow-service.ts';
 import { createBotService } from '../service/bot-service.ts';
 import { createBotToolPort } from './bot-tool-port.ts';
+import { createFactoryRuleHandlers } from '../service/factory-rules.ts';
+import { createFactoryService } from '../service/factory-service.ts';
+import { createFactoryToolPort } from './factory-tool-port.ts';
 import { createGitHeadPort, createRuntimeBotRunner } from './bot-runner.ts';
 import { createDiagnosticsPort } from './diagnostics-port.ts';
 import { recomputeFactsOf, startFactsSweeper } from '../service/facts-sweeper.ts';
@@ -1063,6 +1066,22 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       onError: (error) => logger.error('bot service error', { data: { error: error instanceof Error ? error.message : String(error) } }),
     });
     const botToolPort = createBotToolPort(botService);
+    const factoryRuleHandlers = createFactoryRuleHandlers(store.governing);
+    const factoryService = createFactoryService({
+      files: fileSystem,
+      home: canonicalHome,
+      clock,
+      timers,
+      lock: kernelLock,
+      bots: botService,
+      protectedRootAreas: protectedRootAreasOf(paths),
+      random: systemRandom,
+      workflow: workflowService,
+      checkRuleDraft: factoryRuleHandlers.checkRuleDraft,
+      applyRule: factoryRuleHandlers.applyRule,
+      onError: (error) => logger.error('factory service error', { data: { error: error instanceof Error ? error.message : String(error) } }),
+    });
+    const factoryToolPort = createFactoryToolPort(factoryService);
     const diagnosticsPort = createDiagnosticsPort({
       store,
       home: canonicalHome,
@@ -1103,6 +1122,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
         sessionMessaging,
         workflow: workflowService,
         bots: botService,
+        factory: factoryService,
         gateway: gatewayClient,
         home: canonicalHome,
         lock: kernelLock,
@@ -1231,6 +1251,7 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
           sessionMessaging: sessionMessagingPort,
           diagnostics: diagnosticsPort,
           bots: botToolPort,
+          factory: factoryToolPort,
           codeGraphOracle: {
             inspectPostWrite: (input) => workflowService.inspectPostWriteBlastRadius(input),
             checkStopGate: (input, signal) => workflowService.checkStopGateOracles(input, signal),

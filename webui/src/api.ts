@@ -2,6 +2,12 @@ import type {
   BotRecord,
   BotStatusSnapshot,
   DesktopStatus,
+  FactoryBatchApproveResponse,
+  FactoryConfig,
+  FactoryItem,
+  FactoryLane,
+  FactoryMutationResponse,
+  FactoryStatusSnapshot,
   ProjectMandateState,
   ServerInfo,
   SessionSummary,
@@ -137,6 +143,23 @@ export const api = {
   resumeAllBots: () => request<BotStatusSnapshot>('/api/bots/resume-all', { method: 'POST', body: '{}' }),
   markBotInboxRead: (id: string) => request<Record<string, unknown>>(`/api/bots/inbox/${encodeURIComponent(id)}/read`, { method: 'POST', body: '{}' }),
   resolveBotInbox: (id: string, decision: 'allow_once' | 'always_allow' | 'deny') => request<Record<string, unknown>>(`/api/bots/inbox/${encodeURIComponent(id)}/resolve`, { method: 'POST', body: JSON.stringify({ decision }) }),
+  factoryStatus: () => request<FactoryStatusSnapshot>('/api/factory/status'),
+  getFactoryItem: (id: string) => request<{ item: FactoryItem }>(`/api/factory/items/${encodeURIComponent(id)}`),
+  createFactoryItem: (body: Record<string, unknown>) => request<FactoryMutationResponse>('/api/factory/items', { method: 'POST', body: JSON.stringify(body) }),
+  deleteFactoryItem: (id: string) => request<{ ok: boolean }>(`/api/factory/items/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  dispatchFactoryItem: (id: string, body: Record<string, unknown> = {}) =>
+    request<FactoryMutationResponse>(`/api/factory/items/${encodeURIComponent(id)}/dispatch`, { method: 'POST', body: JSON.stringify(body) }),
+  approveFactoryItem: (id: string, body: Record<string, unknown> = {}) =>
+    request<FactoryMutationResponse>(`/api/factory/items/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify(body) }),
+  rejectFactoryItem: (id: string, body: Record<string, unknown> = {}) =>
+    request<FactoryMutationResponse>(`/api/factory/items/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify(body) }),
+  approveAllFactoryItems: (lane?: FactoryLane) =>
+    request<FactoryBatchApproveResponse>('/api/factory/approve-all', { method: 'POST', body: JSON.stringify(lane ? { lane } : {}) }),
+  pauseFactory: (reason?: string) =>
+    request<FactoryStatusSnapshot>('/api/factory/pause', { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) }),
+  resumeFactory: () => request<FactoryStatusSnapshot>('/api/factory/resume', { method: 'POST', body: '{}' }),
+  updateFactoryConfig: (body: Record<string, unknown>) =>
+    request<FactoryConfig>('/api/factory/config', { method: 'PATCH', body: JSON.stringify(body) }),
   closeTerminal: () => request<WebUiTerminalState>('/api/terminal/close', { method: 'POST', body: '{}' }),
   terminalInput: (data: string) => request<{ ok: boolean }>('/api/terminal/input', { method: 'POST', body: JSON.stringify({ data }) }),
   terminalResize: (cols: number, rows: number) => request<{ ok: boolean }>('/api/terminal/resize', { method: 'POST', body: JSON.stringify({ cols, rows }) }),
@@ -156,7 +179,7 @@ export const subscribeEvents = (
   };
   source.addEventListener('open', () => onStatus(true));
   source.addEventListener('error', () => onStatus(false));
-  for (const name of ['snapshot', 'navigate', 'toast', 'terminal.frame', 'sessions.changed']) {
+  for (const name of ['snapshot', 'navigate', 'toast', 'terminal.frame', 'sessions.changed', 'bot.status', 'factory.status']) {
     source.addEventListener(name, handle as EventListener);
   }
   return () => source.close();

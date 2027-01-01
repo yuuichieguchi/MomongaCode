@@ -9,6 +9,7 @@ import {
   COMPUTER_USE_ALLOW_APP_SESSION_OPTION_ID,
   COMPUTER_USE_TAKE_CONTROL_OPTION_ID,
   COMPUTER_VERIFY_TOOL_NAME,
+  FACTORY_MANAGE_TOOL_NAME,
   MCP_INSPECT_TOOL_NAME,
   SESSION_FORK_TOOL_NAME,
   SETTINGS_MANAGE_TOOL_NAME,
@@ -577,6 +578,17 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       }
       if (session.permissionMode === 'plan') {
         return { kind: 'deny', source: 'mode', reason: 'plan mode only allows read-only BotManage actions or dryRun: true.' };
+      }
+      return base;
+    }
+    if (guardInput.tool.name === FACTORY_MANAGE_TOOL_NAME) {
+      const raw = isRecord(guardInput.input) ? guardInput.input : {};
+      const action = typeof raw['action'] === 'string' ? raw['action'] : 'status';
+      if (action === 'status' || action === 'list_items' || action === 'inspect_item' || raw['dryRun'] === true) {
+        return { kind: 'allow', overrideModeAsk: true };
+      }
+      if (session.permissionMode === 'plan') {
+        return { kind: 'deny', source: 'mode', reason: 'plan mode only allows read-only FactoryManage actions or dryRun: true.' };
       }
       return base;
     }

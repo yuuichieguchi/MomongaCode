@@ -99,6 +99,8 @@ import { registerWorkflowRoutes } from './workflow-routes.ts';
 import type { WorkflowService } from './workflow-service.ts';
 import { registerBotRoutes } from './bot-routes.ts';
 import type { BotService } from './bot-service.ts';
+import { registerFactoryRoutes } from './factory-routes.ts';
+import type { FactoryService } from './factory-service.ts';
 import { runTermsOf } from './delegation.ts';
 import type { DelegationPort, RunTerms, RunTermsRequest } from './delegation.ts';
 
@@ -202,6 +204,7 @@ export type RunAppDeps = {
   sessionMessaging?: SessionMessagingService;
   workflow?: WorkflowService;
   bots?: BotService;
+  factory?: FactoryService;
   hooks: (session: Session) => Promise<HooksSettings>;
   shellFolderOf(sessionId: string): string;
   generation: number;
@@ -1355,6 +1358,16 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
   if (deps.bots !== undefined) {
     registerBotRoutes(route, {
       bots: deps.bots,
+      maxBodyBytes: deps.maxBodyBytes,
+      closeSignal: deps.closeSignal,
+      refuseWhileRetiring,
+      timers: deps.timers,
+      keepAliveMs: deps.keepAliveMs,
+    });
+  }
+  if (deps.factory !== undefined) {
+    registerFactoryRoutes(route, {
+      factory: deps.factory,
       maxBodyBytes: deps.maxBodyBytes,
       closeSignal: deps.closeSignal,
       refuseWhileRetiring,

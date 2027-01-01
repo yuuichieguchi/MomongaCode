@@ -1,4 +1,4 @@
-export type WebUiPanel = 'chat' | 'bots' | 'proof' | 'inspect' | 'codegraph' | 'oracles' | 'models' | 'settings' | 'memory' | 'extensions' | 'terminal';
+export type WebUiPanel = 'chat' | 'bots' | 'factory' | 'proof' | 'inspect' | 'codegraph' | 'oracles' | 'models' | 'settings' | 'memory' | 'extensions' | 'terminal';
 export type ThemeId = 'auto' | 'dark' | 'light' | 'dark-colorblind' | 'light-colorblind';
 
 export type DesktopBridge = {
@@ -415,4 +415,136 @@ export type WebUiEvent =
   | { readonly type: 'clipboard'; readonly text: string }
   | { readonly type: 'terminal.frame'; readonly terminal: WebUiTerminalState }
   | { readonly type: 'sessions.changed' }
-  | { readonly type: 'bot.status'; readonly pausedAll: boolean; readonly activeBots: number; readonly runningBotRuns: number; readonly pendingApprovals: number; readonly unreadInbox: number };
+  | { readonly type: 'bot.status'; readonly pausedAll: boolean; readonly activeBots: number; readonly runningBotRuns: number; readonly pendingApprovals: number; readonly unreadInbox: number }
+  | { readonly type: 'factory.status'; readonly pausedEffective: boolean; readonly toApproveCount: number; readonly eligibleBatchApproveCount: number; readonly workingCount: number; readonly rulesLiveToday: number; readonly shippedToday: number; readonly repeatsPerHour: number };
+
+export type FactoryLane = 'build' | 'improve';
+export type FactoryStage = 'intake' | 'working' | 'review' | 'live';
+export type FactorySubStage =
+  | 'queued'
+  | 'finding_cause'
+  | 'writing'
+  | 'verifying'
+  | 'retry_wait'
+  | 'ready_for_approval'
+  | 'deployed'
+  | 'rejected'
+  | 'failed';
+export type FactoryCategory = 'tests' | 'oracles' | 'format' | 'dates' | 'sources' | 'math' | 'tone' | 'memory' | 'files' | 'security' | 'other';
+
+export type FactoryVerificationCheck = {
+  readonly kind: 'oracle' | 'replay' | 'merge_dry_run' | 'proof' | 'rule_parse';
+  readonly passed: boolean;
+  readonly summary: string;
+  readonly detail?: string;
+};
+
+export type FactoryDraftRule = {
+  readonly kind: 'rule' | 'skill';
+  readonly target: string;
+  readonly text: string;
+  readonly scope: 'project' | 'user';
+  readonly skillName?: string;
+};
+
+export type FactoryItem = {
+  readonly id: string;
+  readonly number: number;
+  readonly lane: FactoryLane;
+  readonly stage: FactoryStage;
+  readonly subStage: FactorySubStage;
+  readonly title: string;
+  readonly description: string;
+  readonly category: FactoryCategory;
+  readonly cwd: string;
+  readonly worktreeMode?: 'isolated' | 'shared';
+  readonly assignedBotId?: string;
+  readonly assignedBotName?: string;
+  readonly fingerprint?: string;
+  readonly occurrences: number;
+  readonly repeatsAfterLive: number;
+  readonly sourceBotRunIds: readonly string[];
+  readonly botRunId?: string;
+  readonly worktreePath?: string;
+  readonly branch?: string;
+  readonly diffSummary?: string;
+  readonly draftRule?: FactoryDraftRule;
+  readonly appliedRuleId?: string;
+  readonly appliedSkillPath?: string;
+  readonly verificationPassed: boolean;
+  readonly verificationChecks: readonly FactoryVerificationCheck[];
+  readonly hasConflict: boolean;
+  readonly conflictReason?: string;
+  readonly progressPct: number;
+  readonly retryCount: number;
+  readonly nextRetryAt?: string;
+  readonly lastError?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly startedAt?: string;
+  readonly reviewReadyAt?: string;
+  readonly liveAt?: string;
+};
+
+export type FactoryTrendBucket = {
+  readonly hourKey: string;
+  readonly label: string;
+  readonly repeats: number;
+  readonly liveRules: number;
+  readonly shippedBuilds: number;
+};
+
+export type FactoryBotSlot = {
+  readonly botId: string;
+  readonly botName: string;
+  readonly role: 'primary' | 'specialist';
+  readonly paused: boolean;
+  readonly busy: boolean;
+  readonly activeItemId?: string;
+  readonly activeItemNumber?: number;
+  readonly activeItemTitle?: string;
+  readonly activeSubStage?: FactorySubStage;
+  readonly progressPct: number;
+  readonly completedCount: number;
+};
+
+export type FactoryConfig = {
+  readonly autoDispatch: boolean;
+  readonly maxConcurrent: number;
+  readonly paused: boolean;
+  readonly pausedReason?: string;
+  readonly scheduleEnabled: boolean;
+};
+
+export type FactoryKpis = {
+  readonly repeatsPerHour: number;
+  readonly rulesLiveToday: number;
+  readonly shippedToday: number;
+  readonly toApproveCount: number;
+  readonly eligibleBatchApproveCount: number;
+  readonly workingCount: number;
+  readonly intakeCount: number;
+  readonly liveTotal: number;
+};
+
+export type FactoryStatusSnapshot = {
+  readonly config: FactoryConfig;
+  readonly pausedEffective: boolean;
+  readonly kpis: FactoryKpis;
+  readonly team: readonly FactoryBotSlot[];
+  readonly items: readonly FactoryItem[];
+  readonly trend: readonly FactoryTrendBucket[];
+  readonly updatedAt: string;
+};
+
+export type FactoryMutationResponse = {
+  readonly item: FactoryItem;
+  readonly dryRun?: boolean;
+  readonly message: string;
+  readonly warnings?: readonly string[];
+};
+
+export type FactoryBatchApproveResponse = {
+  readonly approved: readonly FactoryItem[];
+  readonly skipped: readonly { readonly id: string; readonly number: number; readonly reason: string }[];
+};

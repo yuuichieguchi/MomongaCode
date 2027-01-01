@@ -1401,8 +1401,17 @@ export const createWorkflowService = (options: WorkflowServiceOptions): Workflow
           summary: `[dry-run] Branch ${matched.branch} merges cleanly into HEAD.`,
         };
       }
-      const rootStatus = await execHost('git', ['-C', root, 'status', '--porcelain'], { signal });
-      if (rootStatus.exitCode === 0 && rootStatus.stdout.trim() !== '') {
+      const rootStatus = await execHost('git', ['-C', root, 'status', '--porcelain=v1'], { signal });
+      const rootDirty =
+        rootStatus.exitCode === 0 &&
+        rootStatus.stdout.split('\n').some((line) => {
+          if (line.trim() === '') return false;
+          if (!line.startsWith('?? ')) return true;
+          const rawEntry = line.slice(3).trim();
+          const entry = rawEntry.startsWith('"') && rawEntry.endsWith('"') ? rawEntry.slice(1, -1) : rawEntry;
+          return entry !== '.momonga' && entry !== '.momonga/' && !entry.startsWith('.momonga/');
+        });
+      if (rootDirty) {
         throw new ApiError({ status: 409, type: 'conflict', code: 'root_dirty', message: 'Primary worktree has uncommitted changes; commit or undo before applying a lane branch.' });
       }
       const mergeRes = await execHost('git', ['-C', root, 'merge', '--no-edit', matched.branch], { signal });

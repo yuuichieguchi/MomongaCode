@@ -310,3 +310,7 @@ export type TracerPort = {
 export type BotToolPort = {
   load(session: Session, runId: string, signal: AbortSignal): Promise<{ tools: readonly AnyTool[] }>;
 };
+
+export type FactoryToolPort = {
+  load(session: Session, runId: string, signal: AbortSignal): Promise<{ tools: readonly AnyTool[] }>;
+};

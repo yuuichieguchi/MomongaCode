@@ -1,7 +1,7 @@
 import type { Clock, OutboundNetwork, RolePort } from '@momonga/foundation';
 import type { ContextOverflowError, InstructionReader } from '@momonga/context';
 import type { RuntimeStore } from '@momonga/store';
-import type { AgentsPort, BotToolPort, CodeGraphOraclePort, DiagnosticsPort, GatewayPort, GovernancePort, HistoryPort, MemoryPort, RuleVerifierPort, SessionMessagingPort, SettingsPort, SkillsPort, ToolRuntimePort, TracerLeases } from '../ports.ts';
+import type { AgentsPort, BotToolPort, CodeGraphOraclePort, DiagnosticsPort, FactoryToolPort, GatewayPort, GovernancePort, HistoryPort, MemoryPort, RuleVerifierPort, SessionMessagingPort, SettingsPort, SkillsPort, ToolRuntimePort, TracerLeases } from '../ports.ts';
 import type { ServiceTimers } from '../service/timers.ts';
 import type { SessionInspectorState } from '../service/session-inspector-state.ts';
 import type { MandateRunVerification } from '../process/folder-verification.ts';
@@ -38,6 +38,7 @@ export type WorkerOptions = {
   sessionMessaging?: SessionMessagingPort;
   diagnostics?: DiagnosticsPort;
   bots?: BotToolPort;
+  factory?: FactoryToolPort;
   codeGraphOracle?: CodeGraphOraclePort;
   agents?: AgentsPort;
   agentSessions?: AgentSessions;

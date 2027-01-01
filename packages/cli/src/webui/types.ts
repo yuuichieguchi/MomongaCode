@@ -25,7 +25,7 @@ import type { SessionSummary } from '../tui/session-list.ts';
 import type { ThemeId } from '../tui/screen/theme.ts';
 import type { NetworkView } from '../tui/commands/network.ts';
 
-export type WebUiPanel = 'chat' | 'bots' | 'inspect' | 'codegraph' | 'oracles' | 'models' | 'settings' | 'memory' | 'extensions' | 'terminal';
+export type WebUiPanel = 'chat' | 'bots' | 'factory' | 'inspect' | 'codegraph' | 'oracles' | 'models' | 'settings' | 'memory' | 'extensions' | 'terminal';
 export type WebUiThemeId = ThemeId;
 
 export type WebUiUserQuestion = {
@@ -233,7 +233,8 @@ export type WebUiEvent =
   | { readonly type: 'clipboard'; readonly text: string }
   | { readonly type: 'terminal.frame'; readonly terminal: WebUiTerminalState }
   | { readonly type: 'sessions.changed' }
-  | { readonly type: 'bot.status'; readonly pausedAll: boolean; readonly activeBots: number; readonly runningBotRuns: number; readonly pendingApprovals: number; readonly unreadInbox: number };
+  | { readonly type: 'bot.status'; readonly pausedAll: boolean; readonly activeBots: number; readonly runningBotRuns: number; readonly pendingApprovals: number; readonly unreadInbox: number }
+  | { readonly type: 'factory.status'; readonly pausedEffective: boolean; readonly toApproveCount: number; readonly eligibleBatchApproveCount: number; readonly workingCount: number; readonly rulesLiveToday: number; readonly shippedToday: number; readonly repeatsPerHour: number };
 
 export type WebUiSessionsPayload = {
   readonly sessions: readonly (SessionSummary & { readonly activity?: 'running' | 'waiting' })[];

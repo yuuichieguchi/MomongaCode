@@ -14,6 +14,13 @@ import type {
   BotUpdateRequest,
   CodeGraphRequest,
   ElicitationAnswerRecord,
+  FactoryApproveRequest,
+  FactoryCreateItemRequest,
+  FactoryDispatchRequest,
+  FactoryLane,
+  FactoryRejectRequest,
+  FactoryStatusSnapshot,
+  FactoryUpdateConfigRequest,
   ImageAttachment,
   InboxDelivery,
   InspectorContextExcludeRequest,
@@ -46,7 +53,7 @@ import {
   sessionCookieHeader,
 } from './security.ts';
 import type { WebUiSessionHub } from './session-hub.ts';
-import { isBotInboxResolveDecision } from '@momonga/protocol';
+import { isBotInboxResolveDecision, isFactoryLane } from '@momonga/protocol';
 import type { RuntimeClient } from '../client/runtime-client.ts';
 import type { WebUiEvent, WebUiServerInfo, WebUiSettingRowMeta } from './types.ts';
 import { WEBUI_CSS, WEBUI_FAVICON_SVG, WEBUI_HTML, WEBUI_JS } from './webui-assets.generated.ts';
@@ -85,6 +92,8 @@ export type WebUiServerHandle = {
 const SSE_KEEPALIVE_INTERVAL = 15_000;
 const BOT_STREAM_RETRY_INITIAL_MS = 1_000;
 const BOT_STREAM_RETRY_MAX_MS = 10_000;
+const FACTORY_STREAM_RETRY_INITIAL_MS = 1_000;
+const FACTORY_STREAM_RETRY_MAX_MS = 10_000;
 const DESKTOP_SHUTDOWN_GRACE_MS = 50;
 
 const MANIFEST_JSON = JSON.stringify({
@@ -202,6 +211,19 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       runningBotRuns: snap.runningBotRuns,
       pendingApprovals: snap.pendingApprovals,
       unreadInbox: snap.unreadInbox,
+    });
+  };
+
+  const broadcastFactoryStatus = (snap: FactoryStatusSnapshot): void => {
+    broadcastEvent({
+      type: 'factory.status',
+      pausedEffective: snap.pausedEffective,
+      toApproveCount: snap.kpis.toApproveCount,
+      eligibleBatchApproveCount: snap.kpis.eligibleBatchApproveCount,
+      workingCount: snap.kpis.workingCount,
+      rulesLiveToday: snap.kpis.rulesLiveToday,
+      shippedToday: snap.kpis.shippedToday,
+      repeatsPerHour: snap.kpis.repeatsPerHour,
     });
   };
 
@@ -885,6 +907,17 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
             }
           }
           if (!allowedPaths.has(canonicalRequested)) {
+            const factorySnap = await desktop.withBotClient((client) => client.factoryStatus(ports.interrupt)).catch(() => undefined);
+            if (factorySnap !== undefined) {
+              for (const item of factorySnap.items) {
+                allowedPaths.add(await canonicalizeFolder(item.cwd, ports.interrupt));
+                if (item.worktreePath !== undefined) {
+                  allowedPaths.add(await canonicalizeFolder(item.worktreePath, ports.interrupt));
+                }
+              }
+            }
+          }
+          if (!allowedPaths.has(canonicalRequested)) {
             sendJson(res, 403, { error: 'Requested folder is not an active workspace or bot worktree.' });
             return;
           }
@@ -1301,6 +1334,120 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       }
     }
 
+    if (pathname.startsWith('/api/factory')) {
+      if (desktop === undefined) {
+        sendJson(res, 501, { error: 'MomongaFactory is not available in this session.' });
+        return;
+      }
+      if (method === 'GET' && pathname === '/api/factory/status') {
+        sendJson(res, 200, await desktop.withBotClient((client) => client.factoryStatus(ports.interrupt)));
+        return;
+      }
+      if (method === 'POST' && pathname === '/api/factory/items') {
+        const body = (await readJsonBody(req)) as unknown as FactoryCreateItemRequest;
+        const result = await desktop.withBotClient((client) => client.createFactoryItem(body, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.factoryStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastFactoryStatus(snap);
+        sendJson(res, result.dryRun ? 200 : 201, result);
+        return;
+      }
+      if (method === 'POST' && pathname === '/api/factory/approve-all') {
+        const body = await readJsonBody(req);
+        let lane: FactoryLane | undefined;
+        if (typeof body['lane'] === 'string') {
+          if (!isFactoryLane(body['lane'])) {
+            sendJson(res, 400, { error: 'lane must be build or improve.' });
+            return;
+          }
+          lane = body['lane'];
+        }
+        const result = await desktop.withBotClient((client) => client.approveAllFactoryItems(lane, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.factoryStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastFactoryStatus(snap);
+        sendJson(res, 200, result);
+        return;
+      }
+      if (method === 'POST' && pathname === '/api/factory/pause') {
+        const body = await readJsonBody(req);
+        const reason = typeof body['reason'] === 'string' ? body['reason'] : undefined;
+        const snap = await desktop.withBotClient((client) => client.pauseFactory(reason, ports.interrupt));
+        broadcastFactoryStatus(snap);
+        sendJson(res, 200, snap);
+        return;
+      }
+      if (method === 'POST' && pathname === '/api/factory/resume') {
+        const snap = await desktop.withBotClient((client) => client.resumeFactory(ports.interrupt));
+        broadcastFactoryStatus(snap);
+        sendJson(res, 200, snap);
+        return;
+      }
+      if (method === 'PATCH' && pathname === '/api/factory/config') {
+        const body = (await readJsonBody(req)) as unknown as FactoryUpdateConfigRequest;
+        const config = await desktop.withBotClient((client) => client.updateFactoryConfig(body, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.factoryStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastFactoryStatus(snap);
+        sendJson(res, 200, config);
+        return;
+      }
+      if (method === 'POST' && pathname.startsWith('/api/factory/items/') && pathname.endsWith('/dispatch')) {
+        const itemId = decodeSegment(pathname.slice('/api/factory/items/'.length, -'/dispatch'.length));
+        if (itemId === undefined || itemId === '') {
+          sendJson(res, 400, { error: 'Invalid factory item id encoding.' });
+          return;
+        }
+        const body = (await readJsonBody(req)) as unknown as FactoryDispatchRequest;
+        const result = await desktop.withBotClient((client) => client.dispatchFactoryItem(itemId, body, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.factoryStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastFactoryStatus(snap);
+        sendJson(res, result.dryRun ? 200 : 202, result);
+        return;
+      }
+      if (method === 'POST' && pathname.startsWith('/api/factory/items/') && pathname.endsWith('/approve')) {
+        const itemId = decodeSegment(pathname.slice('/api/factory/items/'.length, -'/approve'.length));
+        if (itemId === undefined || itemId === '') {
+          sendJson(res, 400, { error: 'Invalid factory item id encoding.' });
+          return;
+        }
+        const body = (await readJsonBody(req)) as unknown as FactoryApproveRequest;
+        const result = await desktop.withBotClient((client) => client.approveFactoryItem(itemId, body, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.factoryStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastFactoryStatus(snap);
+        sendJson(res, 200, result);
+        return;
+      }
+      if (method === 'POST' && pathname.startsWith('/api/factory/items/') && pathname.endsWith('/reject')) {
+        const itemId = decodeSegment(pathname.slice('/api/factory/items/'.length, -'/reject'.length));
+        if (itemId === undefined || itemId === '') {
+          sendJson(res, 400, { error: 'Invalid factory item id encoding.' });
+          return;
+        }
+        const body = (await readJsonBody(req)) as unknown as FactoryRejectRequest;
+        const result = await desktop.withBotClient((client) => client.rejectFactoryItem(itemId, body, ports.interrupt));
+        const snap = await desktop.withBotClient((client) => client.factoryStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastFactoryStatus(snap);
+        sendJson(res, 200, result);
+        return;
+      }
+      if (pathname.startsWith('/api/factory/items/')) {
+        const itemId = decodeSegment(pathname.slice('/api/factory/items/'.length));
+        if (itemId === undefined || itemId === '') {
+          sendJson(res, 400, { error: 'Invalid factory item id encoding.' });
+          return;
+        }
+        if (method === 'GET') {
+          sendJson(res, 200, await desktop.withBotClient((client) => client.getFactoryItem(itemId, ports.interrupt)));
+          return;
+        }
+        if (method === 'DELETE') {
+          await desktop.withBotClient((client) => client.deleteFactoryItem(itemId, ports.interrupt));
+          const snap = await desktop.withBotClient((client) => client.factoryStatus(ports.interrupt)).catch(() => undefined);
+          if (snap !== undefined) broadcastFactoryStatus(snap);
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+      }
+    }
+
     sendJson(res, 404, { error: `Unknown API route ${method} ${pathname}.` });
   };
 
@@ -1368,10 +1515,48 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
     botStreamTask = loop();
   };
 
+  const factoryStreamAbort = new AbortController();
+  let factoryStreamTask: Promise<void> | undefined;
+  let factoryStreamStarted = false;
+  const ensureFactoryStream = (): void => {
+    if (desktop === undefined || factoryStreamStarted || factoryStreamAbort.signal.aborted) return;
+    factoryStreamStarted = true;
+    const loop = async (): Promise<void> => {
+      let retryMs = FACTORY_STREAM_RETRY_INITIAL_MS;
+      while (!factoryStreamAbort.signal.aborted && sseClients.size > 0) {
+        try {
+          await desktop.withBotClient(async (client) => {
+            if (typeof client.streamFactoryEvents !== 'function') return;
+            retryMs = FACTORY_STREAM_RETRY_INITIAL_MS;
+            await client.streamFactoryEvents((snap) => broadcastFactoryStatus(snap), factoryStreamAbort.signal);
+          });
+        } catch {
+          // Daemon may be stopped or restarting; retry with backoff while clients are attached.
+        }
+        if (factoryStreamAbort.signal.aborted || sseClients.size === 0) break;
+        await new Promise<void>((resolve) => {
+          const timer = ports.timers.setTimeout(() => {
+            factoryStreamAbort.signal.removeEventListener('abort', onAbort);
+            resolve();
+          }, retryMs);
+          const onAbort = (): void => {
+            ports.timers.clearTimeout(timer);
+            resolve();
+          };
+          factoryStreamAbort.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        retryMs = Math.min(retryMs * 2, FACTORY_STREAM_RETRY_MAX_MS);
+      }
+      factoryStreamStarted = false;
+    };
+    factoryStreamTask = loop();
+  };
+
   const originalSseAdd = sseClients.add.bind(sseClients);
   sseClients.add = (handle) => {
     const res = originalSseAdd(handle);
     ensureBotStream();
+    ensureFactoryStream();
     return res;
   };
 
@@ -1383,8 +1568,10 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
     },
     close: async () => {
       botStreamAbort.abort();
+      factoryStreamAbort.abort();
       for (const client of [...sseClients]) client.close();
       await botStreamTask?.catch(() => undefined);
+      await factoryStreamTask?.catch(() => undefined);
       await closeLanServers();
       server.closeAllConnections?.();
       await new Promise<void>((resolve) => {

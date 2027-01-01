@@ -1857,6 +1857,22 @@
         ]
       },
       {
+        "name": "FACTORY_STREAM_RETRY_INITIAL_MS",
+        "file": "packages/cli/src/webui/server.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "FACTORY_STREAM_RETRY_MAX_MS",
+        "file": "packages/cli/src/webui/server.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
         "name": "KEY_HEX_CHARS",
         "file": "packages/config/src/file-lock.ts",
         "lacks": [
@@ -2592,6 +2608,30 @@
         ]
       },
       {
+        "name": "FACTORY_SSE_KEEP_ALIVE_MS",
+        "file": "packages/runtime/src/service/factory-routes.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "FACTORY_RETRY_BASE_MS",
+        "file": "packages/runtime/src/service/factory-service.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "FACTORY_TICK_INTERVAL_MS",
+        "file": "packages/runtime/src/service/factory-service.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
         "name": "ADVISOR_MAX_FILE_CHARS",
         "file": "packages/runtime/src/service/workflow-service.ts",
         "lacks": [
@@ -3034,6 +3074,14 @@
       {
         "name": "DIAGNOSTICS_TOOL_TIMEOUT_MS",
         "file": "packages/tools/src/diagnostics/index.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "FACTORY_TOOL_TIMEOUT_MS",
+        "file": "packages/tools/src/factory/tools.ts",
         "lacks": [
           "kind",
           "row"

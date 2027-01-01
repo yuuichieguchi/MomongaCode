@@ -864,4 +864,32 @@ describe('workflow service & HTTP routes', () => {
     expectSchema('CodeGraphResponse', deletedSinceHead.json);
     expect(deletedSinceHead.json.delta.removedModules).toEqual(['removed.ts']);
   });
+
+  it('applies a clean worktree branch even when untracked .momonga/ exists, while still rejecting real dirty files', async () => {
+    const h = createInMemoryWorkflowHarness();
+    await initGitRepo(h.layout.projectReal, h.layout.home);
+    const exec = createHostExec(gitEnvOf(h.layout.home));
+    const signal = new AbortController().signal;
+
+    const wtRoute = `/${['v1', `worktrees?cwd=${encodeURIComponent(h.layout.projectReal)}`].join('/')}`;
+    const created = await h.http('POST', wtRoute, { body: { action: 'create', name: 'factory-apply' } });
+    expect(created.status).toBe(200);
+    const wtPath = created.json.createdPath as string;
+
+    fs.writeFileSync(path.join(wtPath, 'feature.ts'), 'export const ok = true;\n');
+    await exec('git', ['-C', wtPath, 'add', 'feature.ts'], { signal });
+    await exec('git', ['-C', wtPath, 'commit', '-m', 'add feature'], { signal });
+
+    // Real dirty file in primary repo must still be rejected with 409 root_dirty
+    const scratchPath = path.join(h.layout.projectReal, 'scratch.txt');
+    fs.writeFileSync(scratchPath, 'dirty\n');
+    const dirtyApply = await h.http('POST', wtRoute, { body: { action: 'apply', path: wtPath, dryRun: false } });
+    expect({ status: dirtyApply.status, code: dirtyApply.json?.error?.code }).toEqual({ status: 409, code: 'root_dirty' });
+    fs.unlinkSync(scratchPath);
+
+    // Untracked .momonga/ (containing the managed worktree itself) must NOT block apply
+    const cleanApply = await h.http('POST', wtRoute, { body: { action: 'apply', path: wtPath, dryRun: false } });
+    expect(cleanApply.status).toBe(200);
+    expect(fs.existsSync(path.join(h.layout.projectReal, 'feature.ts'))).toBe(true);
+  });
 });

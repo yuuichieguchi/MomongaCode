@@ -25,6 +25,7 @@ import { listJobs, watchJob } from './jobs.ts';
 import { advisorConsultCommand, forkSessionCommand, parseUndoScope, undoSessionCommand, worktreeCommand } from './workflow.ts';
 import { oracleCheckCommand, oracleEvolveCommand, oracleListCommand, oracleMutateCommand } from './oracle.ts';
 import { botCreateCommand, botInboxCommand, botListCommand, botPauseCommand, botRemoveCommand, botResolveCommand, botResumeCommand, botRoutineAddCommand, botRoutinePauseCommand, botRoutineRemoveCommand, botRunCommand } from './bot.ts';
+import { factoryAddCommand, factoryApproveCommand, factoryConfigCommand, factoryDispatchCommand, factoryListCommand, factoryPauseCommand, factoryRejectCommand, factoryResumeCommand, factoryStatusCommand } from './factory.ts';
 import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } from './models.ts';
 import type { FormOption, ModelsForm, ModelsShell } from './models.ts';
 import { computerUseDoctor, computerUseVerify } from './computer-use.ts';
@@ -1445,7 +1446,170 @@ const registerBot: CommandGroup = (program, deps) => {
     });
 };
 
-export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerWorkflow, registerOracle, registerBot, registerMemory, registerRule, registerSessions, registerSkill, registerComputerUse, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
+const registerFactory: CommandGroup = (program, deps) => {
+  const factory = program
+    .command('factory')
+    .description('operate MomongaFactory (Build + Improve dual-lane autonomous pipeline)')
+    .option('--json', 'print the status as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await factoryStatusCommand(deps.ports, await pathsOf(deps.ports), options.json === true));
+    });
+  factory
+    .command('status')
+    .description('show MomongaFactory KPIs, team grid, and active queue')
+    .option('--json', 'print the status as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await factoryStatusCommand(deps.ports, await pathsOf(deps.ports), options.json === true));
+    });
+  factory
+    .command('list')
+    .description('list Factory items filtered by lane, stage, or bot')
+    .option('--lane <lane>', 'filter by lane (build or improve)')
+    .option('--stage <stage>', 'filter by stage')
+    .option('--bot <bot>', 'filter by bot id or name')
+    .option('--json', 'print the items as JSON')
+    .action(async (options: { lane?: string; stage?: string; bot?: string; json?: true }) => {
+      deps.complete(
+        await factoryListCommand(deps.ports, await pathsOf(deps.ports), {
+          ...(options.lane === undefined ? {} : { lane: options.lane }),
+          ...(options.stage === undefined ? {} : { stage: options.stage }),
+          ...(options.bot === undefined ? {} : { bot: options.bot }),
+          json: options.json === true,
+        }),
+      );
+    });
+  factory
+    .command('add <title>')
+    .description('add a Build code item to MomongaFactory')
+    .option('--detail <text>', 'detailed specification for the item')
+    .option('--category <cat>', 'category tag')
+    .option('--bot <bot>', 'assign to a bot id or name')
+    .option('--cwd <folder>', 'workspace folder')
+    .option('--dry-run', 'validate without persisting')
+    .option('--json', 'print the result as JSON')
+    .action(async (title: string, options: { detail?: string; category?: string; bot?: string; cwd?: string; dryRun?: true; json?: true }) => {
+      deps.complete(
+        await factoryAddCommand(deps.ports, await pathsOf(deps.ports), {
+          lane: 'build',
+          title,
+          ...(options.detail === undefined ? {} : { detail: options.detail }),
+          ...(options.category === undefined ? {} : { category: options.category }),
+          ...(options.bot === undefined ? {} : { bot: options.bot }),
+          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+          dryRun: options.dryRun === true,
+          json: options.json === true,
+        }),
+      );
+    });
+  factory
+    .command('mistake <title>')
+    .description('record a mistake in the Improve self-improving lane')
+    .option('--detail <text>', 'description of the recurring failure')
+    .option('--category <cat>', 'category tag')
+    .option('--bot <bot>', 'assign to a bot id or name')
+    .option('--cwd <folder>', 'workspace folder')
+    .option('--dry-run', 'validate without persisting')
+    .option('--json', 'print the result as JSON')
+    .action(async (title: string, options: { detail?: string; category?: string; bot?: string; cwd?: string; dryRun?: true; json?: true }) => {
+      deps.complete(
+        await factoryAddCommand(deps.ports, await pathsOf(deps.ports), {
+          lane: 'improve',
+          title,
+          ...(options.detail === undefined ? {} : { detail: options.detail }),
+          ...(options.category === undefined ? {} : { category: options.category }),
+          ...(options.bot === undefined ? {} : { bot: options.bot }),
+          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+          dryRun: options.dryRun === true,
+          json: options.json === true,
+        }),
+      );
+    });
+  factory
+    .command('dispatch <id>')
+    .description('dispatch a queued Factory item to a bot')
+    .option('--bot <bot>', 'assigned bot id or name')
+    .option('--dry-run', 'preview dispatch without running')
+    .option('--json', 'print the result as JSON')
+    .action(async (id: string, options: { bot?: string; dryRun?: true; json?: true }) => {
+      deps.complete(
+        await factoryDispatchCommand(deps.ports, await pathsOf(deps.ports), id, {
+          ...(options.bot === undefined ? {} : { bot: options.bot }),
+          dryRun: options.dryRun === true,
+          json: options.json === true,
+        }),
+      );
+    });
+  factory
+    .command('approve [id]')
+    .description('approve a verified Factory item (or --all eligible verified items)')
+    .option('--all', 'approve every verified conflict-free item waiting for approval')
+    .option('--lane <lane>', 'restrict --all to build or improve')
+    .option('--dry-run', 'preview approval without activating')
+    .option('--json', 'print the result as JSON')
+    .action(async (id: string | undefined, options: { all?: true; lane?: string; dryRun?: true; json?: true }) => {
+      deps.complete(
+        await factoryApproveCommand(deps.ports, await pathsOf(deps.ports), id, {
+          all: options.all === true,
+          ...(options.lane === undefined ? {} : { lane: options.lane }),
+          ...(options.dryRun === true ? { dryRun: true } : {}),
+          json: options.json === true,
+        }),
+      );
+    });
+  factory
+    .command('reject <id>')
+    .description('reject a Factory item (or --requeue for revision)')
+    .option('--reason <text>', 'reason for rejection or requested change')
+    .option('--requeue', 'send item back to the queue for another pass')
+    .option('--json', 'print the result as JSON')
+    .action(async (id: string, options: { reason?: string; requeue?: true; json?: true }) => {
+      deps.complete(
+        await factoryRejectCommand(deps.ports, await pathsOf(deps.ports), id, {
+          ...(options.reason === undefined ? {} : { reason: options.reason }),
+          requeue: options.requeue === true,
+          json: options.json === true,
+        }),
+      );
+    });
+  factory
+    .command('pause')
+    .description('pause MomongaFactory auto-dispatch')
+    .option('--reason <text>', 'optional pause reason')
+    .option('--json', 'print the status as JSON')
+    .action(async (options: { reason?: string; json?: true }) => {
+      deps.complete(
+        await factoryPauseCommand(deps.ports, await pathsOf(deps.ports), {
+          ...(options.reason === undefined ? {} : { reason: options.reason }),
+          json: options.json === true,
+        }),
+      );
+    });
+  factory
+    .command('resume')
+    .description('resume MomongaFactory auto-dispatch')
+    .option('--json', 'print the status as JSON')
+    .action(async (options: { json?: true }) => {
+      deps.complete(await factoryResumeCommand(deps.ports, await pathsOf(deps.ports), options.json === true));
+    });
+  factory
+    .command('config')
+    .description('update MomongaFactory auto-dispatch or concurrency settings')
+    .option('--auto', 'enable auto-dispatch')
+    .option('--no-auto', 'disable auto-dispatch')
+    .option('--max-concurrent <n>', 'maximum concurrent Factory dispatches (1..12)')
+    .option('--json', 'print the config as JSON')
+    .action(async (options: { auto?: boolean; maxConcurrent?: string; json?: true }) => {
+      deps.complete(
+        await factoryConfigCommand(deps.ports, await pathsOf(deps.ports), {
+          ...(options.auto === undefined ? {} : { autoDispatch: options.auto }),
+          ...(options.maxConcurrent === undefined ? {} : { maxConcurrent: options.maxConcurrent }),
+          json: options.json === true,
+        }),
+      );
+    });
+};
+
+export const PRODUCT_COMMAND_GROUPS: readonly CommandGroup[] = [registerElicit, registerMcp, registerLsp, registerAuth, registerRunTree, registerWorkflow, registerOracle, registerBot, registerFactory, registerMemory, registerRule, registerSessions, registerSkill, registerComputerUse, registerCost, registerReliability, registerPermissions, registerEvaluate, registerAutoMode, registerContext, registerSecret, registerModels, registerPolicy, registerSandbox, registerInspect, registerTrust, registerProjectCheck];
 
 export const registerProductCommands = (program: Command, deps: ProgramDeps): void => {
   for (const group of PRODUCT_COMMAND_GROUPS) group(program, deps);

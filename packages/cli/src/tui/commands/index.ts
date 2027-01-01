@@ -40,8 +40,9 @@ import { webuiCommand } from './webui.ts';
 import { advisorSlashCommand, forkCommand, redoCommand, undoCommand, worktreeSlashCommand } from './workflow.ts';
 import { oracleCommand } from './oracle.ts';
 import { botCommand } from './bot.ts';
+import { factoryCommand } from './factory.ts';
 import { proofCommand } from './proof.ts';
 
-export const DEFAULT_SLASH_COMMANDS: readonly SlashCommand[] = [...BUILTIN_SLASH_COMMANDS, clearCommand, compactCommand, undoCommand, redoCommand, forkCommand, worktreeSlashCommand, advisorSlashCommand, oracleCommand, botCommand, proofCommand, computerUseCommand, planCommand, delegateCommand, resumeCommand, renameCommand, sessionsCommand, autoModeCommand, effortCommand, styleCommand, polishCommand, markersCommand, memoryCommand, ruleCommand, tuiCommand, webuiCommand, terminalCommand, themeCommand, keybindingsCommand, configCommand, contextCommand, permissionsCommand, trustCommand, secretCommand, hooksCommand, mcpCommand, initCommand, inspectCommand, reportCommand, copyCommand, skillsCommand, agentsCommand, networkCommand, ...shellSlashCommands];
+export const DEFAULT_SLASH_COMMANDS: readonly SlashCommand[] = [...BUILTIN_SLASH_COMMANDS, clearCommand, compactCommand, undoCommand, redoCommand, forkCommand, worktreeSlashCommand, advisorSlashCommand, oracleCommand, botCommand, factoryCommand, proofCommand, computerUseCommand, planCommand, delegateCommand, resumeCommand, renameCommand, sessionsCommand, autoModeCommand, effortCommand, styleCommand, polishCommand, markersCommand, memoryCommand, ruleCommand, tuiCommand, webuiCommand, terminalCommand, themeCommand, keybindingsCommand, configCommand, contextCommand, permissionsCommand, trustCommand, secretCommand, hooksCommand, mcpCommand, initCommand, inspectCommand, reportCommand, copyCommand, skillsCommand, agentsCommand, networkCommand, ...shellSlashCommands];
 
 export const sessionSlashCommands = (base: readonly SlashCommand[], flows: PlanFlows): readonly SlashCommand[] => [...base, modelPickerCommand(flows), ...planSlashCommands(flows)];
