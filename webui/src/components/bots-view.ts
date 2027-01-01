@@ -1,5 +1,13 @@
 import { api } from '../api.ts';
-import { OPEN_OUT_ICON, buildBotThreadHtml, folderBaseName, formatShortTime, formatTime12h } from '../bot-thread.ts';
+import {
+  OPEN_OUT_ICON,
+  buildBotThreadHtml,
+  folderBaseName,
+  formatShortTime,
+  formatTime12h,
+  latestInboxOf,
+  latestRunOf,
+} from '../bot-thread.ts';
 import { escapeHtml } from '../markdown.ts';
 import type { BotInboxItem, BotRecord, BotRoutineRecord, BotRunRecord, BotStatusSnapshot } from '../types.ts';
 
@@ -117,7 +125,7 @@ const botStateLabel = (bot: BotRecord, pausedAll: boolean): string => {
 
 const previewForBot = (bot: BotRecord, runs: readonly BotRunRecord[], inbox: readonly BotInboxItem[]): { text: string; timeIso?: string; unread: boolean } => {
   const botRuns = runs.filter((r) => r.botId === bot.id);
-  const lastRun = botRuns[botRuns.length - 1];
+  const lastRun = latestRunOf(botRuns);
   const botInbox = inbox.filter((item) => item.botId === bot.id);
   const unread = botInbox.some((item) => !item.read || (item.kind === 'approval' && item.resolution === undefined));
   if (lastRun) {
@@ -127,7 +135,7 @@ const previewForBot = (bot: BotRecord, runs: readonly BotRunRecord[], inbox: rea
         : lastRun.summary ?? lastRun.error ?? lastRun.prompt;
     return { text, timeIso: lastRun.finishedAt ?? lastRun.startedAt, unread };
   }
-  const latestInbox = botInbox[botInbox.length - 1];
+  const latestInbox = latestInboxOf(botInbox);
   if (latestInbox) {
     return { text: latestInbox.detail || latestInbox.title, timeIso: latestInbox.createdAt, unread };
   }
@@ -362,7 +370,7 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
 
     const routines = snap.routines.filter((r) => r.botId === activeBot.id);
     const botRuns = snap.runs.filter((r) => r.botId === activeBot.id);
-    const lastRun = botRuns[botRuns.length - 1];
+    const lastRun = latestRunOf(botRuns);
     const stateText = botStateLabel(activeBot, snap.pausedAll);
     const previewLine =
       lastRun?.status === 'running'
@@ -782,21 +790,32 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
     const fd = new FormData(form);
     if (form.id === 'mbot-create-form') {
       const budgetRaw = String(fd.get('maxCostPerDayUsd') ?? '').trim();
+      const instructions = String(fd.get('instructions') ?? '').trim();
       const payload: Record<string, unknown> = {
         name: String(fd.get('name') ?? '').trim(),
         role: 'specialist',
         permissionMode: String(fd.get('permissionMode') ?? 'auto'),
         worktreeMode: String(fd.get('worktreeMode') ?? 'isolated'),
         cwd: String(fd.get('cwd') ?? options.defaultCwd).trim(),
-        instructions: String(fd.get('instructions') ?? '').trim(),
+        instructions,
       };
       if (budgetRaw !== '') payload['maxCostPerDayUsd'] = Number(budgetRaw);
       void api
         .createBot(payload)
-        .then((created) => {
+        .then(async (created) => {
           selectedBotId = created.id;
           closeModal();
           options.toast(`${created.name} created.`);
+          if (instructions !== '') {
+            pendingOptimisticPrompt = { botId: created.id, text: instructions, prevRunCount: 0 };
+            renderAll(true);
+            try {
+              await api.triggerBot(created.id, { prompt: instructions });
+            } catch (err) {
+              pendingOptimisticPrompt = undefined;
+              options.toast(err instanceof Error ? err.message : String(err));
+            }
+          }
           return refreshStatus();
         })
         .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));

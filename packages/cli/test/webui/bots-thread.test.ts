@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildBotThreadHtml } from '../../../../webui/src/bot-thread.ts';
+import { buildBotThreadHtml, latestRunOf } from '../../../../webui/src/bot-thread.ts';
 import type { BotRecord, BotRunRecord } from '../../../../webui/src/types.ts';
 
 const makeBot = (instructions: string): BotRecord => ({
@@ -27,7 +27,7 @@ const makeRun = (overrides: Partial<BotRunRecord> = {}): BotRunRecord => ({
   botId: 'bot-1',
   botName: 'Reviewer',
   triggerKind: 'manual',
-  prompt: 'Run the test suite in an isolated worktree and check for regressions.',
+  prompt: 'Run tests in an isolated git worktree and report regressions.',
   status: 'completed',
   summary: 'All 2 tests passed in isolated worktree.',
   worktreePath: '/tmp/wt-reviewer',
@@ -39,43 +39,27 @@ const makeRun = (overrides: Partial<BotRunRecord> = {}): BotRunRecord => ({
 const rowsOf = (html: string): string[] => [...html.matchAll(/<div class="mbot-msg-row (user|bot)">[\s\S]*?<\/div>\s*<\/div>/g)].map((m) => m[0]);
 
 describe('MomongaBot thread rendering', () => {
-  it('renders bot instructions immediately as the first user bubble on the right with zero bot bubbles', () => {
-    const html = buildBotThreadHtml({
-      bot: makeBot('Run tests in an isolated git worktree and report regressions.'),
-      runs: [],
-      pendingApprovals: [],
-    });
-
-    expect(html).toContain('mbot-time-divider');
-    const rows = rowsOf(html);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toContain('mbot-msg-row user');
-    expect(rows[0]).toContain('Run tests in an isolated git worktree and report regressions.');
-    expect(html).not.toContain('mbot-msg-row bot');
-  });
-
-  it('keeps the initial instructions user bubble when a follow-up message is optimistically pending', () => {
+  it('shows the optimistic initial prompt with typing dots immediately after Create Bot', () => {
     const html = buildBotThreadHtml({
       bot: makeBot('Run tests in an isolated git worktree and report regressions.'),
       runs: [],
       pendingApprovals: [],
       pendingOptimisticPrompt: {
         botId: 'bot-1',
-        text: 'Check src/app.test.mjs now.',
+        text: 'Run tests in an isolated git worktree and report regressions.',
       },
     });
 
+    expect(html).toContain('mbot-time-divider');
     const rows = rowsOf(html);
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(2);
     expect(rows[0]).toContain('mbot-msg-row user');
     expect(rows[0]).toContain('Run tests in an isolated git worktree and report regressions.');
-    expect(rows[1]).toContain('mbot-msg-row user');
-    expect(rows[1]).toContain('Check src/app.test.mjs now.');
-    expect(rows[2]).toContain('mbot-msg-row bot');
-    expect(rows[2]).toContain('mbot-typing');
+    expect(rows[1]).toContain('mbot-msg-row bot');
+    expect(rows[1]).toContain('mbot-typing');
   });
 
-  it('keeps the initial instructions user bubble after the bot finishes replying and shows Changes & Proof', () => {
+  it('shows the completed initial run once with real bot reply and Changes & Proof (no duplicate instruction bubble)', () => {
     const html = buildBotThreadHtml({
       bot: makeBot('Run tests in an isolated git worktree and report regressions.'),
       runs: [makeRun()],
@@ -83,23 +67,44 @@ describe('MomongaBot thread rendering', () => {
     });
 
     const userMatches = [...html.matchAll(/<div class="mbot-msg-row user"><div class="mbot-bubble mbot-bubble-user">([^<]*)<\/div><\/div>/g)].map((m) => m[1]);
-    expect(userMatches).toEqual([
-      'Run tests in an isolated git worktree and report regressions.',
-      'Run the test suite in an isolated worktree and check for regressions.',
-    ]);
+    expect(userMatches).toEqual(['Run tests in an isolated git worktree and report regressions.']);
     expect(html).toContain('All 2 tests passed in isolated worktree.');
     expect(html).toContain('Changes &amp; Proof');
-    const firstUserIdx = html.indexOf('Run tests in an isolated git worktree and report regressions.');
-    const secondUserIdx = html.indexOf('Run the test suite in an isolated worktree and check for regressions.');
-    const botReplyIdx = html.indexOf('All 2 tests passed in isolated worktree.');
-    expect(firstUserIdx).toBeGreaterThan(-1);
-    expect(firstUserIdx).toBeLessThan(secondUserIdx);
-    expect(secondUserIdx).toBeLessThan(botReplyIdx);
   });
 
-  it('renders an empty thread when instructions are blank and there are no runs', () => {
+  it('preserves chronological order even when API returns runs newest-first', () => {
+    const first = makeRun();
+    const second = makeRun({
+      id: 'run-2',
+      prompt: 'Summarize what changed and confirm we are ready to ship.',
+      summary: 'Isolated worktree is clean and ready to ship.',
+      startedAt: '2026-12-31T12:02:00.000Z',
+      finishedAt: '2026-12-31T12:02:05.000Z',
+    });
+    // bot-service.ts returns runs newest-first via .reverse().
     const html = buildBotThreadHtml({
-      bot: makeBot('   '),
+      bot: makeBot('Run tests in an isolated git worktree and report regressions.'),
+      runs: [second, first],
+      pendingApprovals: [],
+    });
+
+    const userMatches = [...html.matchAll(/<div class="mbot-msg-row user"><div class="mbot-bubble mbot-bubble-user">([^<]*)<\/div><\/div>/g)].map((m) => m[1]);
+    expect(userMatches).toEqual([
+      'Run tests in an isolated git worktree and report regressions.',
+      'Summarize what changed and confirm we are ready to ship.',
+    ]);
+    const r1 = html.indexOf('All 2 tests passed in isolated worktree.');
+    const u2 = html.indexOf('Summarize what changed and confirm we are ready to ship.');
+    const r2 = html.indexOf('Isolated worktree is clean and ready to ship.');
+    expect(r1).toBeGreaterThan(-1);
+    expect(r1).toBeLessThan(u2);
+    expect(u2).toBeLessThan(r2);
+    expect(latestRunOf([second, first])?.id).toBe('run-2');
+  });
+
+  it('renders an empty thread when there are no runs and no optimistic prompt even if instructions are set', () => {
+    const html = buildBotThreadHtml({
+      bot: makeBot('Run tests in an isolated git worktree and report regressions.'),
       runs: [],
       pendingApprovals: [],
     });

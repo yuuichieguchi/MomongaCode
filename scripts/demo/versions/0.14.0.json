@@ -21,7 +21,7 @@
       "id": "create-momongabot",
       "surface": "webui-desktop",
       "badge": "1/3 · Create a MomongaBot",
-      "caption": "1/3  Switch to MomongaBot and create a persistent bot with Auto-Review and isolated git worktree.",
+      "caption": "1/3  Create a MomongaBot — your initial instructions run immediately in an isolated git worktree.",
       "steps": [
         { "do": "hold", "ms": 300 },
         { "do": "clickWeb", "selector": "#mode-bot-btn", "zoom": 1.0 },
@@ -32,6 +32,8 @@
         { "do": "typeWeb", "selector": "#mbot-create-form textarea[name=\"instructions\"]", "text": "Run tests in an isolated git worktree and report regressions.", "submit": false, "zoom": 1.0 },
         { "do": "clickWeb", "selector": "#mbot-create-form button[type=\"submit\"]", "zoom": 1.0 },
         { "do": "waitWeb", "text": "Reviewer's workspace", "maxMs": 10000 },
+        { "do": "waitWeb", "text": "All 2 tests passed in isolated worktree", "maxMs": 10000 },
+        { "do": "waitWeb", "text": "Changes & Proof", "maxMs": 10000 },
         { "do": "hold", "ms": 1400 }
       ]
     },
@@ -39,19 +41,18 @@
       "id": "chat-and-routines",
       "surface": "webui-desktop",
       "badge": "2/3 · Chat & Schedule Routines",
-      "caption": "2/3  Chat directly with Reviewer, open Changes & Proof from the thread, and add a daily routine.",
+      "caption": "2/3  Follow up directly in the thread and add a daily routine with skip-on-sleep semantics.",
       "steps": [
-        { "do": "typeWeb", "selector": "#mbot-message-input", "text": "Run the test suite in an isolated worktree and check for regressions.", "submit": true, "zoom": 1.0 },
-        { "do": "waitWeb", "text": "All 2 tests passed in isolated worktree", "maxMs": 10000 },
-        { "do": "waitWeb", "text": "Changes & Proof", "maxMs": 10000 },
-        { "do": "hold", "ms": 1500 },
+        { "do": "typeWeb", "selector": "#mbot-message-input", "text": "Summarize what changed and confirm we are ready to ship.", "submit": true, "zoom": 1.0 },
+        { "do": "waitWeb", "text": "ready to ship.", "maxMs": 10000 },
+        { "do": "hold", "ms": 1300 },
         { "do": "clickWeb", "selector": "#mbot-add-routine-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mbot-routine-form input[name=\"name\"]", "maxMs": 10000 },
         { "do": "typeWeb", "selector": "#mbot-routine-form input[name=\"name\"]", "text": "Nightly test check", "submit": false, "zoom": 1.0 },
         { "do": "typeWeb", "selector": "#mbot-routine-form textarea[name=\"prompt\"]", "text": "Run node --test and summarize regressions.", "submit": false, "zoom": 1.0 },
         { "do": "clickWeb", "selector": "#mbot-routine-form button[type=\"submit\"]", "zoom": 1.0 },
         { "do": "waitWeb", "text": "Every day at 9:00 AM", "maxMs": 10000 },
-        { "do": "hold", "ms": 1400 }
+        { "do": "hold", "ms": 1200 }
       ]
     },
     {
@@ -69,14 +70,18 @@
         { "do": "waitWeb", "text": "Weekdays at 6:00 PM", "maxMs": 10000 },
         { "do": "clickWeb", "selector": ".mbot-routine-row:last-of-type [data-toggle-routine]", "zoom": 1.0 },
         { "do": "waitWeb", "text": "Paused", "maxMs": 10000 },
-        { "do": "hold", "ms": 1600 }
+        { "do": "hold", "ms": 1500 }
       ]
     }
   ],
   "replies": [
     {
+      "match": "ready to ship",
+      "text": "No regressions in src/app.test.mjs. Isolated worktree is clean and ready to ship."
+    },
+    {
       "match": "[Bot Instructions for Reviewer]",
-      "text": "All 2 tests passed in isolated worktree (0 regressions). Verified src/app.test.mjs cleanly — ready to merge."
+      "text": "All 2 tests passed in isolated worktree (0 regressions). Verified src/app.test.mjs cleanly."
     },
     {
       "tool": "LoadTools",

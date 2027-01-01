@@ -36,26 +36,42 @@ export type BotThreadRenderInput = {
   readonly pendingOptimisticPrompt?: { readonly botId: string; readonly text: string };
 };
 
+export const sortRunsChronological = (runs: readonly BotRunRecord[]): BotRunRecord[] =>
+  [...runs].sort((a, b) => {
+    const cmp = a.startedAt.localeCompare(b.startedAt);
+    return cmp !== 0 ? cmp : a.id.localeCompare(b.id);
+  });
+
+export const latestRunOf = (runs: readonly BotRunRecord[]): BotRunRecord | undefined => {
+  const ordered = sortRunsChronological(runs);
+  return ordered[ordered.length - 1];
+};
+
+export const latestInboxOf = (inbox: readonly BotInboxItem[]): BotInboxItem | undefined => {
+  if (inbox.length === 0) return undefined;
+  const ordered = [...inbox].sort((a, b) => {
+    const cmp = a.createdAt.localeCompare(b.createdAt);
+    return cmp !== 0 ? cmp : a.id.localeCompare(b.id);
+  });
+  return ordered[ordered.length - 1];
+};
+
 export const buildBotThreadHtml = ({
   bot,
   runs,
   pendingApprovals,
   pendingOptimisticPrompt,
 }: BotThreadRenderInput): string => {
+  const orderedRuns = sortRunsChronological(runs);
   const messageBlocks: string[] = [];
-  const initialInstructions = bot.instructions.trim();
   const hasOptimistic = pendingOptimisticPrompt !== undefined && pendingOptimisticPrompt.botId === bot.id;
-  const hasThreadContent = initialInstructions !== '' || runs.length > 0 || hasOptimistic || pendingApprovals.length > 0;
+  const hasThreadContent = orderedRuns.length > 0 || hasOptimistic || pendingApprovals.length > 0;
   if (hasThreadContent) {
-    const dividerTime = bot.createdAt ?? runs[0]?.startedAt ?? pendingApprovals[0]?.createdAt;
+    const dividerTime = orderedRuns[0]?.startedAt ?? pendingApprovals[0]?.createdAt ?? bot.createdAt;
     messageBlocks.push(`<div class="mbot-time-divider">${escapeHtml(formatShortTime(dividerTime) || 'Today')}</div>`);
   }
 
-  if (initialInstructions !== '') {
-    messageBlocks.push(`<div class="mbot-msg-row user"><div class="mbot-bubble mbot-bubble-user">${escapeHtml(initialInstructions)}</div></div>`);
-  }
-
-  for (const run of runs) {
+  for (const run of orderedRuns) {
     messageBlocks.push(`<div class="mbot-msg-row user"><div class="mbot-bubble mbot-bubble-user">${escapeHtml(run.prompt)}</div></div>`);
     if (run.status === 'running' || run.status === 'queued') {
       messageBlocks.push(`<div class="mbot-msg-row bot"><div class="mbot-bubble mbot-bubble-bot mbot-typing" aria-label="Running"><span></span><span></span><span></span></div></div>`);
