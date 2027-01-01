@@ -12,7 +12,7 @@ import type { FakeRoute, FakeScriptedReply, FakeStreamChunk } from '../../packag
 import { RIPGREP_TARGETS, ripgrepCacheDir } from '../ripgrep-release.ts';
 import { launchHeadlessChromeCdp, resolveChromeBinary } from './chrome.ts';
 import type { CdpClient } from './chrome.ts';
-import type { DemoProjectSpec } from './plan.ts';
+import type { DemoFactorySeedItem, DemoFactorySeedSpec, DemoProjectSpec } from './plan.ts';
 import type { BrowserMeta, BrowserSnapshot, CellPoint, CellRect, CellSpan, DemoRecording, RecordedScene, RecordedSegment, TerminalSnapshot } from './recording.ts';
 import { DEFAULT_CLICK_ZOOM, DEFAULT_FOCUS_ZOOM, DEFAULT_TYPE_ZOOM, keyChordOf, namesAnAccount } from './steps.ts';
 import type { DemoReply, DemoSceneSpec, DemoStep, DemoSurface } from './steps.ts';
@@ -408,6 +408,145 @@ const scriptAndRoutesOfReplies = (replies: readonly DemoReply[]): { script: Fake
     }
   }
   return { script, routes };
+};
+
+const lastUserMessageText = (body: unknown): string => {
+  if (typeof body !== 'object' || body === null || !('messages' in body)) return '';
+  const messages = (body as { messages?: unknown }).messages;
+  if (!Array.isArray(messages)) return '';
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (typeof msg === 'object' && msg !== null && (msg as { role?: unknown }).role === 'user') {
+      const content = (msg as { content?: unknown }).content;
+      return typeof content === 'string' ? content : JSON.stringify(content ?? '');
+    }
+  }
+  return '';
+};
+
+const factorySeedRoutesOf = (seed: DemoFactorySeedSpec | undefined): FakeRoute[] => {
+  const items = seed?.items ?? [];
+  const routes: FakeRoute[] = [];
+  items.forEach((item, idx) => {
+    const titleNeedle = item.title;
+    if (item.stage === 'working') {
+      routes.push({
+        match: (body) => lastUserMessageText(body).includes(titleNeedle),
+        reply: { kind: 'keep-alive', everyMs: 2_000 },
+      });
+      return;
+    }
+    if (item.stage === 'live' || item.stage === 'review') {
+      const cat = item.category ?? 'tests';
+      const replyText =
+        item.lane === 'improve'
+          ? `Root cause identified for ${item.title}.\n\nFACTORY_RULE_JSON: {"target":"factory/${cat}-seed-${idx + 1}","text":"Guard ${item.title} (${cat}) before reporting green.","scope":"project"}`
+          : `Implemented ${item.title} cleanly in isolated git worktree and verified checks pass.`;
+      routes.push({
+        match: (body) => lastUserMessageText(body).includes(titleNeedle),
+        reply: demoStreamedReply(replyText),
+      });
+    }
+  });
+  return routes;
+};
+
+const SEED_WAIT_BOUND_MS = 30_000;
+const SEED_WAIT_POLL_MS = 200;
+
+const seedDemoFactory = async (
+  cliBundle: string,
+  projectDir: string,
+  env: Readonly<Record<string, string>>,
+  seed: DemoFactorySeedSpec,
+): Promise<void> => {
+  const runCliJson = async <T>(args: readonly string[]): Promise<T> => {
+    const { stdout } = await execFileAsync(process.execPath, [cliBundle, ...args], {
+      cwd: projectDir,
+      env,
+      timeout: TRUST_TIMEOUT_MS,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return JSON.parse(stdout) as T;
+  };
+
+  if (seed.maxConcurrent !== undefined) {
+    await execFileAsync(process.execPath, [cliBundle, 'factory', 'config', '--max-concurrent', String(seed.maxConcurrent), '--json'], {
+      cwd: projectDir,
+      env,
+      timeout: TRUST_TIMEOUT_MS,
+    });
+  }
+
+  for (const bot of seed.bots) {
+    const args = ['bot', 'create', bot.name, '--role', bot.role ?? 'specialist', '--instructions', bot.instructions, '--cwd', projectDir, '--json'];
+    await execFileAsync(process.execPath, [cliBundle, ...args], { cwd: projectDir, env, timeout: TRUST_TIMEOUT_MS });
+  }
+
+  const items = seed.items ?? [];
+  if (items.length === 0) return;
+
+  const createSeedItem = async (item: DemoFactorySeedItem): Promise<{ id: string; number: number }> => {
+    const sub = item.lane === 'improve' ? 'mistake' : 'add';
+    const args = ['factory', sub, item.title];
+    if (item.detail !== undefined && item.detail !== '') args.push('--detail', item.detail);
+    if (item.category !== undefined) args.push('--category', item.category);
+    if (item.bot !== undefined) args.push('--bot', item.bot);
+    args.push('--cwd', projectDir, '--json');
+    const res = await runCliJson<{ item: { id: string; number: number } }>(args);
+    return res.item;
+  };
+
+  const waitFactoryStages = async (ids: readonly string[], expectedStage: DemoFactorySeedItem['stage']): Promise<void> => {
+    if (ids.length === 0) return;
+    const deadline = Date.now() + SEED_WAIT_BOUND_MS;
+    while (Date.now() < deadline) {
+      const snap = await runCliJson<{ items: Array<{ id: string; number: number; stage: string; lastError?: string }> }>(['factory', 'status', '--json']);
+      const matched = ids.map((id) => snap.items.find((it) => it.id === id));
+      if (matched.every((it) => it?.stage === expectedStage)) return;
+      await sleep(SEED_WAIT_POLL_MS);
+    }
+    const snap = await runCliJson<{ items: Array<{ id: string; number: number; title: string; stage: string; lastError?: string }> }>(['factory', 'status', '--json']);
+    const summary = ids
+      .map((id) => {
+        const it = snap.items.find((entry) => entry.id === id);
+        return it ? `#${it.number} ${it.title}: ${it.stage}${it.lastError ? ` (${it.lastError})` : ''}` : `${id}: missing`;
+      })
+      .join('; ');
+    throw new Error(`timed out waiting for factorySeed items to reach "${expectedStage}": ${summary}`);
+  };
+
+  // Phase A: live items (create -> wait review -> approve -> wait live)
+  const liveSpecs = items.filter((item) => item.stage === 'live');
+  const liveCreated: Array<{ id: string; number: number }> = [];
+  for (const item of liveSpecs) liveCreated.push(await createSeedItem(item));
+  await waitFactoryStages(liveCreated.map((it) => it.id), 'review');
+  for (const it of liveCreated) {
+    await execFileAsync(process.execPath, [cliBundle, 'factory', 'approve', String(it.number), '--json'], {
+      cwd: projectDir,
+      env,
+      timeout: TRUST_TIMEOUT_MS,
+    });
+  }
+  await waitFactoryStages(liveCreated.map((it) => it.id), 'live');
+
+  // Phase B: review items (create -> wait review)
+  const reviewSpecs = items.filter((item) => item.stage === 'review');
+  const reviewCreated: Array<{ id: string; number: number }> = [];
+  for (const item of reviewSpecs) reviewCreated.push(await createSeedItem(item));
+  await waitFactoryStages(reviewCreated.map((it) => it.id), 'review');
+
+  // Phase C: working items (held open with keep-alive routes -> wait working)
+  const workingSpecs = items.filter((item) => item.stage === 'working');
+  const workingCreated: Array<{ id: string; number: number }> = [];
+  for (const item of workingSpecs) workingCreated.push(await createSeedItem(item));
+  await waitFactoryStages(workingCreated.map((it) => it.id), 'working');
+
+  // Phase D: intake items (assigned to busy bots so they stay queued in intake)
+  const intakeSpecs = items.filter((item) => item.stage === 'intake');
+  const intakeCreated: Array<{ id: string; number: number }> = [];
+  for (const item of intakeSpecs) intakeCreated.push(await createSeedItem(item));
+  await waitFactoryStages(intakeCreated.map((it) => it.id), 'intake');
 };
 
 const resolveRipgrep = (repoRoot: string): string | undefined => {
@@ -1033,7 +1172,8 @@ export const recordDemoSession = async (
 
     fakePrograms = createFakePrograms();
     const { bin } = fakePrograms;
-    const { script, routes } = scriptAndRoutesOfReplies(plan.replies);
+    const { script, routes: replyRoutes } = scriptAndRoutesOfReplies(plan.replies);
+    const routes = [...factorySeedRoutesOf(plan.project?.factorySeed), ...replyRoutes];
     fakeUpstream = await startFakeChatCompletions({
       scenario: 'tools-ok',
       socketPath: upstreamSocket,
@@ -1112,6 +1252,13 @@ export const recordDemoSession = async (
         await execFileAsync(process.execPath, [cliBundle, 'oracle', 'evolve'], { cwd: projectDir, env, timeout: TRUST_TIMEOUT_MS });
       } catch (error) {
         throw new Error(`oracle evolve exited: ${messageOf(error)}`, { cause: error });
+      }
+    }
+    if (plan.project?.factorySeed !== undefined) {
+      try {
+        await seedDemoFactory(cliBundle, projectDir, env, plan.project.factorySeed);
+      } catch (error) {
+        throw new Error(`factorySeed failed: ${messageOf(error)}`, { cause: error });
       }
     }
 
@@ -1490,13 +1637,16 @@ export const recordDemoSession = async (
     ptyChild.kill('SIGKILL');
   }
   createdTerminal?.dispose();
-  const problems = productStarted !== undefined ? await stopProduct(cliBundle, productStarted.env, projectDir, homeDir) : [];
+  const problems: string[] = [];
   if (fakeUpstream !== undefined) {
     try {
       await fakeUpstream.close();
     } catch (error) {
       problems.push(`fake model server close failed: ${messageOf(error)}`);
     }
+  }
+  if (productStarted !== undefined) {
+    problems.push(...(await stopProduct(cliBundle, productStarted.env, projectDir, homeDir)));
   }
   if (fakePrograms !== undefined) {
     try {

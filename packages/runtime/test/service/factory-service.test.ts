@@ -644,4 +644,41 @@ describe('createFactoryService', () => {
     closeCtrl.abort();
     await reader.cancel().catch(() => undefined);
   });
+
+  it('does not head-of-line block unassigned items when an earlier intake item is pinned to a busy bot', async () => {
+    const home = makeTempDir('mf-hol-home-');
+    const repo = makeTempDir('mf-hol-repo-');
+    const timers = makeFakeTimers();
+    const fakeBots = makeFakeBots(repo);
+    const botA = fakeBots.addBot('busy-bot', repo, 'b-busy');
+    const botB = fakeBots.addBot('idle-bot', repo, 'b-idle');
+    const signal = new AbortController().signal;
+
+    const svc = trackService(
+      createFactoryService({
+        files: nodeFileSystem,
+        home,
+        lock: testKernelLock(),
+        clock: { now: () => Date.parse('2026-12-31T10:00:00.000Z') },
+        timers,
+        bots: fakeBots.bots,
+      }),
+    );
+
+    await svc.updateConfig({ autoDispatch: false, maxConcurrent: 2 }, signal);
+    const workingOnA = await svc.createItem({ lane: 'improve', title: 'Working on A', cwd: repo, assignedBotId: botA.id }, signal);
+    await svc.dispatchItem(workingOnA.item.id, {}, signal);
+
+    // Queue a second item pinned to busy bot A ahead of an unassigned item
+    const pinnedToA = await svc.createItem({ lane: 'improve', title: 'Pinned to busy A', cwd: repo, assignedBotId: botA.id }, signal);
+    const unassigned = await svc.createItem({ lane: 'improve', title: 'Unassigned item', cwd: repo }, signal);
+
+    await svc.updateConfig({ autoDispatch: true }, signal);
+    await svc.tick(signal);
+
+    expect(svc.getItem(pinnedToA.item.id)!.stage).toBe('intake');
+    const dispatched = svc.getItem(unassigned.item.id)!;
+    expect(dispatched.stage).toBe('working');
+    expect(dispatched.assignedBotId).toBe(botB.id);
+  });
 });

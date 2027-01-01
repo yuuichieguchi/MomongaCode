@@ -28,12 +28,34 @@ export type DemoGitCommitSpec = {
   readonly files: Readonly<Record<string, string>>;
 };
 
+export type DemoFactorySeedBot = {
+  readonly name: string;
+  readonly role?: 'primary' | 'specialist';
+  readonly instructions: string;
+};
+
+export type DemoFactorySeedItem = {
+  readonly lane: 'improve' | 'build';
+  readonly title: string;
+  readonly detail?: string;
+  readonly category?: string;
+  readonly bot?: string;
+  readonly stage: 'live' | 'review' | 'working' | 'intake';
+};
+
+export type DemoFactorySeedSpec = {
+  readonly maxConcurrent?: number;
+  readonly bots: readonly DemoFactorySeedBot[];
+  readonly items?: readonly DemoFactorySeedItem[];
+};
+
 export type DemoProjectSpec = {
   readonly files?: Readonly<Record<string, string>>;
   readonly gitCommit?: boolean;
   readonly gitCommits?: readonly DemoGitCommitSpec[];
   readonly evolveOracles?: boolean;
   readonly workingTreeEdits?: Readonly<Record<string, string>>;
+  readonly factorySeed?: DemoFactorySeedSpec;
 };
 
 export type DemoEvalCardRow = {
@@ -316,12 +338,94 @@ export const assertProjectSpec = (raw: unknown, complain: (message: string) => E
   if (evolveOracles === true && (gitCommit !== true || gitCommits === undefined || gitCommits.length === 0)) {
     throw complain('project.evolveOracles requires project.gitCommit: true and at least one project.gitCommits entry');
   }
+  const factorySeed = raw['factorySeed'] === undefined ? undefined : assertFactorySeedSpec(raw['factorySeed'], complain);
   return {
     ...(files === undefined ? {} : { files }),
     ...(gitCommit === undefined ? {} : { gitCommit }),
     ...(gitCommits === undefined ? {} : { gitCommits }),
     ...(evolveOracles === undefined ? {} : { evolveOracles }),
     ...(workingTreeEdits === undefined ? {} : { workingTreeEdits }),
+    ...(factorySeed === undefined ? {} : { factorySeed }),
+  };
+};
+
+const VALID_FACTORY_SEED_ROLES = new Set(['primary', 'specialist']);
+const VALID_FACTORY_SEED_LANES = new Set(['improve', 'build']);
+const VALID_FACTORY_SEED_STAGES = new Set(['live', 'review', 'working', 'intake']);
+
+const assertFactorySeedSpec = (raw: unknown, complain: (message: string) => Error): DemoFactorySeedSpec => {
+  if (!isPlainRecord(raw)) {
+    throw complain('project.factorySeed must be an object');
+  }
+  const maxConcurrent = raw['maxConcurrent'];
+  if (maxConcurrent !== undefined && (typeof maxConcurrent !== 'number' || !Number.isInteger(maxConcurrent) || maxConcurrent < 1 || maxConcurrent > 10)) {
+    throw complain('project.factorySeed.maxConcurrent must be an integer from 1 to 10');
+  }
+  const rawBots = raw['bots'];
+  if (!Array.isArray(rawBots) || rawBots.length === 0) {
+    throw complain('project.factorySeed.bots must be a non-empty array');
+  }
+  const bots = rawBots.map((entry: unknown, index: number): DemoFactorySeedBot => {
+    if (!isPlainRecord(entry)) {
+      throw complain(`project.factorySeed.bots[${index}] must be an object`);
+    }
+    const name = assertNonEmptyString(entry['name'], `project.factorySeed.bots[${index}].name`, complain);
+    const instructions = assertNonEmptyString(entry['instructions'], `project.factorySeed.bots[${index}].instructions`, complain);
+    const role = entry['role'];
+    if (role !== undefined && (typeof role !== 'string' || !VALID_FACTORY_SEED_ROLES.has(role))) {
+      throw complain(`project.factorySeed.bots[${index}].role must be "primary" or "specialist"`);
+    }
+    return {
+      name,
+      instructions,
+      ...(role === undefined ? {} : { role: role as 'primary' | 'specialist' }),
+    };
+  });
+  let items: DemoFactorySeedItem[] | undefined;
+  if (raw['items'] !== undefined) {
+    const rawItems = raw['items'];
+    if (!Array.isArray(rawItems)) {
+      throw complain('project.factorySeed.items must be an array');
+    }
+    items = rawItems.map((entry: unknown, index: number): DemoFactorySeedItem => {
+      if (!isPlainRecord(entry)) {
+        throw complain(`project.factorySeed.items[${index}] must be an object`);
+      }
+      const lane = entry['lane'];
+      if (typeof lane !== 'string' || !VALID_FACTORY_SEED_LANES.has(lane)) {
+        throw complain(`project.factorySeed.items[${index}].lane must be "improve" or "build"`);
+      }
+      const stage = entry['stage'];
+      if (typeof stage !== 'string' || !VALID_FACTORY_SEED_STAGES.has(stage)) {
+        throw complain(`project.factorySeed.items[${index}].stage must be "live", "review", "working", or "intake"`);
+      }
+      const title = assertNonEmptyString(entry['title'], `project.factorySeed.items[${index}].title`, complain);
+      const detail = entry['detail'];
+      if (detail !== undefined && typeof detail !== 'string') {
+        throw complain(`project.factorySeed.items[${index}].detail must be a string`);
+      }
+      const category = entry['category'];
+      if (category !== undefined && (typeof category !== 'string' || category.trim() === '')) {
+        throw complain(`project.factorySeed.items[${index}].category must be a non-empty string`);
+      }
+      const bot = entry['bot'];
+      if (bot !== undefined && (typeof bot !== 'string' || bot.trim() === '')) {
+        throw complain(`project.factorySeed.items[${index}].bot must be a non-empty string`);
+      }
+      return {
+        lane: lane as 'improve' | 'build',
+        title,
+        stage: stage as 'live' | 'review' | 'working' | 'intake',
+        ...(detail === undefined ? {} : { detail }),
+        ...(category === undefined ? {} : { category }),
+        ...(bot === undefined ? {} : { bot }),
+      };
+    });
+  }
+  return {
+    ...(maxConcurrent === undefined ? {} : { maxConcurrent }),
+    bots,
+    ...(items === undefined ? {} : { items }),
   };
 };
 

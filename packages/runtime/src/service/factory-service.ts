@@ -854,7 +854,7 @@ export const createFactoryService = (options: FactoryServiceOptions): FactorySer
     for (const item of candidates) {
       if (activeCount >= state.config.maxConcurrent) break;
       const picked = pickBotForItem(item, options.bots.snapshot());
-      if (picked === undefined) break;
+      if (picked === undefined) continue;
       try {
         const triggerRes = await options.bots.triggerBot(
           picked.id,

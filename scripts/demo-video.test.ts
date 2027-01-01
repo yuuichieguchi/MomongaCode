@@ -252,6 +252,48 @@ describe('demo-video scenes from scripts/demo/versions/<ver>.json', () => {
     });
   });
 
+  it('accepts valid project.factorySeed and rejects invalid shapes', async () => {
+    await withRepo((root) => {
+      const scenes = [sceneWith('seed-ok', [{ do: 'hold', ms: 100 }])];
+      const factorySeed = {
+        maxConcurrent: 5,
+        bots: [{ name: 'Scheduler', role: 'specialist', instructions: 'Guard tests.' }],
+        items: [{ lane: 'improve', title: 'Empty check', stage: 'review', category: 'tests', bot: 'Scheduler' }],
+      };
+      writeVersionFile(root, '0.5.0', { scenes, project: { gitCommit: true, factorySeed } });
+      expect(buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0'])).project?.factorySeed).toEqual(factorySeed);
+    });
+
+    await withRepo((root) => {
+      const scenes = [sceneWith('bad-bots', [{ do: 'hold', ms: 100 }])];
+      writeVersionFile(root, '0.5.0', { scenes, project: { factorySeed: { bots: [] } } });
+      expect(() => buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']))).toThrow(DemoVideoInputError);
+    });
+
+    await withRepo((root) => {
+      const scenes = [sceneWith('bad-max', [{ do: 'hold', ms: 100 }])];
+      writeVersionFile(root, '0.5.0', {
+        scenes,
+        project: { factorySeed: { maxConcurrent: 11, bots: [{ name: 'A', instructions: 'B' }] } },
+      });
+      expect(() => buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']))).toThrow(DemoVideoInputError);
+    });
+
+    await withRepo((root) => {
+      const scenes = [sceneWith('bad-stage', [{ do: 'hold', ms: 100 }])];
+      writeVersionFile(root, '0.5.0', {
+        scenes,
+        project: {
+          factorySeed: {
+            bots: [{ name: 'A', instructions: 'B' }],
+            items: [{ lane: 'improve', title: 'X', stage: 'unknown' }],
+          },
+        },
+      });
+      expect(() => buildDemoPlan(root, parseDemoVideoArgs(['--version', '0.5.0']))).toThrow(DemoVideoInputError);
+    });
+  });
+
   it('rejects a click on text that names an account', async () => {
     await expectSceneStepError([{ do: 'click', on: '/login' }], 1, /\/login/);
   });

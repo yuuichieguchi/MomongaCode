@@ -15,34 +15,54 @@
       "package.json": "{\n  \"name\": \"factory-demo\",\n  \"type\": \"module\"\n}\n",
       "src/app.ts": "export const verifiedHandler = (input: string): string => {\n  return input.trim();\n};\n",
       "src/app.test.mjs": "import assert from 'node:assert/strict';\nimport test from 'node:test';\n\nconst trim = (input) => input.trim();\n\ntest('verifiedHandler trims surrounding spaces', () => {\n  assert.equal(trim('  momonga  '), 'momonga');\n});\n\ntest('verifiedHandler keeps inner spaces', () => {\n  assert.equal(trim(' flying squirrel '), 'flying squirrel');\n});\n"
+    },
+    "factorySeed": {
+      "maxConcurrent": 6,
+      "bots": [
+        { "name": "Scheduler", "role": "specialist", "instructions": "Guard test edge cases and draft concise standing rules." },
+        { "name": "Coder", "role": "primary", "instructions": "Implement isolated worktree changes and verify tests." },
+        { "name": "Reviewer", "role": "specialist", "instructions": "Review diffs and keep decisions explicit." },
+        { "name": "Analyst", "role": "specialist", "instructions": "Audit totals, cache headers, and date handling." },
+        { "name": "Designer", "role": "specialist", "instructions": "Check contrast, formatting, and precision." },
+        { "name": "Support", "role": "specialist", "instructions": "Keep answers concise, accurate, and safe." }
+      ],
+      "items": [
+        { "lane": "improve", "title": "Empty input check", "detail": "Verify empty strings before marking green.", "category": "tests", "bot": "Scheduler", "stage": "live" },
+        { "lane": "improve", "title": "Verify doc links", "detail": "Check every reference URL resolves.", "category": "sources", "bot": "Analyst", "stage": "live" },
+        { "lane": "improve", "title": "Rounding precision", "detail": "Preserve two decimal places in summaries.", "category": "math", "bot": "Designer", "stage": "live" },
+        { "lane": "build", "title": "Trim whitespace helper", "detail": "Ensure helper handles leading/trailing spaces.", "category": "files", "bot": "Coder", "stage": "live" },
+        { "lane": "improve", "title": "Wrong time zone", "detail": "Normalize timestamps to local timezone.", "category": "dates", "bot": "Scheduler", "stage": "review" },
+        { "lane": "improve", "title": "Missing open decision", "detail": "List unresolved choices before closing.", "category": "format", "bot": "Reviewer", "stage": "review" },
+        { "lane": "build", "title": "Retry jitter cap", "detail": "Cap exponential backoff jitter window.", "category": "security", "bot": "Support", "stage": "review" },
+        { "lane": "build", "title": "Split diff helper", "detail": "Decompose oversized diff builder.", "category": "oracles", "bot": "Coder", "stage": "working" },
+        { "lane": "improve", "title": "UTC date drift", "detail": "Avoid off-by-one dates across midnight.", "category": "dates", "bot": "Analyst", "stage": "working" },
+        { "lane": "improve", "title": "Tone too stiff", "detail": "Write direct, natural release replies.", "category": "tone", "bot": "Support", "stage": "working" },
+        { "lane": "improve", "title": "Stale cache header", "detail": "Invalidate stale cache entries on write.", "category": "memory", "bot": "Analyst", "stage": "intake" },
+        { "lane": "improve", "title": "Dead links in guide", "detail": "Prune removed guide anchors.", "category": "sources", "bot": "Coder", "stage": "intake" },
+        { "lane": "improve", "title": "Totals mismatch", "detail": "Reconcile subtotal against line items.", "category": "math", "bot": "Support", "stage": "intake" },
+        { "lane": "build", "title": "Guard empty array", "detail": "Return empty result cleanly for [].", "category": "tests", "bot": "Coder", "stage": "intake" }
+      ]
     }
   },
   "scenes": [
     {
       "id": "intake-and-qa-gate",
       "surface": "webui-desktop",
-      "badge": "1/3 · Intake, Rule Forge & QA Gate",
-      "caption": "1/3  Log a defect — it rides the conveyor through your Assembly Bay, gets stamped at the QA Gate, and awaits inspection.",
+      "badge": "1/3 · Live Floor, Rule Forge & QA Gate",
+      "caption": "1/3  Six operator bays run live — log a defect, watch it clear QA, and inspect its stamped proof drawer.",
       "steps": [
         { "do": "hold", "ms": 100 },
-        { "do": "clickWeb", "selector": "#mode-bot-btn", "zoom": 1.0 },
-        { "do": "waitWeb", "selector": "#mbot-empty-create-btn", "maxMs": 10000 },
-        { "do": "clickWeb", "selector": "#mbot-empty-create-btn", "zoom": 1.0 },
-        { "do": "waitWeb", "selector": "#mbot-create-form input[name=\"name\"]", "maxMs": 10000 },
-        { "do": "typeWeb", "selector": "#mbot-create-form input[name=\"name\"]", "text": "Scheduler", "submit": false, "zoom": 1.0 },
-        { "do": "typeWeb", "selector": "#mbot-create-form textarea[name=\"instructions\"]", "text": "Guard test edge cases and draft concise standing rules.", "submit": false, "zoom": 1.0 },
-        { "do": "clickWeb", "selector": "#mbot-create-form button[type=\"submit\"]", "zoom": 1.0 },
-        { "do": "waitWeb", "text": "Scheduler is ready", "maxMs": 10000 },
         { "do": "clickWeb", "selector": "#mode-factory-btn", "zoom": 1.0 },
-        { "do": "waitWeb", "selector": "#mf-add-mistake-btn", "maxMs": 10000 },
+        { "do": "waitWeb", "selector": ".mf-crate-stage-review", "maxMs": 10000 },
+        { "do": "hold", "ms": 900 },
         { "do": "clickWeb", "selector": "#mf-add-mistake-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mf-f-title", "maxMs": 10000 },
         { "do": "typeWeb", "selector": "#mf-f-title", "text": "Skipped edge-case test check", "submit": false, "zoom": 1.0 },
         { "do": "typeWeb", "selector": "#mf-f-desc", "text": "Bot reported green without checking empty-input edge cases.", "submit": false, "zoom": 1.0 },
         { "do": "clickWeb", "selector": "#mf-create-form button[type=\"submit\"]", "zoom": 1.0 },
-        { "do": "waitWeb", "selector": ".mf-crate-stage-review", "maxMs": 10000 },
+        { "do": "waitWeb", "selector": ".mf-crate-stage-review[aria-label*=\"Skipped edge-case test check\"]", "maxMs": 10000 },
         { "do": "hold", "ms": 900 },
-        { "do": "clickWeb", "selector": ".mf-crate-stage-review", "zoom": 1.0 },
+        { "do": "clickWeb", "selector": ".mf-crate-stage-review[aria-label*=\"Skipped edge-case test check\"]", "zoom": 1.0 },
         { "do": "waitWeb", "text": "target: factory/tests", "maxMs": 10000 },
         { "do": "hold", "ms": 1400 },
         { "do": "clickWeb", "selector": "#mf-drawer-close", "zoom": 1.0 }
@@ -52,14 +72,14 @@
       "id": "release-qa-gate",
       "surface": "webui-desktop",
       "badge": "2/3 · One-Click Release N",
-      "caption": "2/3  Click Release directly on the 3D QA Gate — the barrier lifts and ships verified rules live.",
+      "caption": "2/3  Click Release directly on the 3D QA Gate — the barrier lifts and ships all four verified crates live.",
       "steps": [
         { "do": "clickWeb", "selector": "#mf-approve-all-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mf-batch-confirm", "maxMs": 10000 },
         { "do": "hold", "ms": 900 },
         { "do": "clickWeb", "selector": "#mf-batch-confirm", "zoom": 1.0 },
-        { "do": "waitWeb", "selector": ".mf-crate-stage-live", "maxMs": 10000 },
-        { "do": "hold", "ms": 1300 }
+        { "do": "waitWeb", "text": "Released 4 ticket(s)", "maxMs": 10000 },
+        { "do": "hold", "ms": 1500 }
       ]
     },
     {
@@ -74,10 +94,11 @@
         { "do": "waitWeb", "text": "Queued Build item", "maxMs": 10000 },
         { "do": "hold", "ms": 1000 },
         { "do": "clickWeb", "selector": "#mode-factory-btn", "zoom": 1.0 },
-        { "do": "waitWeb", "selector": ".mf-crate-stage-review", "maxMs": 10000 },
-        { "do": "hold", "ms": 1000 },
+        { "do": "waitWeb", "selector": ".mf-crate-stage-review[aria-label*=\"Add empty-input handler test\"]", "maxMs": 10000 },
+        { "do": "hold", "ms": 900 },
         { "do": "clickWeb", "selector": "#mf-approve-all-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mf-batch-confirm", "maxMs": 10000 },
+        { "do": "hold", "ms": 800 },
         { "do": "clickWeb", "selector": "#mf-batch-confirm", "zoom": 1.0 },
         { "do": "waitWeb", "text": "Released 1 ticket(s)", "maxMs": 10000 },
         { "do": "hold", "ms": 1500 }
@@ -109,10 +130,10 @@
       }
     },
     {
-      "text": "Queued Build item #102 \"Add empty-input handler test\" via FactoryManage."
+      "text": "Queued Build item #116 \"Add empty-input handler test\" via FactoryManage."
     },
     {
-      "text": "Open MomongaFactory to review and approve #102"
+      "text": "Open MomongaFactory to review and approve #116"
     }
   ]
 }
