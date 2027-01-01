@@ -641,5 +641,17 @@ describe.skipIf(!HAS_POSIX_SHELL)('install.sh', () => {
     expect(source).toContain('ditto "$mnt_dir/MomongaCode.app" "$app_dest"');
     expect(source).toContain('desktop package $desktop_asset is missing from checksums; nothing was installed');
     expect(source).toContain('desktop package $desktop_asset checksum mismatch; nothing was installed');
+    expect(source).toContain('configure_path()');
+  });
+
+  it('still executes the MOMONGA_INSTALL_DESKTOP=1 block when bin_dir is already on PATH', () => {
+    const source = fs.readFileSync(INSTALL_SCRIPT, 'utf8');
+    const pathCheckStart = source.indexOf('configure_path()');
+    const desktopStart = source.indexOf('if [ "${MOMONGA_INSTALL_DESKTOP:-0}" = "1" ]');
+    expect(pathCheckStart).toBeGreaterThan(-1);
+    expect(desktopStart).toBeGreaterThan(pathCheckStart);
+    const fnBody = source.slice(pathCheckStart, desktopStart);
+    expect(fnBody).not.toMatch(/\bexit 0\b/);
+    expect(fnBody).toContain('return 0');
   });
 });

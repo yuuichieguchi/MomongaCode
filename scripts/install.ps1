@@ -114,7 +114,14 @@
         Write-Output "note: desktop package $desktopAsset is not available in this release yet; launch Web UI with momonga --webui"
       }
       if ($desktopDownloaded) {
-        $desktopExpected = Get-ExpectedHash -Lines $checksumLines -Asset $desktopAsset
+        $desktopExpected = $null
+        foreach ($line in Get-Content (Join-Path $staging $checksumsName)) {
+          $fields = $line -split '\s+'
+          if ($fields.Count -ge 2 -and ($fields[1] -replace '^\*', '') -eq $desktopAsset) { $desktopExpected = $fields[0].ToLowerInvariant() }
+        }
+        if (-not $desktopExpected -or $desktopExpected -notmatch '^[0-9a-f]{64}$') {
+          throw "desktop package $desktopAsset is missing from checksums; nothing was installed"
+        }
         $desktopActual = (Get-FileHash -Algorithm SHA256 -LiteralPath $desktopCandidate).Hash.ToLowerInvariant()
         if ($desktopActual -ne $desktopExpected) {
           throw "desktop package $desktopAsset checksum mismatch; nothing was installed"

@@ -224,6 +224,7 @@ if (import.meta.main) {
       target: { type: 'string', default: 'darwin-arm64' },
       'momonga-bin': { type: 'string' },
       'out-dir': { type: 'string' },
+      'skip-codesign': { type: 'boolean', default: false },
       smoke: { type: 'boolean', default: false },
     },
   });
@@ -244,6 +245,7 @@ if (import.meta.main) {
     const appDir = buildMacOsDesktopApp({
       ...(values['out-dir'] === undefined ? {} : { outDir: values['out-dir'] }),
       ...(values['momonga-bin'] === undefined ? {} : { momongaBin: values['momonga-bin'] }),
+      ...(values['skip-codesign'] ? { skipCodesign: true } : {}),
     });
     console.log(`Built ${appDir}`);
     if (values.smoke) {

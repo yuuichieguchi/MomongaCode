@@ -14,6 +14,16 @@ readonly ARCHIVE="$OUT_DIR/$ASSET_NAME.zip"
 readonly COMPUTER_USE_WORK_DIR="$OUT_DIR/computer-use-work"
 readonly COMPUTER_USE_APP="$OUT_DIR/Momonga Computer Use.app"
 readonly COMPUTER_USE_ARCHIVE="$OUT_DIR/macos-computer-use-app.zip"
+readonly DESKTOP_MACOS_WORK_DIR="$OUT_DIR/desktop-macos-work"
+readonly DESKTOP_MACOS_APP="$DESKTOP_MACOS_WORK_DIR/MomongaCode.app"
+readonly DESKTOP_MACOS_STAGE_DIR="$DESKTOP_MACOS_WORK_DIR/dmg-stage"
+readonly DESKTOP_MACOS_ENTITLEMENTS="$ROOT/desktop/packaging/macos/MomongaCode.entitlements"
+readonly DESKTOP_MACOS_ASSET="MomongaCode-macos-arm64.dmg"
+readonly DESKTOP_MACOS_DMG="$OUT_DIR/$DESKTOP_MACOS_ASSET"
+readonly DESKTOP_WIN_WORK_DIR="$OUT_DIR/desktop-win-work"
+readonly DESKTOP_WIN_ASSET="MomongaCode-windows-x64-setup.exe"
+readonly DESKTOP_WIN_SETUP="$OUT_DIR/$DESKTOP_WIN_ASSET"
+DESKTOP_ASSETS=("$DESKTOP_MACOS_ASSET")
 readonly CHECKSUMS="$OUT_DIR/$CHECKSUMS_NAME"
 readonly SIGNATURE="$OUT_DIR/$SIGNATURE_NAME"
 readonly NOTICES="$OUT_DIR/$NOTICES_NAME"
@@ -174,7 +184,7 @@ delete_draft() {
 }
 
 write_checksums() {
-  (cd "$OUT_DIR" && shasum -a 256 "$ASSET_NAME" "${OTHER_ASSETS[@]}" "$NOTICES_NAME" > "$CHECKSUMS_NAME")
+  (cd "$OUT_DIR" && shasum -a 256 "$ASSET_NAME" "${OTHER_ASSETS[@]}" "${DESKTOP_ASSETS[@]}" "$NOTICES_NAME" > "$CHECKSUMS_NAME")
 }
 
 while [ "$#" -gt 0 ]; do
@@ -382,6 +392,35 @@ else
   smoke_in_linux_container linux/arm64 momonga-linux-arm64
 fi
 
+step "build, sign and notarize macOS Desktop App"
+run rm -rf "$DESKTOP_MACOS_WORK_DIR" "$DESKTOP_MACOS_DMG"
+run node "$ROOT/scripts/desktop.ts" --target darwin-arm64 --momonga-bin "$BINARY" --out-dir "$DESKTOP_MACOS_WORK_DIR" --skip-codesign
+run codesign --sign "$SIGNING_IDENTITY" --force --timestamp --options runtime --entitlements "$DESKTOP_MACOS_ENTITLEMENTS" "$DESKTOP_MACOS_APP/Contents/MacOS/MomongaDesktop"
+run codesign --sign "$SIGNING_IDENTITY" --force --timestamp --options runtime --entitlements "$DESKTOP_MACOS_ENTITLEMENTS" "$DESKTOP_MACOS_APP"
+run codesign --verify --deep --strict --verbose=2 "$DESKTOP_MACOS_APP"
+run rm -rf "$DESKTOP_MACOS_STAGE_DIR"
+run mkdir -p "$DESKTOP_MACOS_STAGE_DIR"
+run ditto "$DESKTOP_MACOS_APP" "$DESKTOP_MACOS_STAGE_DIR/MomongaCode.app"
+run ln -s /Applications "$DESKTOP_MACOS_STAGE_DIR/Applications"
+run hdiutil create -volname "MomongaCode $tag" -srcfolder "$DESKTOP_MACOS_STAGE_DIR" -ov -format UDZO "$DESKTOP_MACOS_DMG"
+run rm -rf "$DESKTOP_MACOS_STAGE_DIR"
+run codesign --sign "$SIGNING_IDENTITY" --force --timestamp "$DESKTOP_MACOS_DMG"
+desktop_submission="$(run xcrun notarytool submit "$DESKTOP_MACOS_DMG" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait --output-format json)"
+printf '%s\n' "$desktop_submission"
+if [ "$DRY_RUN" = "0" ]; then
+  grep -Eq '"status"[[:space:]]*:[[:space:]]*"Accepted"' <<< "$desktop_submission" || fail "macOS Desktop App DMG notarization was not accepted"
+fi
+run xcrun stapler staple "$DESKTOP_MACOS_DMG"
+run xcrun stapler validate "$DESKTOP_MACOS_DMG"
+
+if command -v makensis > /dev/null; then
+  step "build Windows Desktop App installer"
+  run rm -rf "$DESKTOP_WIN_WORK_DIR" "$DESKTOP_WIN_SETUP"
+  run node "$ROOT/scripts/desktop.ts" --target win-x64 --momonga-bin "$OUT_DIR/momonga-win-x64.exe" --out-dir "$DESKTOP_WIN_WORK_DIR"
+  run makensis "-DVERSION=$version" "-DSRC_DIR=$DESKTOP_WIN_WORK_DIR" "-DOUT_FILE=$DESKTOP_WIN_SETUP" "$ROOT/desktop/packaging/windows/momongacode-setup.nsi"
+  DESKTOP_ASSETS+=("$DESKTOP_WIN_ASSET")
+fi
+
 step "third-party notices of the release"
 run npm run notices -- --output "$NOTICES"
 
@@ -402,7 +441,7 @@ step "publish $tag"
 printf 'release notes:\n'
 cat "$notes_file"
 draft_created=1
-run gh release create "$tag" "$BINARY" "${OTHER_ASSETS[@]/#/$OUT_DIR/}" "$NOTICES" "$CHECKSUMS" "$SIGNATURE" --repo "$MOMONGA_REPO" --draft --target "$commit" --title "$tag" --notes-file "$notes_file"
+run gh release create "$tag" "$BINARY" "${OTHER_ASSETS[@]/#/$OUT_DIR/}" "${DESKTOP_ASSETS[@]/#/$OUT_DIR/}" "$NOTICES" "$CHECKSUMS" "$SIGNATURE" --repo "$MOMONGA_REPO" --draft --target "$commit" --title "$tag" --notes-file "$notes_file"
 run gh release edit "$tag" --repo "$MOMONGA_REPO" --draft=false
 draft_created=0
 run git fetch origin "refs/tags/$tag:refs/tags/$tag"

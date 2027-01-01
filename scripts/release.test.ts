@@ -30,12 +30,23 @@ if [ -n "$output" ]; then
 fi`,
   ditto: `for last; do :; done
 : > "$last"`,
+  hdiutil: `out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "create" ]; then
+    for last; do out="$last"; done
+  fi
+  shift
+done
+if [ -n "$out" ]; then : > "$out"; fi`,
   xcrun: `if [ "$1" = "notarytool" ] && [ "$2" = "log" ]; then
   if [ "\${STUB_NOTARY_LOG_EXIT:-0}" != "0" ]; then exit "\${STUB_NOTARY_LOG_EXIT}"; fi
   printf '{"status":"%s","ticketContents":[{"path":"momonga-darwin-arm64.zip/release/momonga-darwin-arm64","digestAlgorithm":"SHA-256","cdhash":"%s","arch":"arm64"}]}\\n' "\${STUB_NOTARY_LOG_STATUS:-Accepted}" "\${STUB_NOTARY_CDHASH:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
 elif [ "$1" = "notarytool" ] && [ "$2" = "submit" ]; then
   status="\${STUB_NOTARY_STATUS:-Accepted}"
-  case "$3" in *macos-computer-use-app.zip) status="\${STUB_CU_NOTARY_STATUS:-Accepted}" ;; esac
+  case "$3" in
+    *macos-computer-use-app.zip) status="\${STUB_CU_NOTARY_STATUS:-Accepted}" ;;
+    *MomongaCode-macos-arm64.dmg) status="\${STUB_DESKTOP_NOTARY_STATUS:-Accepted}" ;;
+  esac
   printf '{"id":"fake-submission","status":"%s"}\\n' "$status"
   i=0; while [ "$i" -lt "\${STUB_NOTARY_PADDING_LINES:-0}" ]; do echo 'padding line of a long notary log'; i=$((i + 1)); done
 fi`,
@@ -133,6 +144,18 @@ const at = args.indexOf('--stage-app');
 if (at !== -1 && args[at + 1]) fs.mkdirSync(args[at + 1], { recursive: true });
 `;
 
+const FAKE_DESKTOP_BUILD = `import fs from 'node:fs';
+import path from 'node:path';
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.STUB_LOG, \`desktop \${args.map((arg) => \`\${arg} \`).join('')}\\n\`);
+const at = args.indexOf('--out-dir');
+if (at !== -1 && args[at + 1]) {
+  const macOsDir = path.join(args[at + 1], 'MomongaCode.app', 'Contents', 'MacOS');
+  fs.mkdirSync(macOsDir, { recursive: true });
+  fs.writeFileSync(path.join(macOsDir, 'MomongaDesktop'), '#!/bin/sh\\n', { mode: 0o755 });
+}
+`;
+
 const SITE_DEPLOY_FAILED = 'the release v1.2.3 is published but momongacode.com was not updated: run scripts/site-deploy.sh again';
 const siteBranchNotMoved = (commit: string): string =>
   `site-deploy.sh: the branch site of origin could not be moved to ${commit}: check that origin is reachable and that its branch site is not ahead of or diverged from ${commit}, then run scripts/site-deploy.sh again`;
@@ -172,6 +195,7 @@ const installers = (key: string, shellRepo = EMBEDDED_REPO, powershellRepo = she
 
 const CHECKS = ['docker', 'npm', 'npm'];
 const CU_APP = ['computer-use', 'codesign', 'codesign', 'ditto', 'xcrun', 'xcrun', 'xcrun', 'ditto'];
+const DESKTOP_MACOS = ['desktop', 'codesign', 'codesign', 'codesign', 'ditto', 'hdiutil', 'codesign', 'xcrun', 'xcrun', 'xcrun'];
 const BUILT = [...CHECKS, ...CU_APP, 'npm'];
 
 describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
@@ -274,6 +298,7 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
     fs.symlinkSync(`${repoRoot}scripts/site/bounded.ts`, path.join(work, 'scripts/site/bounded.ts'));
     fs.writeFileSync(path.join(work, 'scripts/site.ts'), FAKE_SITE_BUILD);
     fs.writeFileSync(path.join(work, 'scripts/computer-use.ts'), FAKE_COMPUTER_USE_BUILD);
+    fs.writeFileSync(path.join(work, 'scripts/desktop.ts'), FAKE_DESKTOP_BUILD);
     for (const script of ['embedded-ripgrep.ts', 'ripgrep-release.ts', 'node-runtime.ts', 'z3-assets.ts', 'bundle.ts']) fs.symlinkSync(`${repoRoot}scripts/${script}`, path.join(work, 'scripts', script));
     fs.copyFileSync(`${repoRoot}THIRD-PARTY-NOTICES.md`, path.join(work, 'THIRD-PARTY-NOTICES.md'));
     for (const [file, content] of Object.entries(installers(PINNED_KEY))) fs.writeFileSync(path.join(work, file), content);
@@ -336,6 +361,21 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
       `ripgrep-manifest ${work}/dist/release/momonga-win-x64.exe`,
       'docker run',
       'docker run',
+      'rm -rf',
+      `node ${work}/scripts/desktop.ts`,
+      'codesign --sign',
+      'codesign --sign',
+      'codesign --verify',
+      'rm -rf',
+      'mkdir -p',
+      `ditto ${work}/dist/release/desktop-macos-work/MomongaCode.app`,
+      'ln -s',
+      'hdiutil create',
+      'rm -rf',
+      'codesign --sign',
+      'xcrun notarytool',
+      'xcrun stapler',
+      'xcrun stapler',
       'npm run',
       `node ${work}/scripts/site.ts`,
       'write_checksums',
@@ -369,8 +409,11 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
     const binary = `${work}/dist/release/momonga-darwin-arm64`;
     const cuApp = `${work}/dist/release/Momonga Computer Use.app`;
     const cuArchive = `${work}/dist/release/macos-computer-use-app.zip`;
+    const out = `${work}/dist/release`;
+    const desktopDmg = `${out}/MomongaCode-macos-arm64.dmg`;
+    const desktopApp = `${out}/desktop-macos-work/MomongaCode.app`;
     const calls = loggedCalls();
-    const published = calls.slice(0, 30);
+    const published = calls.slice(0, 30 + DESKTOP_MACOS.length);
     expect(published.map((line) => line.split(' ').slice(0, 2).join(' '))).toEqual([
       'docker info',
       'npm run',
@@ -396,6 +439,16 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
       'npm run',
       'docker run',
       'docker run',
+      'desktop --target',
+      'codesign --sign',
+      'codesign --sign',
+      'codesign --verify',
+      `ditto ${desktopApp}`,
+      'hdiutil create',
+      'codesign --sign',
+      'xcrun notarytool',
+      'xcrun stapler',
+      'xcrun stapler',
       'npm run',
       'site --output',
       'ssh-keygen -Y',
@@ -426,7 +479,6 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
       `xcrun notarytool log fake-submission --key ${keyFile} --key-id FAKEKEYID1 --issuer 00000000-0000-0000-0000-000000000000 `,
     );
     expect(calls[18]).toBe('npx vitest run --project packaging scripts/sea-smoke.test.ts ');
-    const out = `${work}/dist/release`;
     expect(calls.slice(19, 22)).toEqual(
       ['linux-x64', 'linux-arm64', 'win-x64'].map(
         (target) => `npm run sea -- --unsigned --target ${target} --output ${out}/momonga-${target}${target === 'win-x64' ? '.exe' : ''} ${updateSourceFlags}`,
@@ -437,16 +489,24 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
     expect(calls[22]).toContain('MOMONGA_SEA_SMOKE_EXECUTABLE=dist/release/momonga-linux-x64 node_modules/.bin/vitest run --project packaging scripts/sea-smoke.test.ts');
     expect(calls[23]).toContain('--platform linux/arm64 ');
     expect(calls[23]).toContain('MOMONGA_SEA_SMOKE_EXECUTABLE=dist/release/momonga-linux-arm64 node_modules/.bin/vitest run --project packaging scripts/sea-smoke.test.ts');
-    expect(calls[24]).toBe(`npm run notices -- --output ${out}/THIRD-PARTY-NOTICES.md `);
-    expect(calls[25]).toMatch(/^site --output \S+ $/);
-    expect(calls[26]).toBe(`ssh-keygen -Y sign -f ${signingKey} -n momonga-release ${out}/SHA256SUMS `);
-    expect(calls[27]).toMatch(/^ssh-keygen -Y verify -f \S+ -I momonga-release -n momonga-release -s \S+ $/);
-    expect(calls[28]).toContain(
-      `gh release create v1.2.3 ${binary} ${out}/momonga-linux-x64 ${out}/momonga-linux-arm64 ${out}/momonga-win-x64.exe ${out}/THIRD-PARTY-NOTICES.md ${out}/SHA256SUMS ${out}/SHA256SUMS.sig --repo fake-owner/fake-repo --draft --target ${git(work, 'rev-parse', 'HEAD').trim()} --title v1.2.3 --notes-file `,
+    expect(calls[24]).toBe(`desktop --target darwin-arm64 --momonga-bin ${binary} --out-dir ${out}/desktop-macos-work --skip-codesign `);
+    expect(calls[27]).toBe(`codesign --verify --deep --strict --verbose=2 ${desktopApp} `);
+    expect(calls[29]).toContain(`hdiutil create -volname MomongaCode v1.2.3 -srcfolder ${out}/desktop-macos-work/dmg-stage -ov -format UDZO ${desktopDmg} `);
+    expect(calls[31]).toBe(
+      `xcrun notarytool submit ${desktopDmg} --key ${keyFile} --key-id FAKEKEYID1 --issuer 00000000-0000-0000-0000-000000000000 --wait --output-format json `,
+    );
+    expect(calls[32]).toBe(`xcrun stapler staple ${desktopDmg} `);
+    expect(calls[33]).toBe(`xcrun stapler validate ${desktopDmg} `);
+    expect(calls[34]).toBe(`npm run notices -- --output ${out}/THIRD-PARTY-NOTICES.md `);
+    expect(calls[35]).toMatch(/^site --output \S+ $/);
+    expect(calls[36]).toBe(`ssh-keygen -Y sign -f ${signingKey} -n momonga-release ${out}/SHA256SUMS `);
+    expect(calls[37]).toMatch(/^ssh-keygen -Y verify -f \S+ -I momonga-release -n momonga-release -s \S+ $/);
+    expect(calls[38]).toContain(
+      `gh release create v1.2.3 ${binary} ${out}/momonga-linux-x64 ${out}/momonga-linux-arm64 ${out}/momonga-win-x64.exe ${desktopDmg} ${out}/THIRD-PARTY-NOTICES.md ${out}/SHA256SUMS ${out}/SHA256SUMS.sig --repo fake-owner/fake-repo --draft --target ${git(work, 'rev-parse', 'HEAD').trim()} --title v1.2.3 --notes-file `,
     );
     expect(releaseNotes()).toBe('Initial release v1.2.3.\n');
-    expect(calls[29]).toBe('gh release edit v1.2.3 --repo fake-owner/fake-repo --draft=false ');
-    const deployed = calls.slice(30);
+    expect(calls[39]).toBe('gh release edit v1.2.3 --repo fake-owner/fake-repo --draft=false ');
+    const deployed = calls.slice(40);
     expect(deployed[0]).toMatch(/^site --output \S+ $/);
     expect(fs.existsSync(path.join(outputOf(deployed[0] as string), 'install.sh'))).toBe(true);
     expect(deployed.slice(1).length).toBeGreaterThanOrEqual(2);
@@ -458,7 +518,23 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
     expect(originTags()).toBe('v1.2.3\n');
     expect(git(work, 'tag', '--list')).toBe('v1.2.3\n');
     const sums = fs.readFileSync(`${work}/dist/release/SHA256SUMS`, 'utf8').trimEnd().split('\n');
-    expect(sums.map((line) => line.replace(/^[0-9a-f]{64} {2}/, ''))).toEqual(['momonga-darwin-arm64', 'momonga-linux-x64', 'momonga-linux-arm64', 'momonga-win-x64.exe', 'THIRD-PARTY-NOTICES.md']);
+    expect(sums.map((line) => line.replace(/^[0-9a-f]{64} {2}/, ''))).toEqual([
+      'momonga-darwin-arm64',
+      'momonga-linux-x64',
+      'momonga-linux-arm64',
+      'momonga-win-x64.exe',
+      'MomongaCode-macos-arm64.dmg',
+      'THIRD-PARTY-NOTICES.md',
+    ]);
+  });
+
+  it('refuses to publish when macOS Desktop App DMG notarization is rejected', () => {
+    commit('second change');
+    const result = release({ STUB_DESKTOP_NOTARY_STATUS: 'Invalid' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('macOS Desktop App DMG notarization was not accepted');
+    expect(originTags()).toBe('');
+    expect(loggedNames()).not.toContain('gh');
   });
 
   it('refuses to build or publish when the installers pin no release key, and says what to do', () => {
@@ -681,7 +757,7 @@ describe.skipIf(!HAS_POSIX_SHELL)('release.sh', () => {
       `npm run sea -- --unsigned --output ${binary} --repo fake-owner/fake-repo --team-id ${TEAM_ID} --release-public-key ${PINNED_KEY} --computer-use-app-archive ${cuArchive} `,
     );
     expect(calls[4 + CU_APP.length]).toContain(`codesign --sign ${SIGNING_IDENTITY} --force`);
-    expect(calls[18 + CU_APP.length]).toBe(`ssh-keygen -Y sign -f ${signingKey} -n momonga-release ${work}/dist/release/SHA256SUMS `);
+    expect(calls[18 + CU_APP.length + DESKTOP_MACOS.length]).toBe(`ssh-keygen -Y sign -f ${signingKey} -n momonga-release ${work}/dist/release/SHA256SUMS `);
     expect(calls.join('\n')).not.toContain('env-owner/env-repo');
     expect(calls.join('\n')).not.toContain('FAKE000000');
   });

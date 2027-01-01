@@ -128,48 +128,52 @@ else
   path_line="export PATH=\"$bin_dir:\$PATH\""
 fi
 
-case ":$PATH:" in
-  *":$bin_dir:"*) exit 0 ;;
-esac
+configure_path() {
+  case ":$PATH:" in
+    *":$bin_dir:"*) return 0 ;;
+  esac
 
-if [ "${MOMONGA_MODIFY_PATH:-1}" = "0" ]; then
-  printf '%s is not on your PATH. To use momonga in this shell, run:\n\n  %s\n' "$bin_dir" "$path_line"
-  exit 0
-fi
-
-current_line=""
-has_block=0
-if [ -f "$rc_file" ]; then
-  current_line="$(awk -v begin="$BEGIN_MARKER" -v end="$END_MARKER" '
-    $0 == begin { inside = 1; found = 1; next }
-    $0 == end { inside = 0; next }
-    inside { print; exit }
-  ' "$rc_file")"
-  if grep -qxF -- "$BEGIN_MARKER" "$rc_file"; then has_block=1; fi
-fi
-
-if [ "$has_block" = "1" ] && [ "$current_line" = "$path_line" ]; then
-  printf 'PATH is already configured in %s\n' "$rc_file"
-elif [ "$has_block" = "1" ]; then
-  rewritten="$(mktemp "$bin_dir/.momonga-rc.XXXXXX")"
-  PATH_LINE="$path_line" awk -v begin="$BEGIN_MARKER" -v end="$END_MARKER" '
-    $0 == begin { print; print ENVIRON["PATH_LINE"]; inside = 1; next }
-    $0 == end { inside = 0 }
-    !inside { print }
-  ' "$rc_file" > "$rewritten"
-  cat "$rewritten" > "$rc_file"
-  rm -f "$rewritten"
-  printf 'PATH line updated in %s\n' "$rc_file"
-else
-  mkdir -p "$(dirname "$rc_file")"
-  if [ -s "$rc_file" ]; then
-    if [ -n "$(tail -c 1 "$rc_file")" ]; then printf '\n' >> "$rc_file"; fi
-    printf '\n' >> "$rc_file"
+  if [ "${MOMONGA_MODIFY_PATH:-1}" = "0" ]; then
+    printf '%s is not on your PATH. To use momonga in this shell, run:\n\n  %s\n' "$bin_dir" "$path_line"
+    return 0
   fi
-  printf '%s\n%s\n%s\n' "$BEGIN_MARKER" "$path_line" "$END_MARKER" >> "$rc_file"
-  printf 'PATH line added to %s\n' "$rc_file"
-fi
-printf 'To use momonga in this shell now, run:\n\n  %s\n' "$path_line"
+
+  current_line=""
+  has_block=0
+  if [ -f "$rc_file" ]; then
+    current_line="$(awk -v begin="$BEGIN_MARKER" -v end="$END_MARKER" '
+      $0 == begin { inside = 1; found = 1; next }
+      $0 == end { inside = 0; next }
+      inside { print; exit }
+    ' "$rc_file")"
+    if grep -qxF -- "$BEGIN_MARKER" "$rc_file"; then has_block=1; fi
+  fi
+
+  if [ "$has_block" = "1" ] && [ "$current_line" = "$path_line" ]; then
+    printf 'PATH is already configured in %s\n' "$rc_file"
+  elif [ "$has_block" = "1" ]; then
+    rewritten="$(mktemp "$bin_dir/.momonga-rc.XXXXXX")"
+    PATH_LINE="$path_line" awk -v begin="$BEGIN_MARKER" -v end="$END_MARKER" '
+      $0 == begin { print; print ENVIRON["PATH_LINE"]; inside = 1; next }
+      $0 == end { inside = 0 }
+      !inside { print }
+    ' "$rc_file" > "$rewritten"
+    cat "$rewritten" > "$rc_file"
+    rm -f "$rewritten"
+    printf 'PATH line updated in %s\n' "$rc_file"
+  else
+    mkdir -p "$(dirname "$rc_file")"
+    if [ -s "$rc_file" ]; then
+      if [ -n "$(tail -c 1 "$rc_file")" ]; then printf '\n' >> "$rc_file"; fi
+      printf '\n' >> "$rc_file"
+    fi
+    printf '%s\n%s\n%s\n' "$BEGIN_MARKER" "$path_line" "$END_MARKER" >> "$rc_file"
+    printf 'PATH line added to %s\n' "$rc_file"
+  fi
+  printf 'To use momonga in this shell now, run:\n\n  %s\n' "$path_line"
+}
+
+configure_path
 
 if [ "${MOMONGA_INSTALL_DESKTOP:-0}" = "1" ]; then
   desktop_asset=""
