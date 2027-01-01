@@ -4,11 +4,11 @@ import {
   isEligibleForBatchApprove,
   renderFactoryConsoleHtml,
   renderFactoryDrawerHtml,
-  renderFactoryKanbanHtml,
+  renderFactoryHoverCardHtml,
 } from '../factory-board.ts';
 import type { FactoryLaneFilter } from '../factory-board.ts';
 import { createFactoryFloorRenderer } from '../factory-isometric.ts';
-import type { FactoryFloorRenderer } from '../factory-isometric.ts';
+import type { CrateOverlayAnchor, FactoryFloorRenderer, FloorLayoutFrame } from '../factory-isometric.ts';
 import { escapeHtml } from '../markdown.ts';
 import type { FactoryCategory, FactoryLane, FactoryStatusSnapshot } from '../types.ts';
 
@@ -54,7 +54,8 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
   let laneFilter: FactoryLaneFilter = 'all';
   let botFilterId: string | undefined;
   let selectedItemId: string | undefined;
-  let floorCollapsed = false;
+  let hoveredItemId: string | undefined;
+  let searchQuery = '';
   let refreshTimer: number | undefined;
 
   container.innerHTML = `<div class="mf-root"><div class="mf-loading mono">Booting MomongaFactory floor…</div></div>`;
@@ -67,39 +68,21 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
   let consoleSlot: HTMLElement | undefined;
   let floorPanelEl: HTMLElement | undefined;
   let floorCanvasEl: HTMLCanvasElement | undefined;
-  let kanbanSlot: HTMLElement | undefined;
+  let overlayEl: HTMLElement | undefined;
+  let gateReleaseBtn: HTMLButtonElement | undefined;
+  let hoverCardEl: HTMLElement | undefined;
+  let camPctEl: HTMLElement | undefined;
   let drawerSlot: HTMLElement | undefined;
   let floorRenderer: FactoryFloorRenderer | undefined;
-
-  const ensureShell = (): void => {
-    if (shellEl) return;
-    rootEl.innerHTML = `
-      <div class="mf-shell">
-        <div class="mf-console-slot"></div>
-        <section class="mf-floor-panel" aria-label="Live 2.5D isometric factory floor">
-          <canvas class="mf-floor-canvas" role="img" aria-label="MomongaFactory live 2.5D isometric production floor"></canvas>
-        </section>
-        <div class="mf-kanban-slot"></div>
-        <div class="mf-drawer-slot"></div>
-      </div>
-    `;
-    shellEl = rootEl.querySelector('.mf-shell') as HTMLElement;
-    consoleSlot = rootEl.querySelector('.mf-console-slot') as HTMLElement;
-    floorPanelEl = rootEl.querySelector('.mf-floor-panel') as HTMLElement;
-    floorCanvasEl = rootEl.querySelector('.mf-floor-canvas') as HTMLCanvasElement;
-    kanbanSlot = rootEl.querySelector('.mf-kanban-slot') as HTMLElement;
-    drawerSlot = rootEl.querySelector('.mf-drawer-slot') as HTMLElement;
-    floorRenderer = createFactoryFloorRenderer(floorCanvasEl, {
-      onSelectItem: (itemId) => {
-        selectedItemId = itemId;
-        render();
-      },
-      onToggleBotFilter: (botId) => {
-        botFilterId = botFilterId === botId ? undefined : botId;
-        render();
-      },
-    });
-  };
+  const crateButtons = new Map<string, HTMLButtonElement>();
+  let lastAnchors = new Map<string, CrateOverlayAnchor>();
+  let lastHoverCardId: string | undefined;
+  let lastHoverLeft = NaN;
+  let lastHoverTop = NaN;
+  let lastHoverHeight = 140;
+  let lastGateLeft = NaN;
+  let lastGateTop = NaN;
+  let lastCamPct = '';
 
   const emitBadge = (snap: FactoryStatusSnapshot): void => {
     options.onStatusUpdated?.({
@@ -115,6 +98,160 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
 
   const closeModal = (): void => {
     modalLayer.innerHTML = '';
+  };
+
+  const hideHoverCard = (): void => {
+    hoverCardEl?.remove();
+    hoverCardEl = undefined;
+    lastHoverCardId = undefined;
+    lastHoverLeft = NaN;
+    lastHoverTop = NaN;
+    lastHoverHeight = 140;
+  };
+
+  const positionHoverCard = (anchor: CrateOverlayAnchor | undefined, panelW: number, panelH: number): void => {
+    if (!floorPanelEl || !anchor || selectedItemId !== undefined) {
+      hideHoverCard();
+      return;
+    }
+    if (!hoverCardEl || lastHoverCardId !== anchor.itemId) {
+      hoverCardEl?.remove();
+      const card = document.createElement('div');
+      card.className = 'mf-hover-card';
+      card.setAttribute('role', 'tooltip');
+      card.innerHTML = renderFactoryHoverCardHtml(anchor.item);
+      floorPanelEl.appendChild(card);
+      hoverCardEl = card;
+      lastHoverCardId = anchor.itemId;
+      lastHoverLeft = NaN;
+      lastHoverTop = NaN;
+      lastHoverHeight = Math.min(220, card.offsetHeight || 140);
+    }
+    const cardW = 256;
+    const cardH = lastHoverHeight;
+    let left = anchor.x + anchor.w + 10;
+    if (left + cardW > panelW - 12) left = anchor.x - cardW - 10;
+    left = Math.round(Math.max(10, Math.min(panelW - cardW - 10, left)));
+    let top = anchor.y - 6;
+    if (top + cardH > panelH - 36) top = panelH - cardH - 36;
+    top = Math.round(Math.max(10, top));
+    if (Number.isNaN(lastHoverLeft) || Math.abs(left - lastHoverLeft) >= 1) {
+      lastHoverLeft = left;
+      hoverCardEl.style.left = `${left}px`;
+    }
+    if (Number.isNaN(lastHoverTop) || Math.abs(top - lastHoverTop) >= 1) {
+      lastHoverTop = top;
+      hoverCardEl.style.top = `${top}px`;
+    }
+  };
+
+  const syncWorldOverlay = (frame: FloorLayoutFrame): void => {
+    if (!overlayEl || !gateReleaseBtn) return;
+    const nextCamPct = `${Math.round(frame.camera.zoom * 100)}%`;
+    if (camPctEl && lastCamPct !== nextCamPct) {
+      lastCamPct = nextCamPct;
+      camPctEl.textContent = nextCamPct;
+    }
+
+    // Position the physical QA Gate `Release N` switch directly atop the 3D QA archway
+    const gx = Math.round(Math.max(54, Math.min(frame.width - 54, frame.gateAnchor.x)));
+    const gy = Math.round(Math.max(22, Math.min(frame.height - 46, frame.gateAnchor.y)));
+    if (Number.isNaN(lastGateLeft) || gx !== lastGateLeft) {
+      lastGateLeft = gx;
+      gateReleaseBtn.style.left = `${gx}px`;
+    }
+    if (Number.isNaN(lastGateTop) || gy !== lastGateTop) {
+      lastGateTop = gy;
+      gateReleaseBtn.style.top = `${gy}px`;
+    }
+
+    // Zero-churn pooled accessible crate buttons tracking every visible 3D crate
+    const seen = new Set<string>();
+    const nextAnchors = new Map<string, CrateOverlayAnchor>();
+    for (const c of frame.crates) {
+      seen.add(c.itemId);
+      nextAnchors.set(c.itemId, c);
+      let btn = crateButtons.get(c.itemId);
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset['factoryItemId'] = c.itemId;
+        btn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          selectedItemId = c.itemId;
+          hoveredItemId = undefined;
+          floorRenderer?.setHoveredItemId(undefined);
+          hideHoverCard();
+          render();
+        });
+        btn.addEventListener('pointerenter', () => {
+          hoveredItemId = c.itemId;
+          floorRenderer?.setHoveredItemId(c.itemId);
+          const a = lastAnchors.get(c.itemId);
+          if (a && floorPanelEl) positionHoverCard(a, floorPanelEl.clientWidth, floorPanelEl.clientHeight);
+        });
+        btn.addEventListener('mouseenter', () => {
+          hoveredItemId = c.itemId;
+          floorRenderer?.setHoveredItemId(c.itemId);
+          const a = lastAnchors.get(c.itemId);
+          if (a && floorPanelEl) positionHoverCard(a, floorPanelEl.clientWidth, floorPanelEl.clientHeight);
+        });
+        btn.addEventListener('pointerleave', () => {
+          if (hoveredItemId === c.itemId) {
+            hoveredItemId = undefined;
+            floorRenderer?.setHoveredItemId(undefined);
+            hideHoverCard();
+          }
+        });
+        btn.addEventListener('mouseleave', () => {
+          if (hoveredItemId === c.itemId) {
+            hoveredItemId = undefined;
+            floorRenderer?.setHoveredItemId(undefined);
+            hideHoverCard();
+          }
+        });
+        btn.addEventListener('focus', () => {
+          hoveredItemId = c.itemId;
+          floorRenderer?.setHoveredItemId(c.itemId);
+          const a = lastAnchors.get(c.itemId);
+          if (a && floorPanelEl) positionHoverCard(a, floorPanelEl.clientWidth, floorPanelEl.clientHeight);
+        });
+        btn.addEventListener('blur', () => {
+          if (hoveredItemId === c.itemId) {
+            hoveredItemId = undefined;
+            floorRenderer?.setHoveredItemId(undefined);
+            hideHoverCard();
+          }
+        });
+        crateButtons.set(c.itemId, btn);
+        overlayEl.appendChild(btn);
+      }
+      const nextCls = `mf-crate-hit mf-crate-stage-${c.stage}${c.selected ? ' selected' : ''}${c.matched ? '' : ' dimmed'}`;
+      if (btn.className !== nextCls) btn.className = nextCls;
+      const nextAria = `#${c.item.number} (${c.item.lane}): ${c.item.title}`;
+      if (btn.getAttribute('aria-label') !== nextAria) btn.setAttribute('aria-label', nextAria);
+      const nextLeft = `${Math.round(c.x)}px`;
+      const nextTop = `${Math.round(c.y)}px`;
+      const nextW = `${Math.round(Math.max(20, c.w))}px`;
+      const nextH = `${Math.round(Math.max(20, c.h))}px`;
+      if (btn.style.left !== nextLeft) btn.style.left = nextLeft;
+      if (btn.style.top !== nextTop) btn.style.top = nextTop;
+      if (btn.style.width !== nextW) btn.style.width = nextW;
+      if (btn.style.height !== nextH) btn.style.height = nextH;
+    }
+    for (const [id, btn] of crateButtons) {
+      if (!seen.has(id)) {
+        btn.remove();
+        crateButtons.delete(id);
+      }
+    }
+    lastAnchors = nextAnchors;
+
+    if (frame.dragging || selectedItemId !== undefined) {
+      hideHoverCard();
+    } else if (hoveredItemId) {
+      positionHoverCard(nextAnchors.get(hoveredItemId), frame.width, frame.height);
+    }
   };
 
   const openReasonModal = (cfg: {
@@ -341,187 +478,236 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
     });
   };
 
-  const render = (): void => {
+  const ensureShell = (): void => {
+    if (shellEl) return;
+    rootEl.innerHTML = `
+      <div class="mf-shell">
+        <div class="mf-console-slot"></div>
+        <section class="mf-floor-panel" aria-label="Full-screen 2.5D isometric software factory">
+          <canvas class="mf-floor-canvas" role="img" aria-label="MomongaFactory live 2.5D isometric production floor"></canvas>
+          <div class="mf-world-overlay">
+            <button type="button" class="mf-gate-release-btn mono" id="mf-approve-all-btn" disabled>Release 0</button>
+          </div>
+          <div class="mf-cam-controls" role="group" aria-label="Camera zoom controls">
+            <button type="button" class="mf-cam-btn mono" id="mf-cam-out" title="Zoom out">−</button>
+            <span class="mf-cam-pct mono" id="mf-cam-pct">100%</span>
+            <button type="button" class="mf-cam-btn mono" id="mf-cam-in" title="Zoom in">+</button>
+            <button type="button" class="mf-cam-btn mono" id="mf-cam-fit" title="Reset view">Fit</button>
+          </div>
+        </section>
+        <div class="mf-drawer-slot"></div>
+      </div>
+    `;
+    shellEl = rootEl.querySelector('.mf-shell') as HTMLElement;
+    consoleSlot = rootEl.querySelector('.mf-console-slot') as HTMLElement;
+    floorPanelEl = rootEl.querySelector('.mf-floor-panel') as HTMLElement;
+    floorCanvasEl = rootEl.querySelector('.mf-floor-canvas') as HTMLCanvasElement;
+    overlayEl = rootEl.querySelector('.mf-world-overlay') as HTMLElement;
+    gateReleaseBtn = rootEl.querySelector('#mf-approve-all-btn') as HTMLButtonElement;
+    camPctEl = rootEl.querySelector('#mf-cam-pct') as HTMLElement;
+    drawerSlot = rootEl.querySelector('.mf-drawer-slot') as HTMLElement;
+
+    gateReleaseBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openApproveAllModal();
+    });
+    floorPanelEl.querySelector('#mf-cam-in')?.addEventListener('click', () => floorRenderer?.zoomIn());
+    floorPanelEl.querySelector('#mf-cam-out')?.addEventListener('click', () => floorRenderer?.zoomOut());
+    floorPanelEl.querySelector('#mf-cam-fit')?.addEventListener('click', () => floorRenderer?.resetCamera());
+
+    floorRenderer = createFactoryFloorRenderer(floorCanvasEl, {
+      onSelectItem: (itemId) => {
+        selectedItemId = itemId;
+        hoveredItemId = undefined;
+        hideHoverCard();
+        render();
+      },
+      onToggleBotFilter: (botId) => {
+        botFilterId = botFilterId === botId ? undefined : botId;
+        render();
+      },
+      onLayoutFrame: syncWorldOverlay,
+    });
+  };
+
+  const render = (preserveSearchFocus = false): void => {
     if (destroyed || !snapshot) return;
     ensureShell();
     const selectedItem = selectedItemId ? snapshot.items.find((i) => i.id === selectedItemId) : undefined;
     if (selectedItemId && !selectedItem) selectedItemId = undefined;
 
-    const boardState = { laneFilter, botFilterId, selectedItemId, floorCollapsed };
+    const boardState = { laneFilter, botFilterId, selectedItemId, searchQuery };
     shellEl!.classList.toggle('mf-halted', snapshot.pausedEffective);
-    consoleSlot!.innerHTML = renderFactoryConsoleHtml(snapshot, boardState);
-    kanbanSlot!.innerHTML = renderFactoryKanbanHtml(snapshot, boardState);
-    drawerSlot!.innerHTML = selectedItem ? renderFactoryDrawerHtml(selectedItem, snapshot.team) : '';
 
-    // Keep persistent <canvas> alive for smooth 60fps isometric animations & gliding crates
+    // Update search focus safely when user is actively typing
+    const activeSearch = document.activeElement?.id === 'mf-search-input';
+    const selStart = activeSearch ? (document.activeElement as HTMLInputElement).selectionStart : null;
+    if (!preserveSearchFocus || !activeSearch) {
+      consoleSlot!.innerHTML = renderFactoryConsoleHtml(snapshot, boardState);
+      if (activeSearch && selStart !== null) {
+        const nextInput = consoleSlot!.querySelector('#mf-search-input') as HTMLInputElement | null;
+        nextInput?.focus();
+        nextInput?.setSelectionRange(selStart, selStart);
+      }
+
+      for (const btn of consoleSlot!.querySelectorAll<HTMLButtonElement>('[data-factory-lane]')) {
+        btn.addEventListener('click', () => {
+          laneFilter = (btn.dataset['factoryLane'] as FactoryLaneFilter) ?? 'all';
+          render();
+        });
+      }
+      consoleSlot!.querySelector('#mf-clear-bot-filter')?.addEventListener('click', () => {
+        botFilterId = undefined;
+        render();
+      });
+      consoleSlot!.querySelector('#mf-search-input')?.addEventListener('input', (ev) => {
+        searchQuery = (ev.currentTarget as HTMLInputElement).value;
+        render(true);
+      });
+      consoleSlot!.querySelector('#mf-add-task-btn')?.addEventListener('click', () => openCreateModal('build'));
+      consoleSlot!.querySelector('#mf-add-mistake-btn')?.addEventListener('click', () => openCreateModal('improve'));
+      consoleSlot!.querySelector('#mf-toggle-auto-btn')?.addEventListener('click', () => {
+        if (!snapshot) return;
+        const nextAuto = !snapshot.config.autoDispatch;
+        void api
+          .updateFactoryConfig({ autoDispatch: nextAuto })
+          .then(() => {
+            options.toast(`Auto-feed ${nextAuto ? 'enabled' : 'disabled'}.`);
+            return load();
+          })
+          .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
+      });
+      consoleSlot!.querySelector('#mf-max-concurrent-select')?.addEventListener('change', (ev) => {
+        const value = Number((ev.currentTarget as HTMLSelectElement).value);
+        void api
+          .updateFactoryConfig({ maxConcurrent: value })
+          .then(() => {
+            options.toast(`Line capacity set to ${value}.`);
+            return load();
+          })
+          .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
+      });
+      consoleSlot!.querySelector('#mf-pause-btn')?.addEventListener('click', () => {
+        if (!snapshot) return;
+        const call = snapshot.pausedEffective ? api.resumeFactory() : api.pauseFactory('Halted from control console');
+        void call
+          .then((next) => {
+            snapshot = next;
+            emitBadge(next);
+            render();
+            options.toast(next.pausedEffective ? 'Production line halted.' : 'Production line resumed.');
+          })
+          .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
+      });
+    }
+
+    // Update physical QA Gate `Release N` switch state
     const filtered = filterFactoryItems(snapshot.items, laneFilter, botFilterId);
     const halted = snapshot.pausedEffective;
-    const reviewCount = filtered.filter((i) => i.stage === 'review').length;
-    const gateOpen = reviewCount === 0 && !halted;
+    const reviewItems = filtered.filter((i) => i.stage === 'review');
+    const eligibleCount = reviewItems.filter(isEligibleForBatchApprove).length;
+    const gateOpen = reviewItems.length === 0 && !halted;
     const activeBelt = !halted && filtered.some((i) => i.stage === 'intake' || i.stage === 'working' || i.stage === 'live');
-    floorPanelEl!.hidden = floorCollapsed;
+
+    gateReleaseBtn!.textContent = `Release ${eligibleCount}`;
+    gateReleaseBtn!.disabled = eligibleCount === 0;
+    gateReleaseBtn!.classList.toggle('ready', eligibleCount > 0 && !halted);
+
     floorPanelEl!.dataset['floorHalted'] = halted ? 'true' : 'false';
     floorPanelEl!.dataset['gateState'] = gateOpen ? 'open' : 'closed';
     floorPanelEl!.dataset['activeBelt'] = activeBelt ? 'true' : 'false';
     floorPanelEl!.dataset['intakeCount'] = String(filtered.filter((i) => i.stage === 'intake').length);
     floorPanelEl!.dataset['workingCount'] = String(filtered.filter((i) => i.stage === 'working').length);
-    floorPanelEl!.dataset['reviewCount'] = String(reviewCount);
+    floorPanelEl!.dataset['reviewCount'] = String(reviewItems.length);
     floorPanelEl!.dataset['liveCount'] = String(filtered.filter((i) => i.stage === 'live').length);
-    floorRenderer?.setCollapsed(floorCollapsed);
+
     floorRenderer?.update(snapshot, boardState);
 
-    // Lane filter
-    for (const btn of consoleSlot!.querySelectorAll<HTMLButtonElement>('[data-factory-lane]')) {
-      btn.addEventListener('click', () => {
-        laneFilter = (btn.dataset['factoryLane'] as FactoryLaneFilter) ?? 'all';
-        render();
-      });
-    }
-    consoleSlot!.querySelector('#mf-clear-bot-filter')?.addEventListener('click', () => {
-      botFilterId = undefined;
-      render();
-    });
-    // Console controls
-    consoleSlot!.querySelector('#mf-add-task-btn')?.addEventListener('click', () => openCreateModal('build'));
-    consoleSlot!.querySelector('#mf-add-mistake-btn')?.addEventListener('click', () => openCreateModal('improve'));
-    consoleSlot!.querySelector('#mf-toggle-floor-btn')?.addEventListener('click', () => {
-      floorCollapsed = !floorCollapsed;
-      render();
-    });
-    consoleSlot!.querySelector('#mf-toggle-auto-btn')?.addEventListener('click', () => {
-      if (!snapshot) return;
-      const nextAuto = !snapshot.config.autoDispatch;
-      void api
-        .updateFactoryConfig({ autoDispatch: nextAuto })
-        .then(() => {
-          options.toast(`Auto-feed ${nextAuto ? 'enabled' : 'disabled'}.`);
-          return load();
-        })
-        .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
-    });
-    consoleSlot!.querySelector('#mf-max-concurrent-select')?.addEventListener('change', (ev) => {
-      const value = Number((ev.currentTarget as HTMLSelectElement).value);
-      void api
-        .updateFactoryConfig({ maxConcurrent: value })
-        .then(() => {
-          options.toast(`Line capacity set to ${value}.`);
-          return load();
-        })
-        .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
-    });
-    consoleSlot!.querySelector('#mf-pause-btn')?.addEventListener('click', () => {
-      if (!snapshot) return;
-      const call = snapshot.pausedEffective ? api.resumeFactory() : api.pauseFactory('Halted from control console');
-      void call
-        .then((next) => {
-          snapshot = next;
-          emitBadge(next);
+    if (!preserveSearchFocus) {
+      drawerSlot!.innerHTML = selectedItem ? renderFactoryDrawerHtml(selectedItem, snapshot.team) : '';
+      if (selectedItem) {
+        const closeDrawer = (): void => {
+          selectedItemId = undefined;
           render();
-          options.toast(next.pausedEffective ? 'Production line halted.' : 'Production line resumed.');
-        })
-        .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
-    });
-    kanbanSlot!.querySelector('#mf-approve-all-btn')?.addEventListener('click', openApproveAllModal);
-
-    // Ticket cards open drawer
-    for (const node of kanbanSlot!.querySelectorAll<Element>('[data-factory-item-id]')) {
-      const openTicket = (): void => {
-        selectedItemId = node.getAttribute('data-factory-item-id') ?? undefined;
-        render();
-      };
-      node.addEventListener('click', openTicket);
-      node.addEventListener('keydown', (ev) => {
-        const key = (ev as KeyboardEvent).key;
-        if (key === 'Enter' || key === ' ') {
-          ev.preventDefault();
-          openTicket();
-        }
-      });
-    }
-
-    // Drawer bindings
-    if (selectedItem) {
-      const closeDrawer = (): void => {
-        selectedItemId = undefined;
-        render();
-      };
-      drawerSlot!.querySelector('#mf-drawer-close')?.addEventListener('click', closeDrawer);
-      drawerSlot!.querySelector('#mf-drawer-backdrop')?.addEventListener('click', closeDrawer);
-      drawerSlot!.querySelector('#mf-open-proof-btn')?.addEventListener('click', () => {
-        if (selectedItem.worktreePath) options.onOpenProof(selectedItem.worktreePath);
-      });
-      drawerSlot!.querySelector('#mf-dispatch-btn')?.addEventListener('click', () => {
-        const botId = (drawerSlot!.querySelector('#mf-dispatch-bot-select') as HTMLSelectElement | null)?.value || undefined;
-        void api
-          .dispatchFactoryItem(selectedItem.id, botId ? { botId } : {})
-          .then((res) => {
-            options.toast(res.message);
-            return load();
-          })
-          .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
-      });
-      drawerSlot!.querySelector('#mf-approve-btn')?.addEventListener('click', () => {
-        void api
-          .approveFactoryItem(selectedItem.id)
-          .then((res) => {
-            options.toast(res.message);
-            return load();
-          })
-          .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
-      });
-      drawerSlot!.querySelector('#mf-requeue-btn')?.addEventListener('click', () => {
-        openReasonModal({
-          title: `Rework #${selectedItem.number}`,
-          label: 'Rework instructions (optional)',
-          placeholder: 'Describe what should be corrected before QA release…',
-          confirmLabel: 'Send to Rework',
-          onConfirm: (reason) => {
-            void api
-              .rejectFactoryItem(selectedItem.id, { requeue: true, ...(reason ? { reason } : {}) })
-              .then((res) => {
-                options.toast(res.message);
-                return load();
-              })
-              .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
-          },
+        };
+        drawerSlot!.querySelector('#mf-drawer-close')?.addEventListener('click', closeDrawer);
+        drawerSlot!.querySelector('#mf-drawer-backdrop')?.addEventListener('click', closeDrawer);
+        drawerSlot!.querySelector('#mf-open-proof-btn')?.addEventListener('click', () => {
+          if (selectedItem.worktreePath) options.onOpenProof(selectedItem.worktreePath);
         });
-      });
-      drawerSlot!.querySelector('#mf-reject-btn')?.addEventListener('click', () => {
-        openReasonModal({
-          title: `Scrap #${selectedItem.number}`,
-          label: 'Reason for scrapping (optional)',
-          placeholder: 'Why should this ticket not be released?',
-          confirmLabel: 'Scrap',
-          danger: true,
-          onConfirm: (reason) => {
-            void api
-              .rejectFactoryItem(selectedItem.id, { requeue: false, ...(reason ? { reason } : {}) })
-              .then((res) => {
-                options.toast(res.message);
-                return load();
-              })
-              .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
-          },
+        drawerSlot!.querySelector('#mf-dispatch-btn')?.addEventListener('click', () => {
+          const botId = (drawerSlot!.querySelector('#mf-dispatch-bot-select') as HTMLSelectElement | null)?.value || undefined;
+          void api
+            .dispatchFactoryItem(selectedItem.id, botId ? { botId } : {})
+            .then((res) => {
+              options.toast(res.message);
+              return load();
+            })
+            .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
         });
-      });
-      drawerSlot!.querySelector('#mf-delete-btn')?.addEventListener('click', () => {
-        openConfirmModal({
-          title: `Delete #${selectedItem.number}`,
-          message: `Remove "${selectedItem.title}" from MomongaFactory? This cannot be undone.`,
-          confirmLabel: 'Delete',
-          danger: true,
-          onConfirm: () => {
-            void api
-              .deleteFactoryItem(selectedItem.id)
-              .then(() => {
-                selectedItemId = undefined;
-                options.toast(`Deleted #${selectedItem.number}.`);
-                return load();
-              })
-              .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
-          },
+        drawerSlot!.querySelector('#mf-approve-btn')?.addEventListener('click', () => {
+          void api
+            .approveFactoryItem(selectedItem.id)
+            .then((res) => {
+              options.toast(res.message);
+              return load();
+            })
+            .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
         });
-      });
+        drawerSlot!.querySelector('#mf-requeue-btn')?.addEventListener('click', () => {
+          openReasonModal({
+            title: `Rework #${selectedItem.number}`,
+            label: 'Rework instructions (optional)',
+            placeholder: 'Describe what should be corrected before QA release…',
+            confirmLabel: 'Send to Rework',
+            onConfirm: (reason) => {
+              void api
+                .rejectFactoryItem(selectedItem.id, { requeue: true, ...(reason ? { reason } : {}) })
+                .then((res) => {
+                  options.toast(res.message);
+                  return load();
+                })
+                .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
+            },
+          });
+        });
+        drawerSlot!.querySelector('#mf-reject-btn')?.addEventListener('click', () => {
+          openReasonModal({
+            title: `Scrap #${selectedItem.number}`,
+            label: 'Reason for scrapping (optional)',
+            placeholder: 'Why should this ticket not be released?',
+            confirmLabel: 'Scrap',
+            danger: true,
+            onConfirm: (reason) => {
+              void api
+                .rejectFactoryItem(selectedItem.id, { requeue: false, ...(reason ? { reason } : {}) })
+                .then((res) => {
+                  options.toast(res.message);
+                  return load();
+                })
+                .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
+            },
+          });
+        });
+        drawerSlot!.querySelector('#mf-delete-btn')?.addEventListener('click', () => {
+          openConfirmModal({
+            title: `Delete #${selectedItem.number}`,
+            message: `Remove "${selectedItem.title}" from MomongaFactory? This cannot be undone.`,
+            confirmLabel: 'Delete',
+            danger: true,
+            onConfirm: () => {
+              void api
+                .deleteFactoryItem(selectedItem.id)
+                .then(() => {
+                  selectedItemId = undefined;
+                  options.toast(`Deleted #${selectedItem.number}.`);
+                  return load();
+                })
+                .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
+            },
+          });
+        });
+      }
     }
   };
 
@@ -555,6 +741,7 @@ export const mountFactoryView = (container: HTMLElement, options: MountFactoryOp
     destroy: () => {
       destroyed = true;
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+      hideHoverCard();
       floorRenderer?.destroy();
       closeModal();
     },

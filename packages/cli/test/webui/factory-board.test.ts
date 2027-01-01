@@ -7,12 +7,14 @@ import {
   renderFactoryBoardHtml,
   renderFactoryDrawerHtml,
   renderFactoryFloorPanelHtml,
+  renderFactoryHoverCardHtml,
   renderTrendSvg,
 } from '../../../../webui/src/factory-board.ts';
 import {
   buildIsoSceneModel,
   createIsoProjector,
   hitTestIsoTarget,
+  matchesFactorySearch,
   selectIsoThemePalette,
 } from '../../../../webui/src/factory-isometric-model.ts';
 import type { FactoryItem, FactoryStatusSnapshot } from '../../../../webui/src/types.ts';
@@ -40,8 +42,20 @@ const makeItem = (overrides: Partial<FactoryItem>): FactoryItem => ({
   ...overrides,
 });
 
-const makeSnapshot = (items: FactoryItem[], pausedEffective = false): FactoryStatusSnapshot => ({
-  config: { autoDispatch: true, maxConcurrent: 3, paused: pausedEffective, scheduleEnabled: true },
+const makeTeam = (count: number) =>
+  Array.from({ length: count }, (_, idx) => ({
+    botId: `b${idx + 1}`,
+    botName: `Bot${idx + 1}`,
+    role: idx === 0 ? ('primary' as const) : ('specialist' as const),
+    paused: false,
+    busy: idx % 2 === 0,
+    ...(idx % 2 === 0 ? { activeItemId: `w${idx + 1}`, activeItemNumber: 200 + idx } : {}),
+    progressPct: idx % 2 === 0 ? 55 : 0,
+    completedCount: idx,
+  }));
+
+const makeSnapshot = (items: FactoryItem[], pausedEffective = false, teamCount = 2): FactoryStatusSnapshot => ({
+  config: { autoDispatch: true, maxConcurrent: 4, paused: pausedEffective, scheduleEnabled: true },
   pausedEffective,
   kpis: {
     repeatsPerHour: 12,
@@ -53,28 +67,7 @@ const makeSnapshot = (items: FactoryItem[], pausedEffective = false): FactorySta
     intakeCount: items.filter((i) => i.stage === 'intake').length,
     liveTotal: items.filter((i) => i.stage === 'live').length,
   },
-  team: [
-    {
-      botId: 'b1',
-      botName: 'Scheduler',
-      role: 'specialist',
-      paused: false,
-      busy: true,
-      activeItemId: 'w1',
-      activeItemNumber: 102,
-      progressPct: 70,
-      completedCount: 3,
-    },
-    {
-      botId: 'b2',
-      botName: 'Coder',
-      role: 'primary',
-      paused: false,
-      busy: false,
-      progressPct: 0,
-      completedCount: 1,
-    },
-  ],
+  team: makeTeam(teamCount),
   items,
   trend: [
     { hourKey: '2026-12-31T08', label: '08:00', repeats: 5, liveRules: 1, shippedBuilds: 0 },
@@ -83,26 +76,11 @@ const makeSnapshot = (items: FactoryItem[], pausedEffective = false): FactorySta
   updatedAt: '2026-12-31T09:10:00.000Z',
 });
 
-describe('factory-board real-factory renderer (Option A)', () => {
-  it('computes factory station titles, Andon states, and filters items accurately', () => {
-    expect(columnTitlesForLane('improve')).toEqual({
-      intake: 'Defect Intake',
-      working: 'Rule Forge',
-      review: 'QA Gate',
-      live: 'Live Rules',
-    });
-    expect(columnTitlesForLane('build')).toEqual({
-      intake: 'Work Orders',
-      working: 'Worktree Bay',
-      review: 'QA Gate',
-      live: 'Merged',
-    });
-    expect(columnTitlesForLane('all')).toEqual({
-      intake: 'Intake Bay',
-      working: 'Assembly Line',
-      review: 'QA Gate',
-      live: 'Dispatch',
-    });
+describe('factory-board full-screen isometric factory UI (Option A)', () => {
+  it('computes station titles, Andon states, and filters accurately', () => {
+    expect(columnTitlesForLane('improve').intake).toBe('Defect Intake');
+    expect(columnTitlesForLane('build').live).toBe('Merged');
+    expect(columnTitlesForLane('all').review).toBe('QA Cleanroom');
 
     expect(andonStatusOf(makeSnapshot([], true))).toEqual({ kind: 'halted', label: 'LINE HALTED' });
     expect(andonStatusOf(makeSnapshot([makeItem({ stage: 'review' })]))).toEqual({ kind: 'hold', label: 'QA HOLD · 1' });
@@ -117,78 +95,37 @@ describe('factory-board real-factory renderer (Option A)', () => {
     expect(filterFactoryItems(items, 'all', 'b2').map((i) => i.id)).toEqual(['b']);
   });
 
-  it('renders 2.5D isometric floor canvas, semantic gate/belt flags, and QC proof stamps', () => {
+  it('renders 100% full-screen factory with zero Kanban board, in-world Release N switch, search, and camera controls', () => {
     const items = [
-      makeItem({ id: 'i1', number: 101, stage: 'intake', title: '<script>alert(1)</script>' }),
-      makeItem({ id: 'w1', number: 102, stage: 'working', subStage: 'writing', progressPct: 70, assignedBotId: 'b1', assignedBotName: 'Scheduler' }),
-      makeItem({
-        id: 'r1',
-        number: 103,
-        lane: 'build',
-        stage: 'review',
-        subStage: 'ready_for_approval',
-        branch: 'momonga/factory-103',
-        verificationPassed: true,
-        hasConflict: false,
-        verificationChecks: [
-          { kind: 'oracle', passed: true, summary: 'Oracle ok' },
-          { kind: 'merge_dry_run', passed: true, summary: 'Merge clean' },
-        ],
-      }),
+      makeItem({ id: 'r1', number: 103, lane: 'build', stage: 'review', subStage: 'ready_for_approval', branch: 'momonga/factory-103', verificationPassed: true, hasConflict: false, verificationChecks: [{ kind: 'oracle', passed: true, summary: 'ok' }, { kind: 'merge_dry_run', passed: true, summary: 'clean' }] }),
       makeItem({ id: 'r2', number: 104, stage: 'review', subStage: 'ready_for_approval', verificationPassed: true, hasConflict: true, conflictReason: 'Overlap' }),
       makeItem({ id: 'r3', number: 105, stage: 'review', subStage: 'ready_for_approval', verificationPassed: false, hasConflict: false }),
-      makeItem({ id: 'l1', number: 106, stage: 'live', subStage: 'deployed', liveAt: '2026-12-31T09:05:00.000Z', repeatsAfterLive: 0 }),
     ];
-
     const html = renderFactoryBoardHtml(makeSnapshot(items), {
       laneFilter: 'all',
       botFilterId: undefined,
       selectedItemId: 'r1',
-      floorCollapsed: false,
+      searchQuery: '',
     });
 
-    expect(html).toContain('MomongaFactory');
-    expect(html).toContain('DEFECTS/H');
+    expect(html).not.toContain('mf-kanban');
+    expect(html).not.toContain('mf-col');
+    expect(html).not.toContain('Hide Floor');
     expect(html).toContain('mf-floor-canvas');
-    expect(html).toContain('data-gate-state="closed"');
-    expect(html).toContain('data-active-belt="true"');
-    expect(html).toContain('data-floor-halted="false"');
+    expect(html).toContain('id="mf-approve-all-btn"');
     expect(html).toContain('Release 1');
-    expect(html).not.toContain('Release 3');
-    expect(html).toContain('✓ ORACLE');
-    expect(html).toContain('✓ MERGE-TREE');
-    expect(html).toContain('momonga/factory-103');
-    expect(html).toContain('0 DEFECTS');
-    expect(html).toContain('QA HOLD · 3');
-    expect(html).not.toContain('<script>alert(1)</script>');
-    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-
-    const collapsed = renderFactoryBoardHtml(makeSnapshot(items), {
-      laneFilter: 'all',
-      botFilterId: undefined,
-      selectedItemId: undefined,
-      floorCollapsed: true,
-    });
-    expect(collapsed).not.toContain('mf-floor-canvas');
-    expect(collapsed).toContain('Show Floor');
-
-    const openGateHtml = renderFactoryFloorPanelHtml(makeSnapshot([], false), {
-      laneFilter: 'all',
-      botFilterId: undefined,
-      selectedItemId: undefined,
-      floorCollapsed: false,
-    });
-    expect(openGateHtml).toContain('data-gate-state="open"');
-    expect(openGateHtml).toContain('data-active-belt="false"');
+    expect(html).toContain('id="mf-search-input"');
+    expect(html).toContain('id="mf-cam-in"');
+    expect(html).toContain('id="mf-cam-fit"');
+    expect(html).toContain('data-gate-state="closed"');
 
     const haltedHtml = renderFactoryFloorPanelHtml(makeSnapshot(items, true), {
       laneFilter: 'all',
       botFilterId: undefined,
       selectedItemId: undefined,
-      floorCollapsed: false,
+      searchQuery: '',
     });
     expect(haltedHtml).toContain('data-floor-halted="true"');
-    expect(haltedHtml).toContain('data-gate-state="closed"');
     expect(haltedHtml).toContain('data-active-belt="false"');
 
     const trendSvg = renderTrendSvg(makeSnapshot([]).trend);
@@ -196,79 +133,82 @@ describe('factory-board real-factory renderer (Option A)', () => {
     expect(trendSvg).toContain('<rect');
   });
 
-  it('builds valid isometric projection, scene model, hit testing, and theme palettes', () => {
-    const proj = createIsoProjector(1380, 320);
-    const back = proj.p(10, 0, 0);
-    const front = proj.p(10, 7, 0);
-    const ground = proj.p(10, 4, 0);
-    const high = proj.p(10, 4, 3);
-    expect(front.y).toBeGreaterThan(back.y);
-    expect(high.y).toBeLessThan(ground.y);
-    expect(back.x).toBeGreaterThan(0);
-    expect(back.x).toBeLessThan(1380);
-    expect(front.y).toBeLessThan(320);
+  it('escapes untrusted text and renders QC stamps inside hover cards', () => {
+    const hover = renderFactoryHoverCardHtml(
+      makeItem({
+        number: 108,
+        lane: 'build',
+        stage: 'review',
+        subStage: 'ready_for_approval',
+        title: '<script>alert(1)</script>',
+        branch: 'momonga/f-108',
+        verificationPassed: true,
+        verificationChecks: [
+          { kind: 'oracle', passed: true, summary: 'Oracle ok' },
+          { kind: 'merge_dry_run', passed: true, summary: 'Merge clean' },
+        ],
+      }),
+    );
+    expect(hover).not.toContain('<script>alert(1)</script>');
+    expect(hover).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(hover).toContain('✓ ORACLE');
+    expect(hover).toContain('✓ MERGE-TREE');
+    expect(hover).toContain('momonga/f-108');
+    expect(hover).toContain('click →');
+  });
 
-    const manyItems = [
-      makeItem({ id: 'i1', number: 1, stage: 'intake' }),
-      makeItem({ id: 'i2', number: 2, stage: 'intake' }),
-      makeItem({ id: 'i3', number: 3, stage: 'intake' }),
-      makeItem({ id: 'i4', number: 4, stage: 'intake' }),
-      makeItem({ id: 'w1', number: 5, stage: 'working', assignedBotId: 'b1' }),
-      makeItem({ id: 'r1', number: 6, stage: 'review', verificationPassed: true }),
-      makeItem({ id: 'l1', number: 7, stage: 'live' }),
-    ];
-    const model = buildIsoSceneModel(makeSnapshot(manyItems), {
-      laneFilter: 'all',
-      botFilterId: 'b1',
-      selectedItemId: 'w1',
-      floorCollapsed: false,
-    });
-    expect(model.bays).toHaveLength(2);
-    expect(model.bays[0]?.selected).toBe(true);
-    expect(model.crates).toHaveLength(1); // filtered to b1
-    expect(model.crates[0]?.selected).toBe(true);
+  it('supports camera pan/zoom projection, 16 double-sided Momonga bays, 20+ crates without 3-item cap, and search matching', () => {
+    const rest = createIsoProjector(1390, 620);
+    const zoomed = createIsoProjector(1390, 620, { zoom: 1.5, panX: 40, panY: -25 });
+    expect(zoomed.scale).toBeGreaterThan(rest.scale);
+    expect(zoomed.originX).not.toBe(rest.originX);
+    expect(rest.p(10, 12, 0).y).toBeGreaterThan(rest.p(10, 2, 0).y);
+    expect(rest.p(10, 6, 3).y).toBeLessThan(rest.p(10, 6, 0).y);
 
-    const unfiltered = buildIsoSceneModel(makeSnapshot(manyItems), {
+    const manyItems: FactoryItem[] = [];
+    for (let i = 0; i < 8; i += 1) manyItems.push(makeItem({ id: `in-${i}`, number: 10 + i, stage: 'intake', title: i === 2 ? 'Timezone bug' : `Intake ${i}` }));
+    for (let i = 0; i < 6; i += 1) manyItems.push(makeItem({ id: `wk-${i}`, number: 30 + i, stage: 'working', assignedBotId: `b${i + 1}`, title: `Work ${i}` }));
+    for (let i = 0; i < 8; i += 1) manyItems.push(makeItem({ id: `rv-${i}`, number: 50 + i, stage: 'review', verificationPassed: true, title: `Review ${i}` }));
+    for (let i = 0; i < 8; i += 1) manyItems.push(makeItem({ id: `lv-${i}`, number: 70 + i, stage: 'live', title: `Live ${i}` }));
+
+    const model = buildIsoSceneModel(makeSnapshot(manyItems, false, 16), {
       laneFilter: 'all',
       botFilterId: undefined,
-      selectedItemId: 'r1',
-      floorCollapsed: false,
+      selectedItemId: 'rv-0',
+      searchQuery: 'timezone',
     });
-    expect(unfiltered.overflow.intake).toBe(1);
-    expect(unfiltered.gateOpen).toBe(false);
-    expect(unfiltered.eligibleReviewCount).toBe(1);
-    expect(unfiltered.crates.find((c) => c.itemId === 'r1')?.selected).toBe(true);
+
+    expect(model.bays).toHaveLength(16);
+    expect(model.bays.filter((b) => b.row === 'back')).toHaveLength(8);
+    expect(model.bays.filter((b) => b.row === 'front')).toHaveLength(8);
+    expect(model.crates.length).toBe(30); // ALL 30 items physically rendered — zero 3-crate cap!
+    expect(model.crates.filter((c) => c.stage === 'intake' && c.zone === 'rack').length).toBe(5);
+    expect(model.crates.filter((c) => c.stage === 'review' && c.zone === 'table').length).toBe(5);
+    expect(model.crates.filter((c) => c.stage === 'live' && c.zone === 'pallet').length).toBe(5);
+    expect(model.searchActive).toBe(true);
+    expect(model.matchCount).toBe(1);
+    expect(model.crates.find((c) => c.itemId === 'in-2')?.matched).toBe(true);
+    expect(model.crates.find((c) => c.itemId === 'in-0')?.matched).toBe(false);
+    expect(matchesFactorySearch(manyItems[2]!, '#12')).toBe(true);
 
     const hit = hitTestIsoTarget(
       [
-        { kind: 'bay', id: 'b1', label: 'Scheduler', x: 100, y: 100, w: 100, h: 100 },
-        { kind: 'crate', id: 'w1', label: '#5', x: 130, y: 130, w: 60, h: 60 },
+        { kind: 'bay', id: 'b1', label: 'Bot1', x: 10, y: 10, w: 100, h: 100 },
+        { kind: 'crate', id: 'c1', label: '#10', x: 40, y: 40, w: 40, h: 40 },
       ],
-      140,
-      140,
+      50,
+      50,
     );
     expect(hit?.kind).toBe('crate');
-    expect(hit?.id).toBe('w1');
-    expect(hitTestIsoTarget([], 10, 10)).toBeUndefined();
-
-    const dark = selectIsoThemePalette(true);
-    const light = selectIsoThemePalette(false);
-    expect(dark.isDark).toBe(true);
-    expect(light.isDark).toBe(false);
-    expect(dark.floorTop).not.toBe(light.floorTop);
+    expect(selectIsoThemePalette(true).floorTop).not.toBe(selectIsoThemePalette(false).floorTop);
   });
 
   it('shows Feed to Line ONLY for intake items in the detail drawer', () => {
     const team = makeSnapshot([]).team;
-    const intakeDrawer = renderFactoryDrawerHtml(makeItem({ stage: 'intake' }), team);
-    const workingDrawer = renderFactoryDrawerHtml(makeItem({ stage: 'working', subStage: 'writing' }), team);
-    const reviewDrawer = renderFactoryDrawerHtml(makeItem({ stage: 'review', verificationPassed: false }), team);
-
-    expect(intakeDrawer).toContain('id="mf-dispatch-btn"');
-    expect(intakeDrawer).toContain('Feed to Line');
-    expect(workingDrawer).not.toContain('id="mf-dispatch-btn"');
-    expect(reviewDrawer).toContain('id="mf-approve-btn"');
-    expect(reviewDrawer).toContain('Release');
-    expect(reviewDrawer).toContain('disabled');
+    expect(renderFactoryDrawerHtml(makeItem({ stage: 'intake' }), team)).toContain('id="mf-dispatch-btn"');
+    expect(renderFactoryDrawerHtml(makeItem({ stage: 'working', subStage: 'writing' }), team)).not.toContain('id="mf-dispatch-btn"');
+    const review = renderFactoryDrawerHtml(makeItem({ stage: 'review', verificationPassed: false }), team);
+    expect(review).toContain('id="mf-approve-btn"');
+    expect(review).toContain('disabled');
   });
 });

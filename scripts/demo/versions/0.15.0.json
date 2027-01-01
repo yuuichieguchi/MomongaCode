@@ -40,9 +40,9 @@
         { "do": "typeWeb", "selector": "#mf-f-title", "text": "Skipped edge-case test check", "submit": false, "zoom": 1.0 },
         { "do": "typeWeb", "selector": "#mf-f-desc", "text": "Bot reported green without checking empty-input edge cases.", "submit": false, "zoom": 1.0 },
         { "do": "clickWeb", "selector": "#mf-create-form button[type=\"submit\"]", "zoom": 1.0 },
-        { "do": "waitWeb", "text": "QA PASSED", "maxMs": 10000 },
+        { "do": "waitWeb", "selector": ".mf-crate-stage-review", "maxMs": 10000 },
         { "do": "hold", "ms": 900 },
-        { "do": "clickWeb", "selector": ".mf-card-review", "zoom": 1.0 },
+        { "do": "clickWeb", "selector": ".mf-crate-stage-review", "zoom": 1.0 },
         { "do": "waitWeb", "text": "target: factory/tests", "maxMs": 10000 },
         { "do": "hold", "ms": 1400 },
         { "do": "clickWeb", "selector": "#mf-drawer-close", "zoom": 1.0 }
@@ -52,13 +52,13 @@
       "id": "release-qa-gate",
       "surface": "webui-desktop",
       "badge": "2/3 · One-Click Release N",
-      "caption": "2/3  Release lifts the QA barrier gate and dispatches verified rules live while holding conflicts automatically.",
+      "caption": "2/3  Click Release directly on the 3D QA Gate — the barrier lifts and ships verified rules live.",
       "steps": [
         { "do": "clickWeb", "selector": "#mf-approve-all-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mf-batch-confirm", "maxMs": 10000 },
         { "do": "hold", "ms": 900 },
         { "do": "clickWeb", "selector": "#mf-batch-confirm", "zoom": 1.0 },
-        { "do": "waitWeb", "text": "0 DEFECTS", "maxMs": 10000 },
+        { "do": "waitWeb", "selector": ".mf-crate-stage-live", "maxMs": 10000 },
         { "do": "hold", "ms": 1300 }
       ]
     },
@@ -66,7 +66,7 @@
       "id": "build-worktree-factorymanage",
       "surface": "webui-desktop",
       "badge": "3/3 · Work Orders via FactoryManage",
-      "caption": "3/3  Queue Work Orders from chat with FactoryManage — verified with Oracle and merge-tree stamps before merge.",
+      "caption": "3/3  Queue Work Orders from chat with FactoryManage — verified crates ride straight through the QA Gate.",
       "steps": [
         { "do": "clickWeb", "selector": "#mode-code-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#composer-input", "maxMs": 10000 },
@@ -74,14 +74,12 @@
         { "do": "waitWeb", "text": "Queued Build item", "maxMs": 10000 },
         { "do": "hold", "ms": 1000 },
         { "do": "clickWeb", "selector": "#mode-factory-btn", "zoom": 1.0 },
-        { "do": "waitWeb", "text": "Add empty-input handler test", "maxMs": 10000 },
-        { "do": "waitWeb", "selector": ".mf-card-review", "maxMs": 10000 },
-        { "do": "waitWeb", "text": "QA PASSED", "maxMs": 10000 },
+        { "do": "waitWeb", "selector": ".mf-crate-stage-review", "maxMs": 10000 },
         { "do": "hold", "ms": 1000 },
         { "do": "clickWeb", "selector": "#mf-approve-all-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mf-batch-confirm", "maxMs": 10000 },
         { "do": "clickWeb", "selector": "#mf-batch-confirm", "zoom": 1.0 },
-        { "do": "waitWeb", "text": "MERGED", "maxMs": 10000 },
+        { "do": "waitWeb", "text": "Released 1 ticket(s)", "maxMs": 10000 },
         { "do": "hold", "ms": 1500 }
       ]
     }

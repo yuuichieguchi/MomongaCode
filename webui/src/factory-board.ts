@@ -16,7 +16,7 @@ export type FactoryBoardState = {
   readonly laneFilter: FactoryLaneFilter;
   readonly botFilterId: string | undefined;
   readonly selectedItemId: string | undefined;
-  readonly floorCollapsed: boolean;
+  readonly searchQuery: string;
 };
 
 export type AndonStatus = {
@@ -97,10 +97,10 @@ export const columnTitlesForLane = (lane: FactoryLaneFilter): Record<FactoryStag
     };
   }
   return {
-    intake: 'Intake Bay',
-    working: 'Assembly Line',
-    review: 'QA Gate',
-    live: 'Dispatch',
+    intake: 'Intake Yard',
+    working: 'Assembly Hall',
+    review: 'QA Cleanroom',
+    live: 'Dispatch Dock',
   };
 };
 
@@ -142,16 +142,16 @@ export const renderTrendSvg = (trend: readonly FactoryTrendBucket[]): string => 
     trend.length > 0
       ? trend.slice(-10)
       : [{ hourKey: '0', label: '00:00', repeats: 0, liveRules: 0, shippedBuilds: 0 }];
-  const w = 88;
-  const h = 28;
+  const w = 68;
+  const h = 24;
   const padX = 2;
-  const padY = 3;
+  const padY = 2;
   const chartW = w - padX * 2;
   const chartH = h - padY * 2;
   const maxBar = Math.max(1, ...buckets.map((b) => b.repeats));
   const maxLine = Math.max(1, ...buckets.map((b) => b.liveRules + b.shippedBuilds));
   const step = chartW / buckets.length;
-  const barW = Math.max(3, Math.min(7, step - 2));
+  const barW = Math.max(2.5, Math.min(6, step - 1.5));
 
   const bars = buckets
     .map((b, i) => {
@@ -194,76 +194,6 @@ const renderCheckStamps = (item: FactoryItem): string => {
   return `<div class="mf-qc-row">${stamps.join('')}</div>`;
 };
 
-const renderCard = (item: FactoryItem, selectedId: string | undefined): string => {
-  const catColor = CATEGORY_COLORS[item.category] ?? '#64748b';
-  const laneLabel = item.lane === 'improve' ? 'IMPROVE' : 'BUILD';
-  const lanePill = `<span class="mf-lane-tag mf-lane-${item.lane}">${laneLabel}</span>`;
-  const catBadge = `<span class="mf-cat-tag"><span class="mf-cat-dot" style="background:${catColor}"></span>${escapeHtml(item.category)}</span>`;
-  const botColor = item.assignedBotName ? botColorFor(item.assignedBotName) : undefined;
-  const botMini = item.assignedBotName
-    ? `<span class="mf-card-bot-dot" style="background:${botColor}" title="${escapeHtml(item.assignedBotName)}">${escapeHtml(item.assignedBotName.slice(0, 1).toUpperCase())}</span>`
-    : '';
-  const selected = selectedId === item.id;
-  const stamps = renderCheckStamps(item);
-
-  let footer = '';
-  if (item.stage === 'intake') {
-    const label =
-      item.lane === 'improve'
-        ? `Seen ${item.occurrences}x`
-        : item.assignedBotName
-          ? `Bay: ${item.assignedBotName}`
-          : 'Awaiting bay';
-    footer = `<div class="mf-card-foot"><span class="mf-foot-warn mono">${escapeHtml(label)}</span>${botMini}</div>`;
-  } else if (item.stage === 'working') {
-    const pct = Math.max(4, Math.min(100, item.progressPct));
-    footer = `
-      <div class="mf-card-progress-text mono">${escapeHtml(subStageLabel(item))}</div>
-      <div class="mf-card-progress-track">
-        <div class="mf-card-progress-fill" style="width:${pct}%"></div>
-      </div>
-      <div class="mf-card-foot">
-        <span class="mono mf-foot-muted">${pct}%</span>
-        ${botMini}
-      </div>
-    `;
-  } else if (item.stage === 'review') {
-    const statusClass = item.hasConflict ? 'mf-status-conflict' : item.verificationPassed ? 'mf-status-pass' : 'mf-status-fail';
-    const statusIcon = item.hasConflict ? '⚠' : item.verificationPassed ? '✓' : '✕';
-    const statusLabel = subStageLabel(item);
-    footer = `
-      <div class="mf-card-foot">
-        <span class="mf-status-pill mono ${statusClass}">${statusIcon} ${escapeHtml(statusLabel)}</span>
-        <span class="mf-card-link mono">inspect →</span>
-      </div>
-    `;
-  } else {
-    const liveTime = formatClockTime(item.liveAt ?? item.updatedAt);
-    const liveVerb = item.lane === 'improve' ? 'LIVE' : 'MERGED';
-    const repeatLabel = item.repeatsAfterLive === 0 ? '0 DEFECTS' : `${item.repeatsAfterLive} RECURRENCES`;
-    const repeatClass = item.repeatsAfterLive === 0 ? 'mf-repeat-zero' : 'mf-repeat-nonzero';
-    footer = `
-      <div class="mf-card-foot">
-        <span class="mf-status-pill mono mf-status-pass">✓ ${liveVerb}${liveTime ? ` ${liveTime}` : ''}</span>
-        <span class="mono ${repeatClass}">${repeatLabel}</span>
-      </div>
-    `;
-  }
-
-  return `
-    <button type="button" class="mf-card mf-card-${item.stage} mf-card-lane-${item.lane}${item.hasConflict ? ' has-conflict' : ''}${selected ? ' selected' : ''}" data-factory-item-id="${escapeHtml(item.id)}">
-      <div class="mf-card-top">
-        <span class="mf-card-num mono">#${item.number}</span>
-        ${lanePill}
-        ${catBadge}
-      </div>
-      <div class="mf-card-title">${escapeHtml(item.title)}</div>
-      ${stamps}
-      ${footer}
-    </button>
-  `;
-};
-
 const splitByStage = (
   snapshot: FactoryStatusSnapshot,
   state: FactoryBoardState,
@@ -281,6 +211,44 @@ const splitByStage = (
   return byStage;
 };
 
+export const renderFactoryHoverCardHtml = (item: FactoryItem): string => {
+  const catColor = CATEGORY_COLORS[item.category] ?? '#64748b';
+  const laneLabel = item.lane === 'improve' ? 'IMPROVE' : 'BUILD';
+  const stamps = renderCheckStamps(item);
+  const liveTime = formatClockTime(item.liveAt ?? item.updatedAt);
+
+  let statusHtml = '';
+  if (item.stage === 'intake') {
+    statusHtml = `<span class="mf-status-pill mono mf-status-conflict">${escapeHtml(item.lane === 'improve' ? `SEEN ${item.occurrences}x` : 'QUEUED')}</span>`;
+  } else if (item.stage === 'working') {
+    statusHtml = `<span class="mf-status-pill mono mf-status-pass">${escapeHtml(subStageLabel(item))} · ${Math.max(0, Math.min(100, item.progressPct))}%</span>`;
+  } else if (item.stage === 'review') {
+    const cls = item.hasConflict ? 'mf-status-conflict' : item.verificationPassed ? 'mf-status-pass' : 'mf-status-fail';
+    const icon = item.hasConflict ? '⚠' : item.verificationPassed ? '✓' : '✕';
+    statusHtml = `<span class="mf-status-pill mono ${cls}">${icon} ${escapeHtml(subStageLabel(item))}</span>`;
+  } else {
+    const verb = item.lane === 'improve' ? 'LIVE' : 'MERGED';
+    const repeatLabel = item.repeatsAfterLive === 0 ? '0 DEFECTS' : `${item.repeatsAfterLive} RECURRENCES`;
+    statusHtml = `<span class="mf-status-pill mono mf-status-pass">✓ ${verb}${liveTime ? ` ${liveTime}` : ''}</span><span class="mono ${item.repeatsAfterLive === 0 ? 'mf-hover-ok' : 'mf-hover-err'}">${repeatLabel}</span>`;
+  }
+
+  return `
+    <div class="mf-hover-top">
+      <span class="mf-hover-num mono">#${item.number}</span>
+      <span class="mf-lane-tag mf-lane-${item.lane}">${laneLabel}</span>
+      <span class="mf-cat-tag"><span class="mf-cat-dot" style="background:${catColor}"></span>${escapeHtml(item.category)}</span>
+    </div>
+    <div class="mf-hover-title">${escapeHtml(item.title)}</div>
+    ${stamps}
+    ${item.assignedBotName ? `<div class="mf-hover-meta mono">Operator: ${escapeHtml(item.assignedBotName)}</div>` : ''}
+    ${item.hasConflict && item.conflictReason ? `<div class="mf-hover-warn">${escapeHtml(item.conflictReason)}</div>` : ''}
+    <div class="mf-hover-foot">
+      <div class="mf-hover-statuses">${statusHtml}</div>
+      <span class="mf-hover-cta mono">click →</span>
+    </div>
+  `;
+};
+
 export const renderFactoryConsoleHtml = (snapshot: FactoryStatusSnapshot, state: FactoryBoardState): string => {
   const { config, kpis, team, trend } = snapshot;
   const byStage = splitByStage(snapshot, state);
@@ -294,66 +262,39 @@ export const renderFactoryConsoleHtml = (snapshot: FactoryStatusSnapshot, state:
 
   return `
       <header class="mf-console">
-        <div class="mf-console-brand">
+        <div class="mf-console-left">
           <div class="mf-andon mf-andon-${andon.kind}" title="${escapeHtml(andon.label)}">
             <span class="mf-andon-led"></span>
             <span class="mono">${escapeHtml(andon.label)}</span>
           </div>
-          <div class="mf-title-group">
-            <h1 class="mf-title">MomongaFactory</h1>
-            <div class="mf-subtitle mono">
-              <span>${team.length} BAYS</span>
-              <span>·</span>
-              <span>${config.autoDispatch ? `AUTO-FEED (${config.maxConcurrent})` : 'MANUAL FEED'}</span>
-              ${activeBotFilter ? `<button type="button" class="mf-filter-chip" id="mf-clear-bot-filter">BAY: ${escapeHtml(activeBotFilter.botName)} ×</button>` : ''}
-            </div>
-          </div>
-        </div>
-
-        <div class="mf-gauges">
-          <div class="mf-gauge">
-            <div class="mf-gauge-meta">
-              <span class="mf-gauge-label mono">DEFECTS/H</span>
-              <span class="mf-gauge-val mf-kpi-repeats mono">${kpis.repeatsPerHour}</span>
-            </div>
-            ${renderTrendSvg(trend)}
-          </div>
-          <div class="mf-gauge">
-            <span class="mf-gauge-label mono">SHIPPED</span>
-            <span class="mf-gauge-val mf-kpi-live mono">${liveToday}</span>
-            <span class="mf-gauge-sub mono">${kpis.rulesLiveToday}r · ${kpis.shippedToday}b</span>
-          </div>
-          <div class="mf-gauge">
-            <span class="mf-gauge-label mono">AT QA GATE</span>
-            <span class="mf-gauge-val${kpis.toApproveCount > 0 ? ' mf-kpi-approve' : ''} mono">${kpis.toApproveCount}</span>
-            <span class="mf-gauge-sub mono">${eligibleInView.length} ready</span>
-          </div>
-          <div class="mf-gauge mf-gauge-cap">
-            <label class="mf-gauge-label mono" for="mf-max-concurrent-select">LINE CAP</label>
-            <select id="mf-max-concurrent-select" class="pill-select mono">
-              ${[1, 2, 3, 4, 6, 8, 12]
-                .map((n) => `<option value="${n}"${config.maxConcurrent === n ? ' selected' : ''}>${n}</option>`)
-                .join('')}
-            </select>
-          </div>
+          <h1 class="mf-title">MomongaFactory</h1>
+          <span class="mf-chip-stat mono" title="Active Momonga operator bays">${team.length} BAYS</span>
+          <span class="mf-chip-stat mono" title="Defects per hour">DEF <strong class="mf-kpi-repeats">${kpis.repeatsPerHour}</strong></span>
+          ${renderTrendSvg(trend)}
+          <span class="mf-chip-stat mono" title="Shipped today">SHIPPED <strong class="mf-kpi-live">${liveToday}</strong></span>
+          <span class="mf-chip-stat mono" title="Tickets at QA Gate">QA <strong class="${kpis.toApproveCount > 0 ? 'mf-kpi-approve' : ''}">${kpis.toApproveCount}</strong> (${eligibleInView.length})</span>
+          ${activeBotFilter ? `<button type="button" class="mf-filter-chip" id="mf-clear-bot-filter">BAY: ${escapeHtml(activeBotFilter.botName)} ×</button>` : ''}
         </div>
 
         <div class="mf-console-actions">
+          <input type="search" id="mf-search-input" class="mf-search-input mono" placeholder="Search #id / title…" value="${escapeHtml(state.searchQuery)}" aria-label="Search factory tickets" autocomplete="off" />
           <div class="mf-lane-switch" role="group" aria-label="Factory lane filter">
             ${laneTab('all', 'All')}
             ${laneTab('improve', 'Improve')}
             ${laneTab('build', 'Build')}
           </div>
+          <select id="mf-max-concurrent-select" class="pill-select mono" title="Line concurrency cap">
+            ${[1, 2, 3, 4, 6, 8, 12]
+              .map((n) => `<option value="${n}"${config.maxConcurrent === n ? ' selected' : ''}>CAP ${n}</option>`)
+              .join('')}
+          </select>
           <button type="button" class="btn btn-sm" id="mf-add-mistake-btn">+ Defect</button>
           <button type="button" class="btn btn-sm btn-primary" id="mf-add-task-btn">+ Work Order</button>
           <button type="button" class="btn btn-sm" id="mf-toggle-auto-btn" title="Toggle automatic conveyor feed">
-            Auto-Feed: ${config.autoDispatch ? 'ON' : 'OFF'}
+            Auto: ${config.autoDispatch ? 'ON' : 'OFF'}
           </button>
           <button type="button" class="btn btn-sm mf-halt-btn${snapshot.pausedEffective ? ' halted' : ''}" id="mf-pause-btn">
-            ${snapshot.pausedEffective ? 'RESUME LINE' : 'HALT LINE'}
-          </button>
-          <button type="button" class="btn btn-sm" id="mf-toggle-floor-btn" aria-expanded="${state.floorCollapsed ? 'false' : 'true'}">
-            ${state.floorCollapsed ? 'Show Floor' : 'Hide Floor'}
+            ${snapshot.pausedEffective ? 'RESUME' : 'HALT LINE'}
           </button>
         </div>
       </header>
@@ -365,10 +306,11 @@ export const renderFactoryFloorPanelHtml = (snapshot: FactoryStatusSnapshot, sta
   const halted = snapshot.pausedEffective;
   const gateOpen = byStage.review.length === 0 && !halted;
   const activeBelt = !halted && (byStage.intake.length > 0 || byStage.working.length > 0 || byStage.live.length > 0);
+  const eligibleCount = byStage.review.filter(isEligibleForBatchApprove).length;
   return `
     <section
       class="mf-floor-panel"
-      aria-label="Live 2.5D isometric factory floor"
+      aria-label="Full-screen 2.5D isometric software factory"
       data-floor-halted="${halted ? 'true' : 'false'}"
       data-gate-state="${gateOpen ? 'open' : 'closed'}"
       data-active-belt="${activeBelt ? 'true' : 'false'}"
@@ -378,85 +320,26 @@ export const renderFactoryFloorPanelHtml = (snapshot: FactoryStatusSnapshot, sta
       data-live-count="${byStage.live.length}"
     >
       <canvas class="mf-floor-canvas" role="img" aria-label="MomongaFactory live 2.5D isometric production floor"></canvas>
-    </section>
-  `;
-};
-
-export const renderFactoryKanbanHtml = (snapshot: FactoryStatusSnapshot, state: FactoryBoardState): string => {
-  const { kpis } = snapshot;
-  const titles = columnTitlesForLane(state.laneFilter);
-  const byStage = splitByStage(snapshot, state);
-  const eligibleInView = byStage.review.filter(isEligibleForBatchApprove);
-  const liveToday = kpis.rulesLiveToday + kpis.shippedToday;
-  const releaseLabel = `Release ${eligibleInView.length}`;
-
-  const stationDot: Record<FactoryStage, string> = {
-    intake: 'var(--error)',
-    working: 'var(--accent-strong)',
-    review: 'var(--warning)',
-    live: 'var(--success)',
-  };
-
-  return `
-      <div class="mf-kanban">
-        <section class="mf-col">
-          <div class="mf-col-head">
-            <span class="mf-station-num mono">01</span>
-            <span class="mf-col-dot" style="background:${stationDot.intake}"></span>
-            <span class="mf-col-title">${escapeHtml(titles.intake)}</span>
-            <span class="mf-col-count mono">${byStage.intake.length}</span>
-          </div>
-          <div class="mf-col-list">
-            ${byStage.intake.length === 0 ? '<div class="mf-col-empty mono">Bay empty</div>' : byStage.intake.map((it) => renderCard(it, state.selectedItemId)).join('')}
-          </div>
-        </section>
-
-        <section class="mf-col">
-          <div class="mf-col-head">
-            <span class="mf-station-num mono">02</span>
-            <span class="mf-col-dot" style="background:${stationDot.working}"></span>
-            <span class="mf-col-title">${escapeHtml(titles.working)}</span>
-            <span class="mf-col-count mono">${byStage.working.length}</span>
-          </div>
-          <div class="mf-col-list">
-            ${byStage.working.length === 0 ? '<div class="mf-col-empty mono">Line idle</div>' : byStage.working.map((it) => renderCard(it, state.selectedItemId)).join('')}
-          </div>
-        </section>
-
-        <section class="mf-col mf-col-review">
-          <div class="mf-col-head">
-            <span class="mf-station-num mono">03</span>
-            <span class="mf-col-dot" style="background:${stationDot.review}"></span>
-            <span class="mf-col-title">${escapeHtml(titles.review)}</span>
-            <button type="button" class="mf-approve-all-btn mono" id="mf-approve-all-btn" ${eligibleInView.length === 0 ? 'disabled' : ''}>
-              ${releaseLabel}
-            </button>
-          </div>
-          <div class="mf-col-list">
-            ${byStage.review.length === 0 ? '<div class="mf-col-empty mono">Gate clear</div>' : byStage.review.map((it) => renderCard(it, state.selectedItemId)).join('')}
-          </div>
-        </section>
-
-        <section class="mf-col">
-          <div class="mf-col-head">
-            <span class="mf-station-num mono">04</span>
-            <span class="mf-col-dot" style="background:${stationDot.live}"></span>
-            <span class="mf-col-title">${escapeHtml(titles.live)}</span>
-            <span class="mf-col-today mono">+${liveToday} today</span>
-          </div>
-          <div class="mf-col-list">
-            ${byStage.live.length === 0 ? '<div class="mf-col-empty mono">No dispatches yet</div>' : byStage.live.map((it) => renderCard(it, state.selectedItemId)).join('')}
-          </div>
-        </section>
+      <div class="mf-world-overlay">
+        <button type="button" class="mf-gate-release-btn mono${eligibleCount > 0 && !halted ? ' ready' : ''}" id="mf-approve-all-btn" title="Release verified tickets at QA Gate" ${eligibleCount === 0 ? 'disabled' : ''}>
+          Release ${eligibleCount}
+        </button>
       </div>
+      <div class="mf-hover-card hidden" role="tooltip"></div>
+      <div class="mf-cam-controls" role="group" aria-label="Camera zoom controls">
+        <button type="button" class="mf-cam-btn mono" id="mf-cam-out" title="Zoom out">−</button>
+        <span class="mf-cam-pct mono" id="mf-cam-pct">100%</span>
+        <button type="button" class="mf-cam-btn mono" id="mf-cam-in" title="Zoom in">+</button>
+        <button type="button" class="mf-cam-btn mono" id="mf-cam-fit" title="Reset view">Fit</button>
+      </div>
+    </section>
   `;
 };
 
 export const renderFactoryBoardHtml = (snapshot: FactoryStatusSnapshot, state: FactoryBoardState): string => `
     <div class="mf-shell${snapshot.pausedEffective ? ' mf-halted' : ''}">
       ${renderFactoryConsoleHtml(snapshot, state)}
-      ${state.floorCollapsed ? '' : renderFactoryFloorPanelHtml(snapshot, state)}
-      ${renderFactoryKanbanHtml(snapshot, state)}
+      ${renderFactoryFloorPanelHtml(snapshot, state)}
     </div>
   `;
 
