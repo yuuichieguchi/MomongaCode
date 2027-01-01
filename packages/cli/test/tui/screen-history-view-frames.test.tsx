@@ -71,6 +71,7 @@ type FrameReports = {
   events(): readonly string[];
   drawn(nudge: number): void;
   reportedNudge(): number;
+  reportedAt(): number;
 };
 
 const frameReports = (): FrameReports => {
@@ -78,6 +79,7 @@ const frameReports = (): FrameReports => {
   const events: string[] = [];
   let drawnNudge = 0;
   let reportedNudge = -1;
+  let lastReportedAt = 0;
   return {
     frames: (listener) => {
       listeners.add(listener);
@@ -86,6 +88,7 @@ const frameReports = (): FrameReports => {
     report: () => {
       events.push('report');
       reportedNudge = drawnNudge;
+      lastReportedAt = Date.now();
       for (const listener of [...listeners]) listener();
     },
     note: (event) => void events.push(event),
@@ -94,6 +97,7 @@ const frameReports = (): FrameReports => {
       drawnNudge = nudge;
     },
     reportedNudge: () => reportedNudge,
+    reportedAt: () => lastReportedAt,
   };
 };
 
@@ -111,12 +115,13 @@ const renderReal = (view: () => ReactNode, terminal: Terminal, reports: FrameRep
     throttleIdle: async (description) => {
       nudge += 2;
       const trailing = nudge;
+      const throttleWindowMs = Math.ceil(1000 / MAX_FPS);
       instance.rerender(<Nudged nudge={trailing - 1} />);
       instance.rerender(<Nudged nudge={trailing} />);
       await pollUntil(async () => {
         await terminal.settled();
-        return reports.reportedNudge() === trailing;
-      }, { description: `${description}: the trailing frame of Ink's throttle is reported, so no throttle timer is pending`, boundMs: FRAME_BOUND_MS });
+        return reports.reportedNudge() === trailing && Date.now() - reports.reportedAt() > throttleWindowMs;
+      }, { description: `${description}: the trailing frame of Ink's throttle is reported and its cooldown window has elapsed, so no throttle timer is pending`, boundMs: FRAME_BOUND_MS });
       await terminal.settled();
     },
   };

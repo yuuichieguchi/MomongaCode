@@ -3,8 +3,8 @@ import { runShellCommand } from './shell-commands.ts';
 
 export const botCommand: SlashCommand = {
   name: 'bot',
-  usage: '[list | create | remove | pause | resume | run | routine | inbox | approve | deny] ...',
-  description: 'manage named bots, routines, inbox items, and approval cards',
+  usage: '[list|create|run|routine|inbox] ...',
+  description: 'manage bots, routines, and approvals',
   standalone: true,
   needsSession: false,
   subcommands: [

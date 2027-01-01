@@ -3,8 +3,8 @@ import { runShellCommand } from './shell-commands.ts';
 
 export const factoryCommand: SlashCommand = {
   name: 'factory',
-  usage: '[status | list | add | mistake | dispatch | approve | reject | pause | resume | config] ...',
-  description: 'operate MomongaFactory (Build + Improve dual-lane software factory)',
+  usage: '[status|list|add|mistake|approve] ...',
+  description: 'operate MomongaFactory',
   standalone: true,
   needsSession: false,
   subcommands: [

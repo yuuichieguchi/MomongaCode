@@ -12,8 +12,8 @@ import type { GatewayPort } from '@momonga/runtime';
 import { createUnsandboxed } from '@momonga/sandbox';
 import type { FakeRoute, FakeScriptedReply } from '@momonga/testkit';
 import { TEST_BUILTIN_TOOL_OFFER, usageOf, TEST_CHILD_UNPROTECTED, standInEnv } from '@momonga/testkit';
-import { createBuiltinTools, createDiagnosticsTools, createSessionMessagingTools, harnessOutputToolsOf } from '@momonga/tools';
-import type { DiagnosticsToolPort, SessionMessagingToolPort } from '@momonga/tools';
+import { createBotTools, createBuiltinTools, createDiagnosticsTools, createFactoryTools, createSessionMessagingTools, harnessOutputToolsOf } from '@momonga/tools';
+import type { BotManageToolPort, DiagnosticsToolPort, FactoryManageToolPort, SessionMessagingToolPort } from '@momonga/tools';
 import { budgetFor, capacityFor, inputCeilingFor, itemCapFor } from '../../packages/context/src/budget.ts';
 import { errorBoundFor } from '../../packages/gateway/src/core/estimate.ts';
 import { diskAgentCatalog, makeEnv, unavailableEvidenceRun } from '../../packages/runtime/test/worker/harness.ts';
@@ -560,6 +560,41 @@ export const dryRun = async ({ plan, steps, perturbation, fillers }: DryRunInput
             codeGraph: unsupported,
           };
           return { tools: createDiagnosticsTools({ port }) };
+        },
+      },
+      bots: {
+        load: async () => {
+          const unsupported = (): never => {
+            throw new Error('dry run does not invoke bot tools');
+          };
+          const unsupportedAsync = async (): Promise<never> => unsupported();
+          const port: BotManageToolPort = {
+            status: unsupported,
+            getBot: unsupported,
+            listRoutinesFor: unsupported,
+            listInbox: unsupported,
+            createRoutine: unsupportedAsync,
+            updateRoutine: unsupportedAsync,
+            triggerBot: unsupportedAsync,
+            handoff: unsupportedAsync,
+          };
+          return { tools: createBotTools({ port }) };
+        },
+      },
+      factory: {
+        load: async () => {
+          const unsupported = (): never => {
+            throw new Error('dry run does not invoke factory tools');
+          };
+          const unsupportedAsync = async (): Promise<never> => unsupported();
+          const port: FactoryManageToolPort = {
+            status: unsupported,
+            listItems: unsupported,
+            getItem: unsupported,
+            createItem: unsupportedAsync,
+            dispatchItem: unsupportedAsync,
+          };
+          return { tools: createFactoryTools({ port }) };
         },
       },
       tools: { sandboxes: fixedSandboxBindings(createUnsandboxed({ protection: TEST_CHILD_UNPROTECTED, platform: process.platform })) },

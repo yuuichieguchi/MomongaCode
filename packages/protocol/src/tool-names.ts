@@ -1,3 +1,6 @@
+import { BOT_MANAGE_TOOL_NAME } from './bot.ts';
+import { FACTORY_MANAGE_TOOL_NAME } from './factory.ts';
+
 export const READ_TOOL_NAME = 'Read';
 
 export const WRITE_TOOL_NAME = 'Write';
@@ -131,4 +134,6 @@ export const TOOL_NAMES: readonly string[] = [
   ORACLE_CHECK_TOOL_NAME,
   APP_PROOF_TOOL_NAME,
   SETTINGS_MANAGE_TOOL_NAME,
+  BOT_MANAGE_TOOL_NAME,
+  FACTORY_MANAGE_TOOL_NAME,
 ];

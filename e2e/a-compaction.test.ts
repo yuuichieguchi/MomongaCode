@@ -37,7 +37,7 @@ import { startStack } from './support/stack.ts';
 import type { E2eStack } from './support/stack.ts';
 import { chatCompletions, reportedTokensOfRequest } from './support/upstream.ts';
 import { E2E_RUN_COMPLETED_BOUND_MS, E2E_TEST_TIMEOUT_MS } from './support/wait.ts';
-import { createBuiltinTools, createDiagnosticsTools } from '@momonga/tools';
+import { BOT_MANAGE_TOOL_NAME, FACTORY_MANAGE_TOOL_NAME, createBuiltinTools, createDiagnosticsTools } from '@momonga/tools';
 import { TEST_BUILTIN_TOOL_OFFER, firstGeneration } from '@momonga/testkit';
 
 const PLANNED_CASE_TIMEOUT_MS = 4 * E2E_TEST_TIMEOUT_MS;
@@ -47,7 +47,7 @@ const MEMORY_DENY = ['MemorySave', 'MemorySearch'] as const;
 const HISTORY_DENY = ['HistorySearch', 'HistoryRead'] as const;
 const SESSIONS_DENY = ['ListSessions', 'SendMessage'] as const;
 const FULL_DENY = [] as const;
-const NON_BUILTIN_DENY = ['Agent', ...MEMORY_DENY, ...HISTORY_DENY, ...SESSIONS_DENY, ...DIAGNOSTICS_NAMES] as const;
+const NON_BUILTIN_DENY = ['Agent', ...MEMORY_DENY, ...HISTORY_DENY, ...SESSIONS_DENY, ...DIAGNOSTICS_NAMES, BOT_MANAGE_TOOL_NAME, FACTORY_MANAGE_TOOL_NAME] as const;
 const denyExcept = (keep: readonly string[]): readonly string[] => [
   ...ALL_BUILTIN_NAMES.filter((name) => !keep.includes(name) && name !== 'BashOutput' && name !== 'KillBash'),
   ...NON_BUILTIN_DENY,
