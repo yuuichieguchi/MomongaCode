@@ -3,6 +3,7 @@ import { PinnedOverflowError, formatToolOutput, formattedHeader, outlineSourceFi
 import { canonicalJson, hostPaths, isRecord, unixSocketPolicyOf, parseBoundedJson, spanValueOfJsonText } from '@momonga/foundation';
 import {
   AGENT_TOOL_NAME,
+  BOT_MANAGE_TOOL_NAME,
   COMPUTER_ACT_TOOL_NAME,
   COMPUTER_OBSERVE_TOOL_NAME,
   COMPUTER_USE_ALLOW_APP_SESSION_OPTION_ID,
@@ -567,6 +568,17 @@ const runBatchOn = async (ctx: ClaimContext, held: HeldSandbox, session: HeldSes
       if (layer === 'project' && !trusted) return { kind: 'deny', source: 'setting', reason: 'This project folder is not trusted, so project settings cannot be written.' };
       if (layer !== 'user' && isUserOnlySettingKey(key)) return { kind: 'deny', source: 'setting', reason: `"${key}" is only honored in user settings; use layer "user".` };
       return { kind: 'ask', humanOnly: true, reason: `Changing setting "${key}" requires human approval.` };
+    }
+    if (guardInput.tool.name === BOT_MANAGE_TOOL_NAME) {
+      const raw = isRecord(guardInput.input) ? guardInput.input : {};
+      const action = typeof raw['action'] === 'string' ? raw['action'] : 'status';
+      if (action === 'status' || action === 'inspect' || action === 'list_inbox' || raw['dryRun'] === true) {
+        return { kind: 'allow', overrideModeAsk: true };
+      }
+      if (session.permissionMode === 'plan') {
+        return { kind: 'deny', source: 'mode', reason: 'plan mode only allows read-only BotManage actions or dryRun: true.' };
+      }
+      return base;
     }
     if (guardInput.tool.name === MCP_INSPECT_TOOL_NAME) {
       const raw = isRecord(guardInput.input) ? guardInput.input : {};

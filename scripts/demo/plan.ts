@@ -234,6 +234,7 @@ export const extractHighlightsFromCommitLines = (lines: readonly string[]): stri
 };
 
 type VersionOverrideFile = {
+  readonly installCommand?: string;
   readonly websiteUrl?: string;
   readonly evalCard?: DemoEvalCard;
   readonly subtitle?: string;
@@ -417,6 +418,10 @@ const readVersionOverride = (repoRoot: string, version: string): VersionOverride
   const websiteUrl = parsed['websiteUrl'];
   if (websiteUrl !== undefined && (typeof websiteUrl !== 'string' || !/^https:\/\/\S+$/.test(websiteUrl))) {
     throw new DemoVideoInputError(`${candidate}: websiteUrl must be an https:// URL string`);
+  }
+  const installCommand = parsed['installCommand'];
+  if (installCommand !== undefined && (typeof installCommand !== 'string' || installCommand.trim() === '')) {
+    throw new DemoVideoInputError(`${candidate}: installCommand must be a non-empty string`);
   }
   return {
     ...(parsed as VersionOverrideFile),
@@ -620,7 +625,7 @@ export const buildDemoPlan = (repoRoot: string, args: DemoVideoCliArgs): DemoPla
     replies,
     ...(override?.project === undefined ? {} : { project: override.project }),
     ...(override?.evalCard === undefined ? {} : { evalCard: override.evalCard }),
-    installCommand: 'curl -fsSL https://momongacode.com/install.sh | bash',
+    installCommand: override?.installCommand ?? 'curl -fsSL https://momongacode.com/install.sh | bash',
     launchCommand: 'momonga',
     websiteUrl: override?.websiteUrl ?? 'https://momongacode.com',
     outDir,

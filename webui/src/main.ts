@@ -461,9 +461,22 @@ const bootstrap = async (): Promise<void> => {
       botsCtrl = mountBotsView(mainAreaEl, {
         defaultCwd: snapshot.cwd,
         toast,
-        onOpenProof: () => {
+        onOpenProof: (worktreePath?: string) => {
           toolsExpanded = true;
-          switchPanel('proof');
+          activePanel = 'proof';
+          shellEl.classList.remove('momongabot-mode');
+          modeCodeBtn.classList.add('active');
+          modeCodeBtn.setAttribute('aria-selected', 'true');
+          modeBotBtn.classList.remove('active');
+          modeBotBtn.setAttribute('aria-selected', 'false');
+          closeSidebarMobile();
+          renderNav();
+          chatCtrl?.destroy();
+          chatCtrl = undefined;
+          botsCtrl?.destroy();
+          botsCtrl = undefined;
+          terminalCtrl = undefined;
+          void renderChangesProofView(mainAreaEl, toast, worktreePath, () => switchPanel('bots'));
         },
         onOpenPlugins: () => {
           toolsExpanded = true;
@@ -589,6 +602,9 @@ const bootstrap = async (): Promise<void> => {
     if (prevSessionId !== next.sessionId || prevActivityJson !== JSON.stringify(next.sessionActivity)) renderSessions();
     if (prevOverlayJson !== nextOverlayJson) renderOverlayModal(overlayRootEl, next.overlay, toast);
     chatCtrl?.update(next);
+    if (next.model || next.shownModel) {
+      mainAreaEl.querySelector('.onboarding-card')?.remove();
+    }
     terminalCtrl?.update(next.terminal);
   };
 
@@ -865,7 +881,10 @@ const bootstrap = async (): Promise<void> => {
       } else if (event.type === 'navigate') switchPanel(event.panel, event.tab);
       else if (event.type === 'terminal.frame') terminalCtrl?.update(event.terminal);
       else if (event.type === 'sessions.changed') void refreshSessions();
-      else if (event.type === 'bot.status') updateBotBadge(event);
+      else if (event.type === 'bot.status') {
+        updateBotBadge(event);
+        botsCtrl?.onBotStatus();
+      }
     },
     (connected) => {
       connDot.classList.toggle('reconnecting', !connected);

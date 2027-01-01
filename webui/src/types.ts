@@ -93,6 +93,7 @@ export type BotRunRecord = {
   readonly summary?: string;
   readonly error?: string;
   readonly worktreePath?: string;
+  readonly diffSummary?: string;
   readonly startedAt: string;
   readonly finishedAt?: string;
 };

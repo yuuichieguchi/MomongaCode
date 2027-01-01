@@ -632,4 +632,14 @@ describe.skipIf(!HAS_POSIX_SHELL)('install.sh', () => {
       expect(outcome.stdout).toContain(file);
     });
   });
+
+  it('uses versionless DMG asset on macOS and fails closed when desktop checksum is missing or mismatched', () => {
+    const source = fs.readFileSync(INSTALL_SCRIPT, 'utf8');
+    expect(source).toContain('MomongaCode-macos-arm64.dmg');
+    expect(source).toContain('MomongaCode-linux-x86_64.AppImage');
+    expect(source).toContain('hdiutil attach -nobrowse -readonly -mountpoint');
+    expect(source).toContain('ditto "$mnt_dir/MomongaCode.app" "$app_dest"');
+    expect(source).toContain('desktop package $desktop_asset is missing from checksums; nothing was installed');
+    expect(source).toContain('desktop package $desktop_asset checksum mismatch; nothing was installed');
+  });
 });

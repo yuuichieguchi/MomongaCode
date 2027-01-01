@@ -1,5 +1,6 @@
 {
   "subtitle": "MomongaBot — persistent autonomous bots in isolated git worktrees, with Auto-Review and scheduled routines.",
+  "installCommand": "curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash",
   "websiteUrl": "https://momongacode.com",
   "highlights": [
     "MomongaBot 3-Pane Workspace",
@@ -21,26 +22,27 @@
       "id": "create-momongabot",
       "surface": "webui-desktop",
       "badge": "1/3 · Create a MomongaBot",
-      "caption": "1/3  Create a MomongaBot — your initial instructions run immediately in an isolated git worktree.",
+      "caption": "1/3  Create a MomongaBot — instructions stay as system context until you send a message.",
       "steps": [
-        { "do": "hold", "ms": 300 },
+        { "do": "hold", "ms": 100 },
         { "do": "clickWeb", "selector": "#mode-bot-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mbot-empty-create-btn", "maxMs": 10000 },
         { "do": "clickWeb", "selector": "#mbot-empty-create-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mbot-create-form input[name=\"name\"]", "maxMs": 10000 },
         { "do": "typeWeb", "selector": "#mbot-create-form input[name=\"name\"]", "text": "Reviewer", "submit": false, "zoom": 1.0 },
-        { "do": "typeWeb", "selector": "#mbot-create-form textarea[name=\"instructions\"]", "text": "Run tests in an isolated git worktree and report regressions.", "submit": false, "zoom": 1.0 },
+        { "do": "typeWeb", "selector": "#mbot-create-form textarea[name=\"instructions\"]", "text": "Report test regressions concisely inside your isolated git worktree.", "submit": false, "zoom": 1.0 },
         { "do": "clickWeb", "selector": "#mbot-create-form button[type=\"submit\"]", "zoom": 1.0 },
-        { "do": "waitWeb", "text": "Reviewer's workspace", "maxMs": 10000 },
+        { "do": "waitWeb", "text": "Reviewer is ready", "maxMs": 10000 },
+        { "do": "hold", "ms": 900 },
+        { "do": "typeWeb", "selector": "#mbot-message-input", "text": "Run tests in an isolated git worktree and report regressions.", "submit": true, "zoom": 1.0 },
         { "do": "waitWeb", "text": "All 2 tests passed in isolated worktree", "maxMs": 10000 },
-        { "do": "waitWeb", "text": "Changes & Proof", "maxMs": 10000 },
         { "do": "hold", "ms": 1400 }
       ]
     },
     {
       "id": "chat-and-routines",
       "surface": "webui-desktop",
-      "badge": "2/3 · Chat & Schedule Routines",
+      "badge": "2/3 · Follow Up & Schedule Routines",
       "caption": "2/3  Follow up directly in the thread and add a daily routine with skip-on-sleep semantics.",
       "steps": [
         { "do": "typeWeb", "selector": "#mbot-message-input", "text": "Summarize what changed and confirm we are ready to ship.", "submit": true, "zoom": 1.0 },
@@ -80,7 +82,7 @@
       "text": "No regressions in src/app.test.mjs. Isolated worktree is clean and ready to ship."
     },
     {
-      "match": "[Bot Instructions for Reviewer]",
+      "match": "Run tests in an isolated git worktree",
       "text": "All 2 tests passed in isolated worktree (0 regressions). Verified src/app.test.mjs cleanly."
     },
     {

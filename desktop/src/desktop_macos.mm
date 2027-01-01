@@ -4,9 +4,9 @@
 
 #include "server_launcher.hpp"
 
+#include <csignal>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <string>
 
 static NSString* const kBridgeName = @"momongaBridge";
@@ -31,7 +31,8 @@ static BOOL set_launch_at_login_enabled(BOOL enabled) {
     }
     NSString* dir = [plistPath stringByDeletingLastPathComponent];
     [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-    NSString* exe = NSBundle.mainBundle.executablePath ?: @"/Applications/MomongaCode.app/Contents/MacOS/MomongaDesktop";
+    NSString* exe = NSBundle.mainBundle.executablePath;
+    if (!exe || exe.length == 0) return NO;
     NSDictionary* plist = @{
         @"Label": kLaunchAgentLabel,
         @"ProgramArguments": @[exe, @"--minimized"],
@@ -42,9 +43,26 @@ static BOOL set_launch_at_login_enabled(BOOL enabled) {
     return ok && is_launch_at_login_enabled();
 }
 
+static BOOL is_allowed_origin(NSURL* url, uint16_t port) {
+    if (!url || port == 0) return NO;
+    NSString* scheme = url.scheme.lowercaseString;
+    if ([scheme isEqualToString:@"about"] || [scheme isEqualToString:@"data"]) return YES;
+    return [scheme isEqualToString:@"http"] &&
+           [url.host isEqualToString:@"127.0.0.1"] &&
+           [url.port unsignedShortValue] == port;
+}
+
+static BOOL is_allowed_security_origin(WKSecurityOrigin* origin, uint16_t port) {
+    if (!origin || port == 0) return NO;
+    return [origin.protocol.lowercaseString isEqualToString:@"http"] &&
+           [origin.host isEqualToString:@"127.0.0.1"] &&
+           origin.port == static_cast<NSInteger>(port);
+}
+
 static NSString* bridge_js_source() {
     return @"(function(){"
             "if(window.momongaDesktop)return;"
+            "if(window.location.protocol!=='http:'||window.location.hostname!=='127.0.0.1')return;"
             "var pending={};var seq=1;"
             "window.__momongaBridgeReply=function(id,val){"
             "  var fn=pending[id];if(fn){delete pending[id];fn(val);}"
@@ -104,7 +122,11 @@ static NSString* bridge_js_source() {
 @property (assign) int activeBots;
 @property (assign) int pendingApprovals;
 @property (assign) BOOL forceQuit;
+@property (assign) BOOL launchedMinimized;
+@property (assign) BOOL initialStatusChecked;
 @property (strong) NSTimer* statusTimer;
+@property (strong) dispatch_source_t sigtermSource;
+@property (strong) dispatch_source_t sigintSource;
 @end
 
 @implementation MomongaAppDelegate
@@ -148,7 +170,7 @@ static NSString* bridge_js_source() {
 - (void)handleOpenBots:(id)sender {
     (void)sender;
     [self handleOpenMainWindow:nil];
-    [self.webView evaluateJavaScript:@"document.querySelector('[data-panel=\"bots\"]')?.click();" completionHandler:nil];
+    [self.webView evaluateJavaScript:@"document.querySelector('#mode-bot-btn')?.click();" completionHandler:nil];
 }
 
 - (void)handlePauseAllBots:(id)sender {
@@ -193,8 +215,82 @@ static NSString* bridge_js_source() {
     [self replyBridge:callId rawJson:raw];
 }
 
+- (void)webView:(WKWebView*)webView
+    decidePolicyForNavigationAction:(WKNavigationAction*)navigationAction
+                    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+    (void)webView;
+    NSURL* url = navigationAction.request.URL;
+    uint16_t port = self.launcher ? self.launcher->port() : 0;
+    if (is_allowed_origin(url, port)) {
+        decisionHandler(WKNavigationActionPolicyAllow);
+        return;
+    }
+    NSString* scheme = url.scheme.lowercaseString;
+    if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+    decisionHandler(WKNavigationActionPolicyCancel);
+}
+
+- (WKWebView*)webView:(WKWebView*)webView
+    createWebViewWithConfiguration:(WKWebViewConfiguration*)configuration
+               forNavigationAction:(WKNavigationAction*)navigationAction
+                    windowFeatures:(WKWindowFeatures*)windowFeatures {
+    (void)webView;
+    (void)configuration;
+    (void)windowFeatures;
+    NSURL* url = navigationAction.request.URL;
+    NSString* scheme = url.scheme.lowercaseString;
+    if (url && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) {
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+    return nil;
+}
+
+- (void)webView:(WKWebView*)webView runJavaScriptAlertPanelWithMessage:(NSString*)message initiatedByFrame:(WKFrameInfo*)frame completionHandler:(void (^)(void))completionHandler {
+    (void)webView;
+    (void)frame;
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = @"MomongaCode";
+    alert.informativeText = message ?: @"";
+    [alert addButtonWithTitle:@"OK"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse) {
+        completionHandler();
+    }];
+}
+
+- (void)webView:(WKWebView*)webView runJavaScriptConfirmPanelWithMessage:(NSString*)message initiatedByFrame:(WKFrameInfo*)frame completionHandler:(void (^)(BOOL))completionHandler {
+    (void)webView;
+    (void)frame;
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = @"MomongaCode";
+    alert.informativeText = message ?: @"";
+    [alert addButtonWithTitle:@"OK"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        completionHandler(response == NSAlertFirstButtonReturn);
+    }];
+}
+
+- (void)webView:(WKWebView*)webView runJavaScriptTextInputPanelWithPrompt:(NSString*)prompt defaultText:(NSString*)defaultText initiatedByFrame:(WKFrameInfo*)frame completionHandler:(void (^)(NSString*))completionHandler {
+    (void)webView;
+    (void)frame;
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = prompt ?: @"MomongaCode";
+    NSTextField* input = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 320, 24)];
+    input.stringValue = defaultText ?: @"";
+    alert.accessoryView = input;
+    [alert addButtonWithTitle:@"OK"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        completionHandler(response == NSAlertFirstButtonReturn ? input.stringValue : nil);
+    }];
+}
+
 - (void)userContentController:(WKUserContentController*)userContentController didReceiveScriptMessage:(WKScriptMessage*)message {
     (void)userContentController;
+    uint16_t port = self.launcher ? self.launcher->port() : 0;
+    if (!is_allowed_security_origin(message.frameInfo.securityOrigin, port)) return;
     if (![message.body isKindOfClass:[NSDictionary class]]) return;
     NSDictionary* dict = (NSDictionary*)message.body;
     NSString* action = [dict[@"action"] isKindOfClass:[NSString class]] ? dict[@"action"] : @"";
@@ -219,13 +315,13 @@ static NSString* bridge_js_source() {
     } else if ([action isEqualToString:@"openExternal"]) {
         NSString* urlStr = [dict[@"url"] isKindOfClass:[NSString class]] ? dict[@"url"] : @"";
         NSURL* u = [NSURL URLWithString:urlStr];
-        if (u && ([u.scheme isEqualToString:@"https"] || [u.scheme isEqualToString:@"http"])) {
+        if (u && ([u.scheme.lowercaseString isEqualToString:@"https"] || [u.scheme.lowercaseString isEqualToString:@"http"])) {
             [[NSWorkspace sharedWorkspace] openURL:u];
         }
     } else if ([action isEqualToString:@"revealPath"]) {
         NSString* path = [dict[@"path"] isKindOfClass:[NSString class]] ? dict[@"path"] : @"";
-        if (path.length > 0) {
-            [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:path isDirectory:YES]];
+        if (path.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:path]) {
+            [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
         }
     } else if ([action isEqualToString:@"copyText"]) {
         NSString* text = [dict[@"text"] isKindOfClass:[NSString class]] ? dict[@"text"] : @"";
@@ -269,8 +365,8 @@ static NSString* bridge_js_source() {
          "<div style='max-width:480px;padding:28px;border-radius:14px;background:#161b22;border:1px solid #30363d'>"
          "<h2 style='margin:0 0 10px;font-size:18px'>MomongaCode failed to start</h2>"
          "<p style='margin:0 0 16px;color:#8b949e;font-size:13px;line-height:1.5'>%@</p>"
-         "<button onclick='window.momongaDesktop&&window.momongaDesktop.restartServer()' "
-         "style='padding:8px 14px;border-radius:8px;border:1px solid #30363d;background:#238636;color:#fff;cursor:pointer'>Restart</button>"
+         "<button onclick='location.reload()' "
+         "style='padding:8px 14px;border-radius:8px;border:1px solid #30363d;background:#238636;color:#fff;cursor:pointer'>Retry</button>"
          "</div></body></html>", escaped];
     [self.webView loadHTMLString:html baseURL:nil];
 }
@@ -295,7 +391,9 @@ static NSString* bridge_js_source() {
             if (ok) {
                 NSString* urlStr = [NSString stringWithUTF8String:strongSelf.launcher->tokenized_url().c_str()];
                 [strongSelf.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:urlStr]]];
+                [strongSelf pollBotStatus];
             } else {
+                [strongSelf handleOpenMainWindow:nil];
                 [strongSelf showErrorPage:err];
             }
         });
@@ -307,6 +405,9 @@ static NSString* bridge_js_source() {
     NSMenuItem* appItem = [[NSMenuItem alloc] init];
     NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"MomongaCode"];
     [appMenu addItemWithTitle:@"Hide MomongaCode" action:@selector(hide:) keyEquivalent:@"h"];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* restartItem = [appMenu addItemWithTitle:@"Restart Backend" action:@selector(handleRestartServer:) keyEquivalent:@""];
+    restartItem.target = self;
     [appMenu addItem:[NSMenuItem separatorItem]];
     NSMenuItem* quitItem = [appMenu addItemWithTitle:@"Quit MomongaCode" action:@selector(handleQuitRequested:) keyEquivalent:@"q"];
     quitItem.target = self;
@@ -326,8 +427,8 @@ static NSString* bridge_js_source() {
     [mainMenu addItem:editItem];
 
     NSMenuItem* botsItem = [[NSMenuItem alloc] init];
-    NSMenu* botsMenu = [[NSMenu alloc] initWithTitle:@"Bots"];
-    NSMenuItem* openBots = [botsMenu addItemWithTitle:@"Open Bots & Inbox" action:@selector(handleOpenBots:) keyEquivalent:@"b"];
+    NSMenu* botsMenu = [[NSMenu alloc] initWithTitle:@"MomongaBot"];
+    NSMenuItem* openBots = [botsMenu addItemWithTitle:@"Open MomongaBot" action:@selector(handleOpenBots:) keyEquivalent:@"b"];
     openBots.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     openBots.target = self;
     NSMenuItem* pauseAll = [botsMenu addItemWithTitle:@"Pause All Bots" action:@selector(handlePauseAllBots:) keyEquivalent:@""];
@@ -350,13 +451,52 @@ static NSString* bridge_js_source() {
             strongSelf.activeBots = st.active_bots;
             strongSelf.pendingApprovals = st.pending_approvals;
             [strongSelf updateTrayIcon];
+            if (!strongSelf.initialStatusChecked) {
+                strongSelf.initialStatusChecked = YES;
+                if (strongSelf.launchedMinimized && st.active_bots == 0 && st.pending_approvals == 0) {
+                    [strongSelf handleOpenMainWindow:nil];
+                }
+            }
         });
     });
 }
 
+- (void)installSignalHandlers {
+    std::signal(SIGTERM, SIG_IGN);
+    std::signal(SIGINT, SIG_IGN);
+    __weak MomongaAppDelegate* weakSelf = self;
+    self.sigtermSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(self.sigtermSource, ^{
+        MomongaAppDelegate* s = weakSelf;
+        if (!s) return;
+        s.forceQuit = YES;
+        if (s.launcher) s.launcher->stop();
+        [NSApp terminate:nil];
+    });
+    dispatch_resume(self.sigtermSource);
+
+    self.sigintSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGINT, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(self.sigintSource, ^{
+        MomongaAppDelegate* s = weakSelf;
+        if (!s) return;
+        s.forceQuit = YES;
+        if (s.launcher) s.launcher->stop();
+        [NSApp terminate:nil];
+    });
+    dispatch_resume(self.sigintSource);
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication*)sender hasVisibleWindows:(BOOL)flag {
+    (void)sender;
+    if (!flag) {
+        [self handleOpenMainWindow:nil];
+    }
+    return YES;
+}
+
 - (BOOL)windowShouldClose:(NSWindow*)sender {
     (void)sender;
-    if (self.activeBots > 0) {
+    if (self.activeBots > 0 || self.pendingApprovals > 0) {
         [self.window orderOut:nil];
         return NO;
     }
@@ -365,10 +505,11 @@ static NSString* bridge_js_source() {
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
     (void)sender;
-    if (self.activeBots > 0) {
+    if (self.forceQuit) return NSTerminateNow;
+    if (self.activeBots > 0 || self.pendingApprovals > 0) {
         NSAlert* alert = [[NSAlert alloc] init];
         alert.messageText = @"Bots are still active";
-        alert.informativeText = @"Hide MomongaCode to the menu bar to keep bots running, or stop all bots and quit.";
+        alert.informativeText = @"Hide MomongaCode to the menu bar to keep bots running, or pause all bots and quit.";
         [alert addButtonWithTitle:@"Hide to Menu Bar"];
         [alert addButtonWithTitle:@"Stop Bots & Quit"];
         [alert addButtonWithTitle:@"Cancel"];
@@ -377,21 +518,25 @@ static NSString* bridge_js_source() {
             [self.window orderOut:nil];
             return NSTerminateCancel;
         }
-        if (resp == NSAlertThirdButtonReturn) {
-            return NSTerminateCancel;
+        if (resp == NSAlertSecondButtonReturn) {
+            if (self.launcher) self.launcher->post_pause_all();
+            self.activeBots = 0;
+            return NSTerminateNow;
         }
+        return NSTerminateCancel;
     }
     return NSTerminateNow;
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender {
     (void)sender;
-    return self.activeBots == 0;
+    return self.activeBots == 0 && self.pendingApprovals == 0;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
     (void)notification;
     [self buildMenuBar];
+    [self installSignalHandlers];
     [[UNUserNotificationCenter currentNotificationCenter] requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionBadge) completionHandler:^(BOOL, NSError*) {}];
 
     NSRect frame = NSMakeRect(0, 0, 1280, 820);
@@ -423,6 +568,7 @@ static NSString* bridge_js_source() {
     for (NSString* arg in NSProcessInfo.processInfo.arguments) {
         if ([arg isEqualToString:@"--minimized"]) minimized = YES;
     }
+    self.launchedMinimized = minimized;
     if (!minimized) {
         [self.window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
@@ -436,6 +582,14 @@ static NSString* bridge_js_source() {
     (void)notification;
     [self.statusTimer invalidate];
     self.statusTimer = nil;
+    if (self.sigtermSource) {
+        dispatch_source_cancel(self.sigtermSource);
+        self.sigtermSource = nil;
+    }
+    if (self.sigintSource) {
+        dispatch_source_cancel(self.sigintSource);
+        self.sigintSource = nil;
+    }
     if (self.launcher) self.launcher->stop();
 }
 

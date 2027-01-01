@@ -116,6 +116,7 @@ Daemon endpoints that perform user-authorized actions require a 128-bit random c
 - `POST /v1/lsp/restart`, `POST /v1/lsp/stop`
 - `GET /v1/computer-use/doctor`, `GET /v1/sessions/:id/computer-use`, `POST /v1/sessions/:id/computer-use/toggle`, `POST /v1/sessions/:id/computer-use/viewer`, `POST /v1/sessions/:id/computer-use/takeover`, `POST /v1/sessions/:id/computer-use/resume`, `POST /v1/sessions/:id/computer-use/stop`, `POST /v1/sessions/:id/computer-use/verify`
 - `POST /v1/sessions/:id/undo`, `POST /v1/sessions/:id/fork`, `POST /v1/worktrees`, `POST /v1/mcp/reap`, `POST /v1/oracles/evolve`, `POST /v1/oracles/mutate`
+- `POST /v1/bots`, `PATCH /v1/bots/:id`, `DELETE /v1/bots/:id`, `POST /v1/bots/pause-all`, `POST /v1/bots/resume-all`, `POST /v1/bots/handoff`, `POST /v1/bots/routines`, `PATCH /v1/bots/routines/:id`, `DELETE /v1/bots/routines/:id`, `POST /v1/bots/inbox/:id/read`, `POST /v1/bots/inbox/:id/resolve`, `POST /v1/bots/:id/run`
 - `PUT /v1/trust`, `DELETE /v1/trust`
 
 The terminal host of the terminal pane checks the same capability, in constant time, on the first message of every connection, reading it from the home each time. The shell of the pane runs under the same protection as a `!` command: where that protection is available the home is denied to it, and where it is not the person is warned as for `!`.
@@ -134,7 +135,7 @@ Nine verification and diagnostics capabilities are exposed as built-in AI tools 
 
 - **Read-only tools (`PolicyVerify`, `SandboxCheck`, `SkillInspect`, `TraceInspect`, `CostInspect`, `MemoryVerify`)** perform no workspace or settings mutations, reject paths outside the workspace, respect `Read(...)` deny/ask rules when reading a standalone `file`, and otherwise run without prompting.
 - **Gated write tools (`TraceAttest`, `SkillEvolve`, `ComputerVerify`)** enforce strict runtime guards and file rules: `TraceAttest` is auto-allowed for `pubkey`, in-memory `attest`, and allowed workspace `verify` reads, while writing an `out` file respects `Edit(...)` rules, asks in `manual` mode, and always requires `humanOnly` approval on protected paths; `SkillEvolve` auto-allows `dryRun: true` previews, but saving `SKILL.md` always requires `humanOnly` approval (even in `auto` or `bypassPermissions` mode) and refuses overwrites; `ComputerVerify` respects `Read(...)` rules on `specPath` and enforces the same interactive-session, `/computer-use on`, `plan`-mode denial, and Take Control boundaries as `ComputerAct`.
-- **Human-only boundary preserved:** Trust, permission rules, settings, login, hooks, MCP mutations, memory review acceptance, held peer-message approval, and permission-mode escalation are never exposed as AI tools.
+- **Human-only boundary preserved:** Trust, permission rules, settings, login, hooks, MCP mutations, memory review acceptance, held peer-message approval, bot approval card resolution, webhook secrets, deleting bots, unpausing routines, clearing global pause, and permission-mode escalation are never exposed as AI tools. `BotManage` uses `sideEffect: 'write'` with `planModePerCall: true` so `status`, `inspect`, `list_inbox`, and `dryRun: true` are allowed read-only while mutations require leaving `plan` mode and follow the session permission mode, using server-derived sender identity and hop count.
 
 ## Other processes of the same account
 

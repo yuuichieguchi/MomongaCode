@@ -1833,6 +1833,22 @@
         ]
       },
       {
+        "name": "BOT_STREAM_RETRY_INITIAL_MS",
+        "file": "packages/cli/src/webui/server.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "BOT_STREAM_RETRY_MAX_MS",
+        "file": "packages/cli/src/webui/server.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
         "name": "DESKTOP_SHUTDOWN_GRACE_MS",
         "file": "packages/cli/src/webui/server.ts",
         "lacks": [
@@ -2435,14 +2451,6 @@
         ]
       },
       {
-        "name": "BOT_GIT_REF_TIMEOUT_MS",
-        "file": "packages/runtime/src/process/bot-runner.ts",
-        "lacks": [
-          "kind",
-          "row"
-        ]
-      },
-      {
         "name": "BOT_POLL_INTERVAL_MS",
         "file": "packages/runtime/src/process/bot-runner.ts",
         "lacks": [
@@ -2555,6 +2563,14 @@
       {
         "name": "SCHEDULE_GRACE_MS",
         "file": "packages/runtime/src/service/bot-cron.ts",
+        "lacks": [
+          "kind",
+          "row"
+        ]
+      },
+      {
+        "name": "BOT_SSE_KEEP_ALIVE_MS",
+        "file": "packages/runtime/src/service/bot-routes.ts",
         "lacks": [
           "kind",
           "row"

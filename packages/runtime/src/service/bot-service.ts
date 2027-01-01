@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
-import type { Clock, FileSystem, Random } from '@momonga/foundation';
-import { systemRandom, uuidv7 } from '@momonga/foundation';
+import type { Clock, FileSystem, KernelLockMechanism, Random } from '@momonga/foundation';
+import { hostPaths, systemRandom, uuidv7 } from '@momonga/foundation';
 import {
   BOT_AUTO_PAUSE_FAILURE_THRESHOLD,
   BOT_DEFAULT_APPROVAL_TIMEOUT_HOURS,
@@ -12,6 +12,10 @@ import {
   BOT_MAX_RUN_RECORDS,
   BOT_WEBHOOK_SLUG_PATTERN,
   defaultBotWorktreeMode,
+  isBotOverlapPolicy,
+  isBotPermissionMode,
+  isBotRole,
+  isBotWorktreeMode,
 } from '@momonga/protocol';
 import type {
   BotCreateRequest,
@@ -35,6 +39,7 @@ import type {
 } from '@momonga/protocol';
 import { computeNextFireAt, evaluateMissedSchedule, previewNextFireTimes, validateBotSchedule } from './bot-cron.ts';
 import {
+  botMemoryFileOf,
   hashWebhookToken,
   loadBotMemory,
   loadBotState,
@@ -106,6 +111,8 @@ export type BotServiceOptions = {
   readonly home: string;
   readonly clock: Clock;
   readonly timers: ServiceTimers;
+  readonly lock: KernelLockMechanism;
+  readonly protectedRootAreas?: readonly string[];
   readonly random?: Random;
   readonly runner?: BotRunnerPort;
   readonly worktree?: BotWorktreePort;
@@ -120,6 +127,8 @@ export type BotService = {
   stop(): Promise<void>;
   tick(signal?: AbortSignal): Promise<void>;
   snapshot(): BotStatusSnapshot;
+  subscribe(listener: (snapshot: BotStatusSnapshot) => void): () => void;
+  activeContextFor(sessionId: string, runtimeRunId: string): { readonly botId?: string; readonly hopCount?: number } | undefined;
   listBots(): readonly BotRecord[];
   getBot(botIdOrName: string): BotRecord | undefined;
   createBot(request: BotCreateRequest, signal: AbortSignal): Promise<BotRecord>;
@@ -140,7 +149,37 @@ export type BotService = {
 };
 
 const DEFAULT_TICK_INTERVAL_MS = 15_000;
-const IGNORED_WATCH_DIRS = new Set(['.git', 'node_modules', '.worktrees', '.momonga-worktrees']);
+const IGNORED_WATCH_DIRS = new Set(['.git', '.momonga', 'node_modules', '.worktrees', '.momonga-worktrees']);
+const MAX_HANDOFF_HOPS_LIMIT = 50;
+const MAX_APPROVAL_TIMEOUT_HOURS = 720;
+
+const validateWatchPath = (rawPath: string): void => {
+  const trimmed = rawPath.trim();
+  if (trimmed === '') {
+    throw invalidRequest('file_watch paths must not be empty', 'trigger.paths');
+  }
+  if (path.isAbsolute(trimmed) || /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith('~')) {
+    throw invalidRequest(`file_watch path "${trimmed}" must be relative to the bot folder`, 'trigger.paths');
+  }
+  const normalized = trimmed.replaceAll('\\', '/');
+  const segments = normalized.split('/').filter((seg) => seg !== '' && seg !== '.');
+  if (segments.some((seg) => seg === '..')) {
+    throw invalidRequest(`file_watch path "${trimmed}" must not escape the bot folder`, 'trigger.paths');
+  }
+  if (segments.some((seg) => seg === '.git' || seg === '.momonga')) {
+    throw invalidRequest(`file_watch path "${trimmed}" cannot target internal metadata directories`, 'trigger.paths');
+  }
+};
+
+const assertPositiveFinite = (value: number | undefined, field: string, max?: number): void => {
+  if (value === undefined) return;
+  if (!Number.isFinite(value) || value <= 0) {
+    throw invalidRequest(`${field} must be a positive finite number`, field);
+  }
+  if (max !== undefined && value > max) {
+    throw invalidRequest(`${field} must be <= ${max}`, field);
+  }
+};
 
 const constantTimeHexEqual = (aHex: string, bHex: string): boolean => {
   const a = Buffer.from(aHex, 'utf8');
@@ -181,10 +220,14 @@ const validateTrigger = (trigger: BotTrigger, existingSlugs: ReadonlySet<string>
     if (trigger.paths.length === 0) {
       throw invalidRequest('file_watch trigger requires at least one path', 'trigger.paths');
     }
+    for (const entry of trigger.paths) {
+      validateWatchPath(entry);
+    }
   }
 };
 
 type QueuedTrigger = {
+  readonly queuedRunId?: string;
   readonly routineId?: string;
   readonly routineName?: string;
   readonly triggerKind: BotTrigger['kind'];
@@ -215,9 +258,13 @@ export const createBotService = (options: BotServiceOptions): BotService => {
     webhookTokens: [],
   };
   let loaded = false;
+  let started = false;
   let stopped = false;
+  let lifecycleEpoch = 0;
   let tickTimer: unknown;
   let ticking = false;
+  let persistChain: Promise<void> = Promise.resolve();
+  const subscribers = new Set<(snapshot: BotStatusSnapshot) => void>();
 
   const activeRuns = new Map<string, ActiveRunHandle>();
   const queuedByBot = new Map<string, QueuedTrigger>();
@@ -228,10 +275,21 @@ export const createBotService = (options: BotServiceOptions): BotService => {
   const nowMs = (): number => options.clock.now();
   const nowIso = (): string => new Date(nowMs()).toISOString();
 
-  const ensureLoaded = async (): Promise<void> => {
-    if (loaded) return;
-    state = await loadBotState(options.files, options.home);
-    loaded = true;
+  const resolveCanonicalBotCwd = async (rawCwd: string, signal: AbortSignal): Promise<string> => {
+    if (!path.isAbsolute(rawCwd)) {
+      throw invalidRequest('bot folder (cwd) must be an absolute path', 'cwd');
+    }
+    const paths = hostPaths(signal);
+    const resolved = await paths.canonicalDirectory(rawCwd);
+    if (!resolved.ok) {
+      throw invalidRequest(`bot folder (cwd) ${rawCwd} ${resolved.reason}`, 'cwd');
+    }
+    for (const area of options.protectedRootAreas ?? []) {
+      if (await paths.comparableContains(area, resolved.path)) {
+        throw invalidRequest(`bot folder (cwd) ${rawCwd} is inside ${area} and cannot be used`, 'cwd');
+      }
+    }
+    return resolved.path;
   };
 
   const buildSnapshot = (): BotStatusSnapshot => {
@@ -252,9 +310,68 @@ export const createBotService = (options: BotServiceOptions): BotService => {
     };
   };
 
+  const notifySubscribers = (): void => {
+    const snap = buildSnapshot();
+    options.onChange?.(snap);
+    for (const listener of subscribers) {
+      try {
+        listener(snap);
+      } catch (error) {
+        onError(error);
+      }
+    }
+  };
+
   const persistAndNotify = async (): Promise<void> => {
-    await saveBotState(options.files, options.home, state, random);
-    options.onChange?.(buildSnapshot());
+    const snapshotState: PersistedBotState = {
+      version: 1,
+      pausedAll: state.pausedAll,
+      bots: [...state.bots],
+      routines: [...state.routines],
+      runs: [...state.runs],
+      inbox: [...state.inbox],
+      webhookTokens: [...state.webhookTokens],
+    };
+    const nextPersist = persistChain
+      .catch(() => undefined)
+      .then(() => saveBotState(options.files, options.home, snapshotState, options.lock, random));
+    persistChain = nextPersist;
+    await nextPersist;
+    notifySubscribers();
+  };
+
+  const ensureLoaded = async (): Promise<void> => {
+    if (loaded) return;
+    state = await loadBotState(options.files, options.home, {
+      random,
+      lock: options.lock,
+      nowMs,
+      onError,
+    });
+    let reconciled = false;
+    const ts = nowIso();
+    state.runs = state.runs.map((run) => {
+      if (run.status === 'running' || run.status === 'queued') {
+        reconciled = true;
+        return {
+          ...run,
+          status: 'failed',
+          error: 'Interrupted by daemon restart.',
+          finishedAt: ts,
+        };
+      }
+      return run;
+    });
+    state.bots = state.bots.map((bot) => {
+      if (bot.activeRunId === undefined && bot.lastRunStatus !== 'running') return bot;
+      reconciled = true;
+      const { activeRunId: _ignored, ...rest } = bot;
+      return { ...rest, lastRunStatus: 'failed', updatedAt: ts };
+    });
+    loaded = true;
+    if (reconciled) {
+      await persistAndNotify();
+    }
   };
 
   const findBot = (botIdOrName: string): BotRecord | undefined => {
@@ -288,6 +405,14 @@ export const createBotService = (options: BotServiceOptions): BotService => {
     state.inbox = [...state.inbox, item].slice(-BOT_MAX_INBOX_ITEMS);
   };
 
+  const pushCoalescedAlert = (item: BotInboxItem): void => {
+    const alreadyUnread = state.inbox.some(
+      (entry) => entry.kind === 'alert' && !entry.read && entry.botId === item.botId && entry.title === item.title,
+    );
+    if (alreadyUnread) return;
+    pushInbox(item);
+  };
+
   const rollDailySpendIfNeeded = (bot: BotRecord, currentNowMs: number): BotRecord => {
     const today = todayKey(currentNowMs);
     if (bot.dailySpendDate === today) return bot;
@@ -296,9 +421,19 @@ export const createBotService = (options: BotServiceOptions): BotService => {
     return updated;
   };
 
+  const worktreeNameForBot = (bot: BotRecord): string => {
+    const slug = bot.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || bot.id.slice(0, 8);
+    return `bot-${slug}-${bot.id.slice(0, 6)}`;
+  };
+
   const ensureWorktreeForBot = async (bot: BotRecord, signal: AbortSignal): Promise<string | undefined> => {
-    if (bot.worktreeMode !== 'isolated' || options.worktree === undefined) {
+    if (bot.worktreeMode !== 'isolated') {
       return undefined;
+    }
+    if (options.worktree === undefined) {
+      throw new Error(
+        `Isolated git worktree support is unavailable for bot "${bot.name}". Switch worktreeMode to "shared" or "plan" mode.`,
+      );
     }
     if (bot.worktreePath !== undefined && bot.worktreePath.trim() !== '') {
       try {
@@ -308,31 +443,31 @@ export const createBotService = (options: BotServiceOptions): BotService => {
         // Recreate below if removed externally.
       }
     }
+    let createdPath: string | undefined;
     try {
-      const slug = bot.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || bot.id.slice(0, 8);
       const res = await options.worktree.manageWorktree(
         bot.cwd,
-        { action: 'create', name: `bot-${slug}-${bot.id.slice(0, 6)}` },
+        { action: 'create', name: worktreeNameForBot(bot) },
         signal,
       );
-      const createdPath = res.createdPath ?? res.worktrees.find((wt) => wt.managed && wt.branch?.includes(bot.id.slice(0, 6)))?.path;
-      if (createdPath !== undefined && createdPath !== bot.cwd) {
-        replaceBot({ ...bot, worktreePath: createdPath, updatedAt: nowIso() });
-        return createdPath;
-      }
+      createdPath = res.createdPath ?? res.worktrees.find((wt) => wt.managed && wt.branch?.includes(bot.id.slice(0, 6)))?.path;
     } catch (error) {
-      pushInbox({
-        id: uuidv7(),
-        botId: bot.id,
-        botName: bot.name,
-        kind: 'alert',
-        title: `Worktree setup skipped for ${bot.name}`,
-        detail: `Could not isolate a git worktree in ${bot.cwd}: ${error instanceof Error ? error.message : String(error)}. Running in the configured folder.`,
-        read: false,
-        createdAt: nowIso(),
-      });
+      throw new Error(
+        `Could not create isolated git worktree in ${bot.cwd}: ${error instanceof Error ? error.message : String(error)}. Initialize a git repository or switch the bot to shared or plan mode.`,
+        { cause: error },
+      );
     }
-    return undefined;
+    if (createdPath === undefined || createdPath === bot.cwd) {
+      throw new Error(
+        `Could not isolate a git worktree in ${bot.cwd}. Initialize a git repository or switch the bot to shared or plan mode.`,
+      );
+    }
+    const canonical = await hostPaths(signal).canonicalPath(createdPath).catch(() => createdPath!);
+    const latestBot = state.bots.find((b) => b.id === bot.id);
+    if (latestBot !== undefined) {
+      replaceBot({ ...latestBot, worktreePath: canonical, updatedAt: nowIso() });
+    }
+    return canonical;
   };
 
   const recordRoutineOutcome = (routineId: string | undefined, status: BotRunRecord['status'], runId: string, errorText?: string): void => {
@@ -415,27 +550,33 @@ export const createBotService = (options: BotServiceOptions): BotService => {
         ? Math.min(bot.maxCostPerRunUsd, remainingDayBudget)
         : (bot.maxCostPerRunUsd ?? remainingDayBudget);
 
-    const runId = uuidv7();
+    const runId = trigger.queuedRunId ?? uuidv7();
     const startedAt = nowIso();
-    const runRecord: BotRunRecord = {
-      id: runId,
-      botId: bot.id,
-      botName: bot.name,
-      ...(trigger.routineId === undefined ? {} : { routineId: trigger.routineId }),
-      ...(trigger.routineName === undefined ? {} : { routineName: trigger.routineName }),
-      triggerKind: trigger.triggerKind,
-      prompt: trigger.prompt,
-      ...(bot.sessionId === undefined ? {} : { sessionId: bot.sessionId }),
-      ...(bot.worktreePath === undefined ? {} : { worktreePath: bot.worktreePath }),
-      status: 'running',
-      hopCount: trigger.hopCount,
-      ...(trigger.fromBotId === undefined ? {} : { fromBotId: trigger.fromBotId }),
-      startedAt,
-    };
-    pushRun(runRecord);
-    replaceBot({ ...bot, activeRunId: runId, lastRunAt: startedAt, lastRunStatus: 'running', updatedAt: startedAt });
-    await persistAndNotify();
-
+    const existingQueued = trigger.queuedRunId === undefined ? undefined : state.runs.find((r) => r.id === trigger.queuedRunId);
+    const runRecord: BotRunRecord =
+      existingQueued !== undefined
+        ? {
+            ...existingQueued,
+            status: 'running',
+            ...(bot.sessionId === undefined ? {} : { sessionId: bot.sessionId }),
+            ...(bot.worktreePath === undefined ? {} : { worktreePath: bot.worktreePath }),
+            startedAt,
+          }
+        : {
+            id: runId,
+            botId: bot.id,
+            botName: bot.name,
+            ...(trigger.routineId === undefined ? {} : { routineId: trigger.routineId }),
+            ...(trigger.routineName === undefined ? {} : { routineName: trigger.routineName }),
+            triggerKind: trigger.triggerKind,
+            prompt: trigger.prompt,
+            ...(bot.sessionId === undefined ? {} : { sessionId: bot.sessionId }),
+            ...(bot.worktreePath === undefined ? {} : { worktreePath: bot.worktreePath }),
+            status: 'running',
+            hopCount: trigger.hopCount,
+            ...(trigger.fromBotId === undefined ? {} : { fromBotId: trigger.fromBotId }),
+            startedAt,
+          };
     const controller = new AbortController();
     const handle: ActiveRunHandle = {
       runId,
@@ -443,6 +584,19 @@ export const createBotService = (options: BotServiceOptions): BotService => {
       promise: Promise.resolve(),
     };
     activeRuns.set(bot.id, handle);
+
+    if (existingQueued !== undefined) {
+      replaceRun(runRecord);
+    } else {
+      pushRun(runRecord);
+    }
+    replaceBot({ ...bot, activeRunId: runId, lastRunAt: startedAt, lastRunStatus: 'running', updatedAt: startedAt });
+    try {
+      await persistAndNotify();
+    } catch (error) {
+      activeRuns.delete(bot.id);
+      throw error;
+    }
 
     const runner = options.runner;
     const execute = async (): Promise<void> => {
@@ -475,6 +629,7 @@ export const createBotService = (options: BotServiceOptions): BotService => {
             },
             {
               onRunStarted: (info) => {
+                if (!state.bots.some((b) => b.id === bot.id)) return;
                 if (info.runtimeRunId !== undefined) handle.runtimeRunId = info.runtimeRunId;
                 const latestRun = state.runs.find((r) => r.id === runId);
                 if (latestRun !== undefined) {
@@ -492,7 +647,8 @@ export const createBotService = (options: BotServiceOptions): BotService => {
                 void persistAndNotify().catch(onError);
               },
               onApprovalRequested: async (approval) => {
-                const latestBot = state.bots.find((b) => b.id === bot.id) ?? bot;
+                const latestBot = state.bots.find((b) => b.id === bot.id);
+                if (latestBot === undefined) return;
                 const createdMs = nowMs();
                 const expiresAt = new Date(createdMs + latestBot.approvalTimeoutHours * 3_600_000).toISOString();
                 pushInbox({
@@ -518,6 +674,9 @@ export const createBotService = (options: BotServiceOptions): BotService => {
           );
         }
 
+        if (!state.bots.some((b) => b.id === bot.id)) {
+          return;
+        }
         const finishedAt = nowIso();
         const latestRun = state.runs.find((r) => r.id === runId) ?? runRecord;
         const finalStatus = controller.signal.aborted ? 'cancelled' : result.status;
@@ -531,6 +690,7 @@ export const createBotService = (options: BotServiceOptions): BotService => {
           ...(result.sessionId === undefined ? {} : { sessionId: result.sessionId }),
           ...(result.runtimeRunId === undefined ? {} : { runtimeRunId: result.runtimeRunId }),
           ...(result.worktreePath === undefined ? {} : { worktreePath: result.worktreePath }),
+          ...(result.diffSummary === undefined ? {} : { diffSummary: result.diffSummary }),
         };
         replaceRun(updatedRun);
 
@@ -577,8 +737,12 @@ export const createBotService = (options: BotServiceOptions): BotService => {
             createdAt: finishedAt,
           });
         }
+        if (activeRuns.get(bot.id) === handle) activeRuns.delete(bot.id);
         await persistAndNotify();
       } catch (error) {
+        if (!state.bots.some((b) => b.id === bot.id)) {
+          return;
+        }
         const finishedAt = nowIso();
         const message = error instanceof Error ? error.message : String(error);
         const finalStatus = controller.signal.aborted ? 'cancelled' : 'failed';
@@ -602,9 +766,10 @@ export const createBotService = (options: BotServiceOptions): BotService => {
             createdAt: finishedAt,
           });
         }
+        if (activeRuns.get(bot.id) === handle) activeRuns.delete(bot.id);
         await persistAndNotify();
       } finally {
-        activeRuns.delete(bot.id);
+        if (activeRuns.get(bot.id) === handle) activeRuns.delete(bot.id);
         const queued = queuedByBot.get(bot.id);
         if (queued !== undefined && !stopped && !state.pausedAll) {
           queuedByBot.delete(bot.id);
@@ -638,9 +803,10 @@ export const createBotService = (options: BotServiceOptions): BotService => {
     }
     if (activeRuns.has(bot.id)) {
       if (bot.overlapPolicy === 'queue_one' && !queuedByBot.has(bot.id)) {
-        queuedByBot.set(bot.id, trigger);
+        const queuedRunId = uuidv7();
+        queuedByBot.set(bot.id, { ...trigger, queuedRunId });
         const queuedRecord: BotRunRecord = {
-          id: uuidv7(),
+          id: queuedRunId,
           botId: bot.id,
           botName: bot.name,
           ...(trigger.routineId === undefined ? {} : { routineId: trigger.routineId }),
@@ -688,10 +854,17 @@ export const createBotService = (options: BotServiceOptions): BotService => {
     return startExecution(bot, trigger, signal);
   };
 
-  const computeFileSignature = async (cwd: string, watchPaths: readonly string[]): Promise<string> => {
+  const computeFileSignature = async (cwd: string, watchPaths: readonly string[], excludePath?: string): Promise<string> => {
     const entries: string[] = [];
+    const normalizedExclude = excludePath === undefined ? undefined : path.resolve(excludePath);
     const visit = async (target: string, depth: number): Promise<void> => {
       if (depth > 4) return;
+      if (normalizedExclude !== undefined) {
+        const resolvedTarget = path.resolve(target);
+        if (resolvedTarget === normalizedExclude || resolvedTarget.startsWith(`${normalizedExclude}${path.sep}`)) {
+          return;
+        }
+      }
       try {
         const stat = await options.files.stat(target);
         if (!stat.isDirectory()) {
@@ -814,14 +987,16 @@ export const createBotService = (options: BotServiceOptions): BotService => {
             stateDirty = true;
           }
         } else if (routine.trigger.kind === 'file_watch') {
-          const sig = await computeFileSignature(bot.cwd, routine.trigger.paths);
+          const sig = await computeFileSignature(bot.cwd, routine.trigger.paths, bot.worktreePath);
           const previous = fileSnapshots.get(routine.id);
           if (previous === undefined) {
             fileSnapshots.set(routine.id, sig);
             continue;
           }
           const debounceMs = routine.trigger.debounceMs ?? 0;
-          if (sig !== previous) {
+          if (sig === previous) {
+            filePendingChange.delete(routine.id);
+          } else {
             const pending = filePendingChange.get(routine.id);
             if (pending === undefined || pending.signature !== sig) {
               filePendingChange.set(routine.id, { signature: sig, detectedAtMs: currentNowMs });
@@ -885,12 +1060,18 @@ export const createBotService = (options: BotServiceOptions): BotService => {
     }
   };
 
-  const scheduleNextTick = (): void => {
-    if (stopped) return;
+  const scheduleNextTick = (epoch: number): void => {
+    if (stopped || epoch !== lifecycleEpoch) return;
+    if (tickTimer !== undefined) {
+      options.timers.clearTimeout(tickTimer);
+      tickTimer = undefined;
+    }
     tickTimer = options.timers.setTimeout(() => {
+      tickTimer = undefined;
+      if (stopped || epoch !== lifecycleEpoch) return;
       void tick()
         .catch(onError)
-        .finally(() => scheduleNextTick());
+        .finally(() => scheduleNextTick(epoch));
     }, tickIntervalMs);
   };
 
@@ -898,41 +1079,95 @@ export const createBotService = (options: BotServiceOptions): BotService => {
 
   return {
     start: async () => {
-      await ensureLoaded();
+      if (started) return;
+      started = true;
       stopped = false;
-      scheduleNextTick();
+      const epoch = ++lifecycleEpoch;
+      await ensureLoaded();
+      if (stopped || epoch !== lifecycleEpoch) return;
+      scheduleNextTick(epoch);
     },
 
     stop: async () => {
       stopped = true;
+      started = false;
+      lifecycleEpoch += 1;
       if (tickTimer !== undefined) {
         options.timers.clearTimeout(tickTimer);
         tickTimer = undefined;
       }
+      queuedByBot.clear();
+      const ts = nowIso();
+      let cancelledQueued = false;
+      state.runs = state.runs.map((run) => {
+        if (run.status === 'queued') {
+          cancelledQueued = true;
+          return { ...run, status: 'cancelled', finishedAt: ts, summary: 'Cancelled during daemon shutdown.' };
+        }
+        return run;
+      });
       for (const handle of activeRuns.values()) {
         handle.controller.abort();
       }
       await Promise.allSettled([...activeRuns.values()].map((h) => h.promise));
+      if (cancelledQueued) {
+        await persistAndNotify().catch(onError);
+      }
+      await persistChain.catch(() => undefined);
     },
 
     tick,
 
     snapshot: () => buildSnapshot(),
 
+    subscribe: (listener) => {
+      subscribers.add(listener);
+      return () => {
+        subscribers.delete(listener);
+      };
+    },
+
+    activeContextFor: (sessionId, runtimeRunId) => {
+      const running = state.runs.find((r) => r.status === 'running' && r.runtimeRunId === runtimeRunId);
+      if (running !== undefined) {
+        return { botId: running.botId, hopCount: running.hopCount };
+      }
+      const bot = state.bots.find((b) => b.sessionId === sessionId);
+      if (bot !== undefined) {
+        return { botId: bot.id, hopCount: 0 };
+      }
+      return undefined;
+    },
+
     listBots: () => [...state.bots],
 
     getBot: (botIdOrName) => findBot(botIdOrName),
 
-    createBot: async (request, _signal) => {
+    createBot: async (request, signal) => {
       await ensureLoaded();
       const name = sanitizeBotName(request.name);
       if (name === '') throw invalidRequest('bot name is required', 'name');
       if (state.bots.some((b) => b.name.toLowerCase() === name.toLowerCase())) {
         throw conflict('guideline_conflict', `a bot named "${name}" already exists`);
       }
-      if (!path.isAbsolute(request.cwd)) {
-        throw invalidRequest('bot folder (cwd) must be an absolute path', 'cwd');
+      if (request.role !== undefined && !isBotRole(request.role)) {
+        throw invalidRequest(`invalid bot role "${String(request.role)}"`, 'role');
       }
+      if (request.permissionMode !== undefined && !isBotPermissionMode(request.permissionMode)) {
+        throw invalidRequest(`invalid permissionMode "${String(request.permissionMode)}"`, 'permissionMode');
+      }
+      if (request.worktreeMode !== undefined && !isBotWorktreeMode(request.worktreeMode)) {
+        throw invalidRequest(`invalid worktreeMode "${String(request.worktreeMode)}"`, 'worktreeMode');
+      }
+      if (request.overlapPolicy !== undefined && !isBotOverlapPolicy(request.overlapPolicy)) {
+        throw invalidRequest(`invalid overlapPolicy "${String(request.overlapPolicy)}"`, 'overlapPolicy');
+      }
+      assertPositiveFinite(request.maxCostPerRunUsd, 'maxCostPerRunUsd');
+      assertPositiveFinite(request.maxCostPerDayUsd, 'maxCostPerDayUsd');
+      assertPositiveFinite(request.maxHandoffHops, 'maxHandoffHops', MAX_HANDOFF_HOPS_LIMIT);
+      assertPositiveFinite(request.approvalTimeoutHours, 'approvalTimeoutHours', MAX_APPROVAL_TIMEOUT_HOURS);
+
+      const canonicalCwd = await resolveCanonicalBotCwd(request.cwd, signal);
       const permissionMode = request.permissionMode ?? BOT_DEFAULT_PERMISSION_MODE;
       const worktreeMode = request.worktreeMode ?? defaultBotWorktreeMode(permissionMode);
       const ts = nowIso();
@@ -943,7 +1178,7 @@ export const createBotService = (options: BotServiceOptions): BotService => {
         role: request.role ?? 'specialist',
         description: request.description ?? '',
         instructions: request.instructions ?? '',
-        cwd: request.cwd,
+        cwd: canonicalCwd,
         ...(request.model === undefined ? {} : { model: request.model }),
         permissionMode,
         ...(request.allowUnsafeBypass === true ? { allowUnsafeBypass: true } : {}),
@@ -963,13 +1198,13 @@ export const createBotService = (options: BotServiceOptions): BotService => {
       };
       state.bots = [...state.bots, record];
       if (request.memory !== undefined) {
-        await saveBotMemory(options.files, options.home, id, request.memory, random);
+        await saveBotMemory(options.files, options.home, id, request.memory, options.lock, random);
       }
       await persistAndNotify();
       return record;
     },
 
-    updateBot: async (botIdOrName, request, _signal) => {
+    updateBot: async (botIdOrName, request, signal) => {
       await ensureLoaded();
       const existing = requireBot(botIdOrName);
       const nextName = request.name === undefined ? existing.name : sanitizeBotName(request.name);
@@ -980,9 +1215,30 @@ export const createBotService = (options: BotServiceOptions): BotService => {
       ) {
         throw conflict('guideline_conflict', `a bot named "${nextName}" already exists`);
       }
-      if (request.cwd !== undefined && !path.isAbsolute(request.cwd)) {
-        throw invalidRequest('bot folder (cwd) must be an absolute path', 'cwd');
+      if (request.role !== undefined && !isBotRole(request.role)) {
+        throw invalidRequest(`invalid bot role "${String(request.role)}"`, 'role');
       }
+      if (request.permissionMode !== undefined && !isBotPermissionMode(request.permissionMode)) {
+        throw invalidRequest(`invalid permissionMode "${String(request.permissionMode)}"`, 'permissionMode');
+      }
+      if (request.worktreeMode !== undefined && !isBotWorktreeMode(request.worktreeMode)) {
+        throw invalidRequest(`invalid worktreeMode "${String(request.worktreeMode)}"`, 'worktreeMode');
+      }
+      if (request.overlapPolicy !== undefined && !isBotOverlapPolicy(request.overlapPolicy)) {
+        throw invalidRequest(`invalid overlapPolicy "${String(request.overlapPolicy)}"`, 'overlapPolicy');
+      }
+      if (request.maxCostPerRunUsd !== null) assertPositiveFinite(request.maxCostPerRunUsd, 'maxCostPerRunUsd');
+      if (request.maxCostPerDayUsd !== null) assertPositiveFinite(request.maxCostPerDayUsd, 'maxCostPerDayUsd');
+      assertPositiveFinite(request.maxHandoffHops, 'maxHandoffHops', MAX_HANDOFF_HOPS_LIMIT);
+      assertPositiveFinite(request.approvalTimeoutHours, 'approvalTimeoutHours', MAX_APPROVAL_TIMEOUT_HOURS);
+
+      const nextCwd = request.cwd === undefined ? existing.cwd : await resolveCanonicalBotCwd(request.cwd, signal);
+      const nextWorktreeMode = request.worktreeMode ?? existing.worktreeMode;
+      const nextBypass = request.allowUnsafeBypass ?? existing.allowUnsafeBypass;
+      const cwdChanged = nextCwd !== existing.cwd;
+      const worktreeModeChanged = nextWorktreeMode !== existing.worktreeMode;
+      const bypassChanged = nextBypass !== existing.allowUnsafeBypass;
+
       const nextModel = request.model === null ? undefined : (request.model ?? existing.model);
       const nextRunBudget = request.maxCostPerRunUsd === null ? undefined : (request.maxCostPerRunUsd ?? existing.maxCostPerRunUsd);
       const nextDayBudget = request.maxCostPerDayUsd === null ? undefined : (request.maxCostPerDayUsd ?? existing.maxCostPerDayUsd);
@@ -994,20 +1250,23 @@ export const createBotService = (options: BotServiceOptions): BotService => {
         maxCostPerDayUsd: _oldDayBudget,
         pausedReason: _oldPausedReason,
         allowUnsafeBypass: _oldBypass,
+        worktreePath: _oldWorktreePath,
+        sessionId: _oldSessionId,
         ...existingBase
       } = existing;
-      const nextBypass = request.allowUnsafeBypass ?? existing.allowUnsafeBypass;
+      const keepWorktree = !cwdChanged && !worktreeModeChanged && existing.worktreePath !== undefined;
+      const keepSession = !cwdChanged && !worktreeModeChanged && !bypassChanged && existing.sessionId !== undefined;
       const updated: BotRecord = {
         ...existingBase,
         name: nextName,
         role: request.role ?? existing.role,
         description: request.description ?? existing.description,
         instructions: request.instructions ?? existing.instructions,
-        cwd: request.cwd ?? existing.cwd,
+        cwd: nextCwd,
         ...(nextModel === undefined ? {} : { model: nextModel }),
         permissionMode: request.permissionMode ?? existing.permissionMode,
         ...(nextBypass === undefined ? {} : { allowUnsafeBypass: nextBypass }),
-        worktreeMode: request.worktreeMode ?? existing.worktreeMode,
+        worktreeMode: nextWorktreeMode,
         overlapPolicy: request.overlapPolicy ?? existing.overlapPolicy,
         skills: request.skills === undefined ? existing.skills : [...request.skills],
         mcpServers: request.mcpServers === undefined ? existing.mcpServers : [...request.mcpServers],
@@ -1017,28 +1276,46 @@ export const createBotService = (options: BotServiceOptions): BotService => {
         approvalTimeoutHours: request.approvalTimeoutHours ?? existing.approvalTimeoutHours,
         paused: request.paused ?? existing.paused,
         ...(nextPausedReason === undefined ? {} : { pausedReason: nextPausedReason }),
+        ...(keepWorktree ? { worktreePath: existing.worktreePath } : {}),
+        ...(keepSession ? { sessionId: existing.sessionId } : {}),
         updatedAt: nowIso(),
       };
       replaceBot(updated);
       if (request.memory !== undefined) {
-        await saveBotMemory(options.files, options.home, existing.id, request.memory, random);
+        await saveBotMemory(options.files, options.home, existing.id, request.memory, options.lock, random);
       }
       await persistAndNotify();
       return updated;
     },
 
-    deleteBot: async (botIdOrName, _signal) => {
+    deleteBot: async (botIdOrName, signal) => {
       await ensureLoaded();
       const existing = requireBot(botIdOrName);
       const active = activeRuns.get(existing.id);
       if (active !== undefined) {
         active.controller.abort();
+        if (active.runtimeRunId !== undefined && options.runner?.cancelRun !== undefined) {
+          await options.runner.cancelRun(active.runtimeRunId, signal).catch(onError);
+        }
       }
       queuedByBot.delete(existing.id);
       const removedRoutineIds = new Set(state.routines.filter((r) => r.botId === existing.id).map((r) => r.id));
+      for (const rid of removedRoutineIds) {
+        fileSnapshots.delete(rid);
+        filePendingChange.delete(rid);
+        gitSnapshots.delete(rid);
+      }
       state.bots = state.bots.filter((b) => b.id !== existing.id);
       state.routines = state.routines.filter((r) => r.botId !== existing.id);
+      state.runs = state.runs.filter((r) => r.botId !== existing.id);
+      state.inbox = state.inbox.filter((item) => item.botId !== existing.id);
       state.webhookTokens = state.webhookTokens.filter((entry) => !removedRoutineIds.has(entry.routineId));
+      await options.files.rm(botMemoryFileOf(options.home, existing.id)).catch(() => undefined);
+      if (existing.worktreePath !== undefined && options.worktree !== undefined) {
+        await options.worktree
+          .manageWorktree(existing.cwd, { action: 'remove', name: worktreeNameForBot(existing) }, signal)
+          .catch(() => undefined);
+      }
       await persistAndNotify();
     },
 
@@ -1108,18 +1385,56 @@ export const createBotService = (options: BotServiceOptions): BotService => {
       await ensureLoaded();
       const existing = state.routines.find((entry) => entry.id === routineId);
       if (existing === undefined) throw notFound(`no routine found with id "${routineId}"`);
+      if (request.name !== undefined && request.name.trim() === '') {
+        throw invalidRequest('routine name cannot be empty', 'name');
+      }
+      if (request.prompt !== undefined && request.prompt.trim() === '') {
+        throw invalidRequest('routine prompt cannot be empty', 'prompt');
+      }
       const ownSlug = existing.trigger.kind === 'webhook' ? existing.trigger.pathSlug : undefined;
-      const nextTrigger = request.trigger ?? existing.trigger;
+      let nextTrigger = request.trigger ?? existing.trigger;
       validateTrigger(nextTrigger, webhookSlugs(), ownSlug);
       const currentMs = nowMs();
+      const ts = new Date(currentMs).toISOString();
       const nextFirePreviews =
         nextTrigger.kind === 'schedule' ? previewNextFireTimes(nextTrigger.schedule, currentMs, 3) : [];
+      let rawWebhookToken: string | undefined;
+      if (request.dryRun !== true && request.trigger !== undefined) {
+        if (existing.trigger.kind === 'webhook' && nextTrigger.kind !== 'webhook') {
+          state.webhookTokens = state.webhookTokens.filter((entry) => entry.routineId !== routineId);
+        } else if (existing.trigger.kind !== 'webhook' && nextTrigger.kind === 'webhook') {
+          rawWebhookToken = `mbg_${random.hex(24)}`;
+          nextTrigger = { ...nextTrigger, tokenHint: tokenHintOf(rawWebhookToken) };
+          state.webhookTokens = [
+            ...state.webhookTokens.filter((entry) => entry.routineId !== routineId),
+            {
+              slug: nextTrigger.pathSlug,
+              routineId,
+              tokenSha256: hashWebhookToken(rawWebhookToken),
+              tokenHint: tokenHintOf(rawWebhookToken),
+              createdAt: ts,
+            },
+          ];
+        } else if (existing.trigger.kind === 'webhook' && nextTrigger.kind === 'webhook') {
+          const prevEntry = state.webhookTokens.find((entry) => entry.routineId === routineId);
+          nextTrigger = {
+            ...nextTrigger,
+            ...(prevEntry === undefined ? {} : { tokenHint: prevEntry.tokenHint }),
+          };
+          if (prevEntry !== undefined && prevEntry.slug !== nextTrigger.pathSlug) {
+            state.webhookTokens = state.webhookTokens.map((entry) =>
+              entry.routineId === routineId ? { ...entry, slug: (nextTrigger as Extract<BotTrigger, { kind: 'webhook' }>).pathSlug } : entry,
+            );
+          }
+        }
+      }
       const nextPausedReason = request.pausedReason === null ? undefined : (request.pausedReason ?? existing.pausedReason);
       const { pausedReason: _oldPausedReason, nextFireAt: _oldNextFire, ...existingBase } = existing;
-      const nextNextFire = nextFirePreviews[0] ?? existing.nextFireAt;
+      const nextNextFire =
+        nextTrigger.kind === 'schedule' ? nextFirePreviews[0] : undefined;
       const updated: BotRoutineRecord = {
         ...existingBase,
-        name: request.name?.trim() || existing.name,
+        name: request.name === undefined ? existing.name : request.name.trim(),
         prompt: request.prompt ?? existing.prompt,
         trigger: nextTrigger,
         enabled: request.enabled ?? existing.enabled,
@@ -1127,14 +1442,25 @@ export const createBotService = (options: BotServiceOptions): BotService => {
         consecutiveFailures: request.paused === false ? 0 : existing.consecutiveFailures,
         ...(request.paused === false || nextPausedReason === undefined ? {} : { pausedReason: nextPausedReason }),
         ...(nextNextFire === undefined ? {} : { nextFireAt: nextNextFire }),
-        updatedAt: new Date(currentMs).toISOString(),
+        updatedAt: ts,
       };
       if (request.dryRun === true) {
         return { routine: updated, dryRun: true, nextFirePreviews };
       }
+      if (nextTrigger.kind !== 'file_watch') {
+        fileSnapshots.delete(routineId);
+        filePendingChange.delete(routineId);
+      }
+      if (nextTrigger.kind !== 'git_watch') {
+        gitSnapshots.delete(routineId);
+      }
       replaceRoutine(updated);
       await persistAndNotify();
-      return { routine: updated, nextFirePreviews };
+      return {
+        routine: updated,
+        ...(rawWebhookToken === undefined ? {} : { webhookToken: rawWebhookToken }),
+        nextFirePreviews,
+      };
     },
 
     deleteRoutine: async (routineId, _signal) => {
@@ -1154,6 +1480,12 @@ export const createBotService = (options: BotServiceOptions): BotService => {
       await ensureLoaded();
       state.pausedAll = true;
       queuedByBot.clear();
+      const ts = nowIso();
+      state.runs = state.runs.map((run) =>
+        run.status === 'queued'
+          ? { ...run, status: 'cancelled', finishedAt: ts, summary: 'Cancelled by Pause All.' }
+          : run,
+      );
       for (const handle of activeRuns.values()) {
         handle.controller.abort();
         if (handle.runtimeRunId !== undefined && options.runner?.cancelRun !== undefined) {
@@ -1168,7 +1500,7 @@ export const createBotService = (options: BotServiceOptions): BotService => {
         title: 'All bots paused',
         detail: reason ?? 'Emergency pause activated. Active bot runs were cancelled.',
         read: false,
-        createdAt: nowIso(),
+        createdAt: ts,
       });
       await persistAndNotify();
       return buildSnapshot();
@@ -1224,6 +1556,52 @@ export const createBotService = (options: BotServiceOptions): BotService => {
     handoff: async (request, signal) => {
       await ensureLoaded();
       const targetBot = requireBot(request.toBot);
+      const handoffRoutines = state.routines.filter((r) => r.botId === targetBot.id && r.trigger.kind === 'handoff');
+      if (handoffRoutines.length > 0) {
+        const activeHandoffs = handoffRoutines.filter((r) => r.enabled && !r.paused);
+        if (activeHandoffs.length === 0) {
+          return {
+            accepted: false,
+            status: 'skipped',
+            message: `handoff blocked: handoff routines for "${targetBot.name}" are disabled or paused`,
+          };
+        }
+        const senderBot = request.fromBotId === undefined ? undefined : findBot(request.fromBotId);
+        const senderMatches = (allowed: readonly string[]): boolean => {
+          if (request.fromBotId === undefined) return false;
+          const lowerRaw = request.fromBotId.toLowerCase();
+          const lowerName = senderBot?.name.toLowerCase();
+          const lowerId = senderBot?.id.toLowerCase();
+          return allowed.some((entry) => {
+            const needle = entry.trim().toLowerCase();
+            return needle === lowerRaw || (lowerName !== undefined && needle === lowerName) || (lowerId !== undefined && needle === lowerId);
+          });
+        };
+        const permitted = activeHandoffs.some((r) => {
+          if (r.trigger.kind !== 'handoff') return false;
+          const allowed = r.trigger.allowedSenders;
+          return allowed === undefined || allowed.length === 0 || senderMatches(allowed);
+        });
+        if (!permitted) {
+          pushCoalescedAlert({
+            id: uuidv7(),
+            botId: targetBot.id,
+            botName: targetBot.name,
+            kind: 'alert',
+            title: `Handoff denied for ${targetBot.name}`,
+            detail: `Sender "${request.fromBotId ?? 'unknown'}" is not in allowedSenders.`,
+            read: false,
+            createdAt: nowIso(),
+            ...(request.fromBotId === undefined ? {} : { fromBotId: request.fromBotId }),
+          });
+          await persistAndNotify();
+          return {
+            accepted: false,
+            status: 'skipped',
+            message: `handoff blocked: sender "${request.fromBotId ?? 'unknown'}" is not allowed for "${targetBot.name}"`,
+          };
+        }
+      }
       const nextHop = (request.hopCount ?? 0) + 1;
       if (nextHop > targetBot.maxHandoffHops) {
         const ts = nowIso();
@@ -1283,7 +1661,7 @@ export const createBotService = (options: BotServiceOptions): BotService => {
       await ensureLoaded();
       const entry = state.webhookTokens.find((item) => item.slug === slug);
       if (entry === undefined) {
-        pushInbox({
+        pushCoalescedAlert({
           id: uuidv7(),
           botId: 'system',
           botName: 'System',
@@ -1297,7 +1675,7 @@ export const createBotService = (options: BotServiceOptions): BotService => {
         return { ok: false, accepted: false, status: 404, message: `unknown webhook "${slug}"` };
       }
       if (bearerToken === undefined || bearerToken.trim() === '') {
-        pushInbox({
+        pushCoalescedAlert({
           id: uuidv7(),
           botId: 'system',
           botName: 'System',
@@ -1313,7 +1691,7 @@ export const createBotService = (options: BotServiceOptions): BotService => {
       }
       const presentedHash = hashWebhookToken(bearerToken.trim());
       if (!constantTimeHexEqual(presentedHash, entry.tokenSha256)) {
-        pushInbox({
+        pushCoalescedAlert({
           id: uuidv7(),
           botId: 'system',
           botName: 'System',

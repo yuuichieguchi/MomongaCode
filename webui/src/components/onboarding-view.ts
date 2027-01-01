@@ -1,5 +1,4 @@
 import { api } from '../api.ts';
-import { escapeHtml } from '../markdown.ts';
 
 export const renderOnboardingBanner = (
   container: HTMLElement,
@@ -11,7 +10,7 @@ export const renderOnboardingBanner = (
   banner.innerHTML = `
     <div class="onboarding-head">
       <h3>Welcome to MomongaCode</h3>
-      <p>Connect a local server (Ollama, LM Studio, Apple <code>fm</code>, or Phollama), add an API key, or sign in explicitly to start chatting.</p>
+      <p>Connect a local server (Ollama, LM Studio, or Apple <code>fm</code>), add an API key, or sign in explicitly to start chatting.</p>
     </div>
     <div class="action-row">
       <button type="button" class="btn btn-primary" id="onboard-detect">Detect local servers</button>
@@ -32,5 +31,4 @@ export const renderOnboardingBanner = (
     void api.loginModel().catch((err) => toast(err instanceof Error ? err.message : String(err)));
   });
   banner.querySelector('#onboard-models')?.addEventListener('click', () => onOpenModels());
-  void escapeHtml;
 };

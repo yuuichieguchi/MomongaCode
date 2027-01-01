@@ -533,7 +533,7 @@ const firstClickOrigin = (to: CellPoint): CellPoint => {
 type BrowserSurface = 'webui-desktop' | 'webui-mobile';
 
 const WEBUI_VIEWPORTS: Readonly<Record<BrowserSurface, { readonly width: number; readonly height: number; readonly deviceScaleFactor: number; readonly mobile: boolean }>> = {
-  'webui-desktop': { width: 1414, height: 750, deviceScaleFactor: 1.25, mobile: false },
+  'webui-desktop': { width: 1414, height: 730, deviceScaleFactor: 1.25, mobile: false },
   'webui-mobile': { width: 390, height: 740, deviceScaleFactor: 2, mobile: true },
 };
 

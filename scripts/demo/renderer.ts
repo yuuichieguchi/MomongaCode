@@ -219,9 +219,9 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
   .browser-window {
     position: absolute;
     left: 76px;
-    top: 46px;
+    top: 22px;
     width: 1768px;
-    height: 988px;
+    height: 966px;
     border-radius: 16px;
     background: #0d1117;
     border: 1px solid #30363d;
@@ -305,7 +305,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     position: relative;
     flex: 1;
     width: 1768px;
-    height: 934px;
+    height: 912px;
     padding: 0;
     overflow: hidden;
     background: #0d1117;
@@ -595,7 +595,7 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     position: absolute;
     inset: 0;
     width: 1768px;
-    height: 934px;
+    height: 912px;
     object-fit: cover;
     display: block;
     opacity: 0;
@@ -822,17 +822,17 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
   .caption-bar {
     position: fixed;
     left: 50%;
-    bottom: 18px;
+    bottom: 14px;
     transform: translateX(-50%);
     max-width: 1768px;
-    padding: 11px 30px;
+    padding: 9px 26px;
     border-radius: 12px;
     background: rgba(20, 26, 42, 0.97);
     border: 2px solid #7cc4fa;
     box-shadow: 0 12px 34px rgba(0, 0, 0, 0.8);
     color: #ffffff;
-    font-size: 26px;
-    line-height: 32px;
+    font-size: 24px;
+    line-height: 28px;
     font-weight: 700;
     letter-spacing: -0.01em;
     text-align: center;

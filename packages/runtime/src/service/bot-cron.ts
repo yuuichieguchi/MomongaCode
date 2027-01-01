@@ -11,8 +11,11 @@ export type ParsedCron = {
   readonly dowWildcard: boolean;
 };
 
-const MAX_CRON_SEARCH_MINUTES = 366 * 24 * 60;
+const MAX_CRON_SEARCH_MINUTES = 4 * 366 * 24 * 60;
 const SCHEDULE_GRACE_MS = 60_000;
+
+export const defaultScheduleGraceMs = (schedule: BotSchedule): number =>
+  schedule.mode === 'every' ? Math.min(SCHEDULE_GRACE_MS, Math.floor((schedule.intervalSeconds * 1000) / 2)) : SCHEDULE_GRACE_MS;
 
 const parseIntStrict = (raw: string, fieldName: string): number => {
   if (!/^\d+$/.test(raw)) {
@@ -161,7 +164,7 @@ export const evaluateMissedSchedule = (
   _lastFireMs: number | undefined,
   nextFireMs: number,
   nowMs: number,
-  graceMs = SCHEDULE_GRACE_MS,
+  graceMs = defaultScheduleGraceMs(schedule),
 ): MissedEvaluation => {
   if (nowMs < nextFireMs) {
     return { fireNow: false, nextFireAt: nextFireMs };

@@ -305,4 +305,13 @@ describe.runIf(pwshAvailable)('install.ps1 PATH behaviour under PowerShell', () 
     expect(fs.readFileSync(userPathFile, 'utf8')).toBe('C:\\Tools');
     expect(run.stdout.split(/\r?\n/).filter((line) => line.trim() === openShellLine(prefix))).toHaveLength(1);
   });
+
+  it('verifies desktop installer checksum outside the download try/catch so mismatch always throws', () => {
+    const source = fs.readFileSync(SCRIPT, 'utf8');
+    expect(source).toContain('MomongaCode-windows-x64-setup.exe');
+    const catchEnd = source.indexOf('if ($desktopDownloaded)');
+    const checksumCheck = source.indexOf('desktop package $desktopAsset checksum mismatch; nothing was installed');
+    expect(catchEnd).toBeGreaterThan(-1);
+    expect(checksumCheck).toBeGreaterThan(catchEnd);
+  });
 });

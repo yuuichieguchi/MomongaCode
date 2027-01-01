@@ -98,6 +98,8 @@ const renderUnifiedDiffLines = (diffText: string): string => {
 export const renderChangesProofView = async (
   container: HTMLElement,
   onToast: (text: string) => void,
+  targetCwd?: string,
+  onBackToBots?: () => void,
 ): Promise<void> => {
   container.innerHTML = `<div class="panel-scroll"><div class="panel-container"><div class="card">Loading Changes &amp; Visual Proof...</div></div></div>`;
 
@@ -118,7 +120,7 @@ export const renderChangesProofView = async (
     let lanesData: Record<string, unknown> = { worktrees: [] };
     try {
       const [changesRes, wtRes] = await Promise.all([
-        api.workspaceChanges(),
+        api.workspaceChanges(targetCwd),
         api.worktrees().catch(() => ({ worktrees: [] })),
       ]);
       data = changesRes;
@@ -354,9 +356,17 @@ export const renderChangesProofView = async (
              </div>
            </div>`;
 
+    const worktreeBanner = targetCwd
+      ? `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-color:var(--accent);">
+           <span class="mono" style="font-size:12px;color:var(--text-muted);">Viewing Bot worktree: <strong style="color:var(--text);">${escapeHtml(targetCwd)}</strong></span>
+           ${onBackToBots ? '<button type="button" class="btn btn-sm" id="proof-back-bots-btn">Back to MomongaBot</button>' : ''}
+         </div>`
+      : '';
+
     container.innerHTML = `
       <div class="panel-scroll">
         <div class="panel-container proof-container">
+          ${worktreeBanner}
           <div class="proof-header-row">
             <div>
               <h2 style="margin:0;">Changes &amp; Visual Proof</h2>
@@ -395,6 +405,10 @@ export const renderChangesProofView = async (
       </div>
     `;
 
+    container.querySelector('#proof-back-bots-btn')?.addEventListener('click', () => {
+      stopPlay();
+      onBackToBots?.();
+    });
     container.querySelector('#proof-refresh-btn')?.addEventListener('click', () => {
       void draw();
     });

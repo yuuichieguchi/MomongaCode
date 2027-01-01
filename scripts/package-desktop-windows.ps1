@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $ver = (Get-Content -Raw "packages/cli/package.json" | ConvertFrom-Json).version
-$exeName = "MomongaCode-v$ver-windows-x64-setup.exe"
+$exeName = "MomongaCode-windows-x64-setup.exe"
 $outFile = Join-Path $OutDir $exeName
 $nsiFile = (Resolve-Path "desktop/packaging/windows/momongacode-setup.nsi").Path
 $absSrc = (Resolve-Path $BuildDir).Path

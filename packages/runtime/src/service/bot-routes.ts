@@ -1,3 +1,4 @@
+import { encodeSse } from '@momonga/foundation';
 import { isBotInboxResolveDecision } from '@momonga/protocol';
 import type {
   BotCreateRequest,
@@ -10,14 +11,22 @@ import type {
 import type { Handler, RouteRegistrar } from './app.ts';
 import type { BotService } from './bot-service.ts';
 import { invalidRequest, notFound } from './errors.ts';
+import { STREAM_HEADERS } from './event-stream.ts';
 import { JSON_MEDIA_TYPES, readJson } from './request.ts';
+import type { ServiceTimers } from './timers.ts';
 
 export type BotRoutesDeps = {
   readonly bots: BotService;
   readonly maxBodyBytes: number;
   readonly closeSignal: AbortSignal;
   readonly refuseWhileRetiring: () => void;
+  readonly timers?: ServiceTimers;
+  readonly keepAliveMs?: number;
 };
+
+const encoder = new TextEncoder();
+const KEEP_ALIVE_FRAME = encoder.encode(': keep-alive\n\n');
+const BOT_SSE_KEEP_ALIVE_MS = 15_000;
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -40,6 +49,80 @@ export const registerBotRoutes = (route: RouteRegistrar, deps: BotRoutesDeps): v
   const { bots, maxBodyBytes, closeSignal, refuseWhileRetiring } = deps;
 
   const getStatus: Handler = async () => json(bots.snapshot());
+
+  const streamEvents: Handler = (context) => {
+    const reqSignal = context.req.raw.signal;
+    const signal = AbortSignal.any([reqSignal, closeSignal]);
+    let seq = 0;
+    let closed = false;
+    let unsubscribe: (() => void) | undefined;
+    let keepAliveHandle: unknown;
+    const timers = deps.timers;
+    const keepAliveMs = deps.keepAliveMs ?? BOT_SSE_KEEP_ALIVE_MS;
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const cleanup = (): void => {
+          if (closed) return;
+          closed = true;
+          if (keepAliveHandle !== undefined && timers !== undefined) {
+            timers.clearTimeout(keepAliveHandle);
+            keepAliveHandle = undefined;
+          }
+          unsubscribe?.();
+          unsubscribe = undefined;
+          signal.removeEventListener('abort', onAbort);
+          try {
+            controller.close();
+          } catch {
+            // Stream already closed.
+          }
+        };
+        const armKeepAlive = (): void => {
+          if (closed || timers === undefined) return;
+          if (keepAliveHandle !== undefined) timers.clearTimeout(keepAliveHandle);
+          keepAliveHandle = timers.setTimeout(() => {
+            if (closed) return;
+            try {
+              controller.enqueue(KEEP_ALIVE_FRAME);
+              armKeepAlive();
+            } catch {
+              cleanup();
+            }
+          }, keepAliveMs);
+        };
+        const pushSnapshot = (snapshot: unknown): void => {
+          if (closed) return;
+          seq += 1;
+          try {
+            controller.enqueue(encoder.encode(encodeSse({ id: String(seq), event: 'bot.status', data: JSON.stringify(snapshot) })));
+            armKeepAlive();
+          } catch {
+            cleanup();
+          }
+        };
+        const onAbort = (): void => cleanup();
+        if (signal.aborted) {
+          cleanup();
+          return;
+        }
+        signal.addEventListener('abort', onAbort, { once: true });
+        pushSnapshot(bots.snapshot());
+        unsubscribe = bots.subscribe((next) => pushSnapshot(next));
+      },
+      cancel() {
+        closed = true;
+        if (keepAliveHandle !== undefined && timers !== undefined) {
+          timers.clearTimeout(keepAliveHandle);
+          keepAliveHandle = undefined;
+        }
+        unsubscribe?.();
+        unsubscribe = undefined;
+      },
+    });
+
+    return new Response(stream, { status: 200, headers: STREAM_HEADERS });
+  };
 
   const listBots: Handler = async () => json({ bots: bots.listBots() });
 
@@ -173,16 +256,17 @@ export const registerBotRoutes = (route: RouteRegistrar, deps: BotRoutesDeps): v
   };
 
   route('/v1/bots/status', { GET: getStatus });
-  route('/v1/bots', { GET: listBots, POST: createBot });
-  route('/v1/bots/pause-all', { POST: pauseAll });
-  route('/v1/bots/resume-all', { POST: resumeAll });
-  route('/v1/bots/handoff', { POST: handoff });
-  route('/v1/bots/routines', { POST: createRoutine });
-  route('/v1/bots/routines/:id', { PATCH: updateRoutine, DELETE: deleteRoutine });
+  route('/v1/bots/events', { GET: streamEvents });
+  route('/v1/bots', { GET: listBots, POST: createBot }, { person: ['POST'] });
+  route('/v1/bots/pause-all', { POST: pauseAll }, { person: ['POST'] });
+  route('/v1/bots/resume-all', { POST: resumeAll }, { person: ['POST'] });
+  route('/v1/bots/handoff', { POST: handoff }, { person: ['POST'] });
+  route('/v1/bots/routines', { POST: createRoutine }, { person: ['POST'] });
+  route('/v1/bots/routines/:id', { PATCH: updateRoutine, DELETE: deleteRoutine }, { person: ['PATCH', 'DELETE'] });
   route('/v1/bots/inbox', { GET: listInbox });
-  route('/v1/bots/inbox/:id/read', { POST: markInboxRead });
+  route('/v1/bots/inbox/:id/read', { POST: markInboxRead }, { person: ['POST'] });
   route('/v1/bots/inbox/:id/resolve', { POST: resolveInbox }, { person: ['POST'] });
   route('/v1/bots/webhook/:slug', { POST: webhook });
-  route('/v1/bots/:id/run', { POST: triggerBot });
-  route('/v1/bots/:id', { GET: getBot, PATCH: updateBot, DELETE: deleteBot });
+  route('/v1/bots/:id/run', { POST: triggerBot }, { person: ['POST'] });
+  route('/v1/bots/:id', { GET: getBot, PATCH: updateBot, DELETE: deleteBot }, { person: ['PATCH', 'DELETE'] });
 };

@@ -13,12 +13,13 @@ import type { BotInboxItem, BotRecord, BotRoutineRecord, BotRunRecord, BotStatus
 
 export type BotsController = {
   destroy(): void;
+  onBotStatus(): void;
 };
 
 export type MountBotsOptions = {
   readonly defaultCwd: string;
   readonly toast: (text: string) => void;
-  readonly onOpenProof: () => void;
+  readonly onOpenProof: (worktreePath?: string) => void;
   readonly onOpenPlugins: () => void;
   readonly onBackToCode: () => void;
   readonly onStatusUpdated: (snap: BotStatusSnapshot) => void;
@@ -65,13 +66,13 @@ const MONITOR_ICON = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none
 const PLUS_ICON = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>`;
 const SEARCH_ICON = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.8 13.8"/></svg>`;
 const SEND_ICON = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.6V3.6M4.2 7.2L8 3.4l3.8 3.8"/></svg>`;
-const CHEVRON_LEFT_ICON = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>`;
 const GEAR_ICON = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.1"/><path d="M8 2.1v1.4M8 12.5v1.4M2.1 8h1.4M12.5 8h1.4M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1" stroke-linecap="round"/></svg>`;
 const CLOSE_ICON = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
 const CLOCK_GREEN_ICON = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="var(--success)" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const PAUSED_ICON = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="var(--text-muted)" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M6.4 5.7v4.6M9.6 5.7v4.6" stroke-linecap="round"/></svg>`;
 const PLUGINS_ICON = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M6.5 2.5h3v3h3v3h-3v5h-3v-5h-3v-3h3z"/></svg>`;
 const BACK_ICON = `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>`;
+const LIST_ICON = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>`;
 
 const formatHumanSchedule = (routine: BotRoutineRecord): string => {
   if (routine.paused) return 'Paused';
@@ -151,17 +152,21 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
   let snap: BotStatusSnapshot | undefined;
   let selectedBotId: string | undefined;
   let searchQuery = '';
-  let rightOpen = true;
+  let rightOpen = typeof window === 'undefined' ? true : window.innerWidth > 960;
+  let leftDrawerOpen = false;
   let revealedWebhookToken: string | undefined;
-  let pendingOptimisticPrompt: { botId: string; text: string; prevRunCount: number } | undefined;
+  let pendingOptimisticPrompt: { botId: string; text: string; runId?: string } | undefined;
   let lastRenderSig = '';
   let pollHandle: number | undefined;
   let modalMode: 'none' | 'create-bot' | 'add-routine' | 'bot-settings' = 'none';
+  let confirmDeleteBot = false;
+  let confirmDeleteRoutineId: string | undefined;
   const markedReadIds = new Set<string>();
 
   container.innerHTML = `
     <div class="mbot-root" id="mbot-root">
       <div class="mbot-shell" id="mbot-shell">
+        <div class="mbot-drawer-backdrop" id="mbot-drawer-backdrop"></div>
         <aside class="mbot-left" aria-label="MomongaBot list">
           <div class="mbot-left-header">
             <span class="mbot-left-title">MomongaBot</span>
@@ -182,6 +187,7 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
   `;
 
   const shellEl = container.querySelector('#mbot-shell') as HTMLElement;
+  const drawerBackdropEl = container.querySelector('#mbot-drawer-backdrop') as HTMLElement;
   const listEl = container.querySelector('#mbot-list') as HTMLElement;
   const footerEl = container.querySelector('#mbot-left-footer') as HTMLElement;
   const centerEl = container.querySelector('#mbot-center') as HTMLElement;
@@ -221,12 +227,22 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
 
   const markBotReadQuietly = (botId: string): void => {
     if (!snap) return;
-    for (const item of snap.inbox) {
-      if (item.botId !== botId || item.read || item.kind === 'approval') continue;
-      if (markedReadIds.has(item.id)) continue;
+    const toMark = snap.inbox.filter((item) => item.botId === botId && !item.read && item.kind !== 'approval' && !markedReadIds.has(item.id));
+    if (toMark.length === 0) return;
+    const ids = new Set(toMark.map((item) => item.id));
+    for (const item of toMark) {
       markedReadIds.add(item.id);
-      void api.markBotInboxRead(item.id).catch(() => undefined);
+      void api.markBotInboxRead(item.id).catch(() => {
+        markedReadIds.delete(item.id);
+      });
     }
+    const nextInbox = snap.inbox.map((item) => (ids.has(item.id) ? { ...item, read: true } : item));
+    snap = {
+      ...snap,
+      inbox: nextInbox,
+      unreadInbox: nextInbox.filter((item) => !item.read).length,
+    };
+    options.onStatusUpdated(snap);
   };
 
   const renderLeftPane = (activeBot: BotRecord | undefined): void => {
@@ -306,7 +322,26 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
 
     const botRuns = snap.runs.filter((r) => r.botId === activeBot.id);
     const pendingApprovals = snap.inbox.filter((item) => item.botId === activeBot.id && item.kind === 'approval' && item.resolution === undefined);
+    const botSystemItems = snap.inbox.filter(
+      (item) => item.botId === activeBot.id && (item.kind === 'alert' || item.kind === 'error' || item.kind === 'handoff'),
+    );
+    const systemAlerts = snap.inbox.filter((item) => item.botId === 'system' && !item.read);
     const stateText = botStateLabel(activeBot, snap.pausedAll);
+
+    const systemBannerHtml = systemAlerts
+      .slice(0, 3)
+      .map(
+        (alert) => `
+          <div class="mbot-system-banner">
+            <div class="mbot-system-banner-body">
+              <strong>${escapeHtml(alert.title)}</strong>
+              <span>${escapeHtml(alert.detail)}</span>
+            </div>
+            <button type="button" class="btn btn-sm" data-dismiss-system-id="${escapeHtml(alert.id)}">Dismiss</button>
+          </div>
+        `,
+      )
+      .join('');
 
     const tokenBanner = revealedWebhookToken
       ? `
@@ -327,18 +362,21 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
       bot: activeBot,
       runs: botRuns,
       pendingApprovals,
+      systemItems: botSystemItems,
       ...(pendingOptimisticPrompt === undefined ? {} : { pendingOptimisticPrompt }),
     });
 
     centerEl.innerHTML = `
       <header class="mbot-center-header">
         <div class="mbot-center-identity">
+          <button type="button" class="mbot-icon-btn mbot-mobile-list-btn" id="mbot-toggle-left-btn" title="Show MomongaBot list" aria-label="Show MomongaBot list">${LIST_ICON}</button>
           ${renderBotAvatar(activeBot.name, 28)}
           <span class="mbot-center-name">${escapeHtml(activeBot.name)}</span>
           ${stateText !== 'Ready' ? `<span class="mbot-state-pill ${stateText.toLowerCase()}">${escapeHtml(stateText)}</span>` : ''}
         </div>
         <button type="button" class="mbot-icon-btn${rightOpen ? ' active' : ''}" id="mbot-toggle-right-btn" title="Toggle workspace &amp; routines" aria-label="Toggle workspace panel">${MONITOR_ICON}</button>
       </header>
+      ${systemBannerHtml}
       ${tokenBanner}
       <div class="mbot-thread" id="mbot-thread">
         ${threadHtml}
@@ -363,6 +401,7 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
 
   const renderRightPane = (activeBot: BotRecord | undefined): void => {
     shellEl.classList.toggle('right-closed', !rightOpen || !activeBot);
+    shellEl.classList.toggle('left-open', leftDrawerOpen);
     if (!snap || !activeBot || !rightOpen) {
       rightEl.innerHTML = '';
       return;
@@ -374,8 +413,8 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
     const stateText = botStateLabel(activeBot, snap.pausedAll);
     const previewLine =
       lastRun?.status === 'running'
-        ? 'Executing task in isolated worktree…'
-        : lastRun?.summary ?? (activeBot.instructions || 'Waiting for next task or schedule');
+        ? 'Executing task…'
+        : lastRun?.summary ?? lastRun?.error ?? (activeBot.instructions || 'Waiting for next task or schedule');
 
     const routinesHtml =
       routines.length === 0
@@ -383,6 +422,7 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
         : routines
             .map((routine) => {
               const active = routine.enabled && !routine.paused && !snap!.pausedAll;
+              const isConfirming = confirmDeleteRoutineId === routine.id;
               return `
                 <div class="mbot-routine-row">
                   <button type="button" class="mbot-routine-icon-btn" data-toggle-routine="${escapeHtml(routine.id)}" data-paused="${routine.paused ? '1' : '0'}" title="${routine.paused ? 'Resume routine' : 'Pause routine'}" aria-label="${routine.paused ? 'Resume routine' : 'Pause routine'}">
@@ -392,7 +432,7 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
                     <div class="mbot-routine-name">${escapeHtml(routine.name)}</div>
                     <div class="mbot-routine-sched">${escapeHtml(formatHumanSchedule(routine))}</div>
                   </div>
-                  <button type="button" class="mbot-routine-del" data-delete-routine="${escapeHtml(routine.id)}" title="Delete routine" aria-label="Delete routine">${CLOSE_ICON}</button>
+                  <button type="button" class="mbot-routine-del${isConfirming ? ' confirming' : ''}" data-delete-routine="${escapeHtml(routine.id)}" title="${isConfirming ? 'Click again to delete' : 'Delete routine'}" aria-label="${isConfirming ? 'Confirm delete routine' : 'Delete routine'}">${isConfirming ? 'Del?' : CLOSE_ICON}</button>
                 </div>
               `;
             })
@@ -400,9 +440,9 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
 
     rightEl.innerHTML = `
       <div class="mbot-right-header">
-        <button type="button" class="mbot-icon-btn" id="mbot-right-collapse" title="Collapse panel" aria-label="Collapse panel">${CHEVRON_LEFT_ICON}</button>
+        <span class="mbot-right-title">Workspace</span>
         <div class="mbot-right-actions">
-          <button type="button" class="mbot-icon-btn" id="mbot-right-proof" title="Open Changes &amp; Proof" aria-label="Open Changes and Proof">${OPEN_OUT_ICON}</button>
+          <button type="button" class="mbot-icon-btn" id="mbot-right-proof" data-proof-path="${escapeHtml(activeBot.worktreePath ?? '')}" title="Open Changes &amp; Proof" aria-label="Open Changes and Proof">${OPEN_OUT_ICON}</button>
           <button type="button" class="mbot-icon-btn" id="mbot-bot-settings-btn" title="Bot settings" aria-label="Bot settings">${GEAR_ICON}</button>
           <button type="button" class="mbot-icon-btn" id="mbot-right-close" title="Close panel" aria-label="Close panel">${CLOSE_ICON}</button>
         </div>
@@ -489,6 +529,12 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
           </div>
         </div>
       `;
+      const permSel = modalRootEl.querySelector<HTMLSelectElement>('select[name="permissionMode"]');
+      const wtSel = modalRootEl.querySelector<HTMLSelectElement>('select[name="worktreeMode"]');
+      permSel?.addEventListener('change', () => {
+        if (!wtSel) return;
+        wtSel.value = permSel.value === 'plan' ? 'shared' : 'isolated';
+      });
       modalRootEl.querySelector<HTMLInputElement>('input[name="name"]')?.focus();
       return;
     }
@@ -517,11 +563,12 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
                     <option value="manual">manual</option>
                   </select>
                 </label>
-                <label>Schedule / value
+                <label id="mbot-trigger-value-wrap">
+                  <span id="mbot-trigger-value-label">Cron expression</span>
                   <input name="triggerValue" class="input-field mono" value="0 9 * * *" placeholder="0 9 * * *" />
                 </label>
               </div>
-              <label>Missed schedule
+              <label id="mbot-missed-policy-wrap">Missed schedule
                 <select name="missedPolicy" class="select-field">
                   <option value="skip" selected>skip (advance to next slot)</option>
                   <option value="coalesce">coalesce (run latest once)</option>
@@ -538,6 +585,44 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
           </div>
         </div>
       `;
+      const kindSel = modalRootEl.querySelector<HTMLSelectElement>('select[name="triggerKind"]');
+      const valueWrap = modalRootEl.querySelector<HTMLElement>('#mbot-trigger-value-wrap');
+      const valueLabel = modalRootEl.querySelector<HTMLElement>('#mbot-trigger-value-label');
+      const valueInput = modalRootEl.querySelector<HTMLInputElement>('input[name="triggerValue"]');
+      const missedWrap = modalRootEl.querySelector<HTMLElement>('#mbot-missed-policy-wrap');
+      const syncTriggerFields = (): void => {
+        if (!kindSel || !valueWrap || !valueLabel || !valueInput || !missedWrap) return;
+        const kind = kindSel.value;
+        const isSchedule = kind === 'cron' || kind === 'every' || kind === 'at';
+        missedWrap.style.display = isSchedule ? '' : 'none';
+        valueWrap.style.display = kind === 'manual' ? 'none' : '';
+        if (kind === 'cron') {
+          valueLabel.textContent = 'Cron expression';
+          valueInput.placeholder = '0 9 * * *';
+          valueInput.value = '0 9 * * *';
+        } else if (kind === 'every') {
+          valueLabel.textContent = 'Interval (seconds, >=10)';
+          valueInput.placeholder = '300';
+          valueInput.value = '300';
+        } else if (kind === 'at') {
+          valueLabel.textContent = 'ISO-8601 timestamp';
+          valueInput.placeholder = '2027-01-02T09:00:00Z';
+          valueInput.value = '';
+        } else if (kind === 'file_watch') {
+          valueLabel.textContent = 'Relative paths (comma-separated)';
+          valueInput.placeholder = 'src, package.json';
+          valueInput.value = 'src';
+        } else if (kind === 'git_watch') {
+          valueLabel.textContent = 'Git ref';
+          valueInput.placeholder = 'HEAD';
+          valueInput.value = 'HEAD';
+        } else if (kind === 'webhook') {
+          valueLabel.textContent = 'Webhook slug';
+          valueInput.placeholder = 'ci-hook';
+          valueInput.value = 'ci-hook';
+        }
+      };
+      kindSel?.addEventListener('change', syncTriggerFields);
       modalRootEl.querySelector<HTMLInputElement>('input[name="name"]')?.focus();
       return;
     }
@@ -570,13 +655,13 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
                   </select>
                 </label>
               </div>
-              <label>Daily budget (USD)
-                <input name="maxCostPerDayUsd" class="input-field" type="number" step="0.01" min="0" value="${activeBot.maxCostPerDayUsd === undefined ? '' : escapeHtml(String(activeBot.maxCostPerDayUsd))}" placeholder="optional" />
+              <label>Daily budget (USD, leave blank to clear)
+                <input name="maxCostPerDayUsd" class="input-field" type="number" step="0.01" min="0.01" value="${activeBot.maxCostPerDayUsd === undefined ? '' : escapeHtml(String(activeBot.maxCostPerDayUsd))}" placeholder="optional" />
               </label>
               <div class="action-row" style="justify-content:space-between;margin-top:8px;">
                 <div class="action-row">
                   <button type="button" class="btn btn-sm" id="mbot-settings-toggle-pause">${activeBot.paused ? 'Resume Bot' : 'Pause Bot'}</button>
-                  <button type="button" class="btn btn-danger btn-sm" id="mbot-settings-delete">Delete Bot</button>
+                  <button type="button" class="btn btn-danger btn-sm" id="mbot-settings-delete">${confirmDeleteBot ? 'Confirm Delete' : 'Delete Bot'}</button>
                 </div>
                 <div class="action-row">
                   <button type="button" class="btn" id="mbot-modal-cancel">Cancel</button>
@@ -598,20 +683,23 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
       selectedBotId,
       searchQuery,
       rightOpen,
+      leftDrawerOpen,
       revealedWebhookToken,
       pendingOptimisticPrompt,
+      confirmDeleteRoutineId,
     });
     if (!force && sig === lastRenderSig) return;
     lastRenderSig = sig;
+    if (activeBot) markBotReadQuietly(activeBot.id);
     renderLeftPane(activeBot);
     renderCenterPane(activeBot);
     renderRightPane(activeBot);
-    if (activeBot) markBotReadQuietly(activeBot.id);
     syncPolling();
   };
 
   const closeModal = (): void => {
     modalMode = 'none';
+    confirmDeleteBot = false;
     renderModal();
   };
 
@@ -622,9 +710,10 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
       if (destroyed) return;
       snap = next;
       options.onStatusUpdated(next);
-      if (pendingOptimisticPrompt) {
-        const botRuns = next.runs.filter((r) => r.botId === pendingOptimisticPrompt!.botId);
-        if (botRuns.length > pendingOptimisticPrompt.prevRunCount) pendingOptimisticPrompt = undefined;
+      if (pendingOptimisticPrompt?.runId !== undefined) {
+        if (next.runs.some((r) => r.id === pendingOptimisticPrompt!.runId)) {
+          pendingOptimisticPrompt = undefined;
+        }
       }
       renderAll();
     } catch (err) {
@@ -645,10 +734,18 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
     renderModal();
   });
 
+  drawerBackdropEl.addEventListener('click', () => {
+    leftDrawerOpen = false;
+    if (typeof window !== 'undefined' && window.innerWidth <= 960) rightOpen = false;
+    renderAll(true);
+  });
+
   listEl.addEventListener('click', (ev) => {
     const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-select-bot]');
     if (!btn) return;
     selectedBotId = btn.dataset['selectBot']!;
+    leftDrawerOpen = false;
+    confirmDeleteRoutineId = undefined;
     renderAll(true);
   });
 
@@ -676,14 +773,25 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
     if (target.id === 'mbot-empty-create-btn') {
       modalMode = 'create-bot';
       renderModal();
+    } else if (target.id === 'mbot-toggle-left-btn') {
+      leftDrawerOpen = !leftDrawerOpen;
+      if (leftDrawerOpen && typeof window !== 'undefined' && window.innerWidth <= 960) rightOpen = false;
+      renderAll(true);
     } else if (target.id === 'mbot-toggle-right-btn') {
       rightOpen = !rightOpen;
+      if (rightOpen) leftDrawerOpen = false;
       renderAll(true);
     } else if (target.id === 'mbot-composer-add-routine') {
       modalMode = 'add-routine';
       renderModal();
     } else if (target.dataset['openProof']) {
-      options.onOpenProof();
+      options.onOpenProof(target.dataset['openProof']);
+    } else if (target.dataset['dismissSystemId']) {
+      const id = target.dataset['dismissSystemId']!;
+      void api
+        .markBotInboxRead(id)
+        .then(() => refreshStatus())
+        .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
     } else if (target.dataset['resolveId']) {
       const id = target.dataset['resolveId']!;
       const decision = target.dataset['decision'] as 'allow_once' | 'always_allow' | 'deny';
@@ -713,12 +821,21 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
     const prompt = input?.value.trim() ?? '';
     if (prompt === '') return;
     if (input) input.value = '';
-    const prevRunCount = snap ? snap.runs.filter((r) => r.botId === activeBot.id).length : 0;
-    pendingOptimisticPrompt = { botId: activeBot.id, text: prompt, prevRunCount };
+    pendingOptimisticPrompt = { botId: activeBot.id, text: prompt };
     renderAll(true);
     void api
       .triggerBot(activeBot.id, { prompt })
-      .then(() => refreshStatus())
+      .then((res) => {
+        if (!res.accepted) {
+          pendingOptimisticPrompt = undefined;
+          options.toast(res.message);
+          return refreshStatus();
+        }
+        if (pendingOptimisticPrompt && res.run?.id) {
+          pendingOptimisticPrompt = { ...pendingOptimisticPrompt, runId: res.run.id };
+        }
+        return refreshStatus();
+      })
       .catch((err) => {
         pendingOptimisticPrompt = undefined;
         options.toast(err instanceof Error ? err.message : String(err));
@@ -729,12 +846,14 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
   rightEl.addEventListener('click', (ev) => {
     const target = (ev.target as HTMLElement).closest<HTMLButtonElement>('button');
     if (!target) return;
-    if (target.id === 'mbot-right-collapse' || target.id === 'mbot-right-close') {
+    if (target.id === 'mbot-right-close') {
       rightOpen = false;
       renderAll(true);
     } else if (target.id === 'mbot-right-proof') {
-      options.onOpenProof();
+      const worktreePath = target.dataset['proofPath']?.trim();
+      options.onOpenProof(worktreePath || undefined);
     } else if (target.id === 'mbot-bot-settings-btn') {
+      confirmDeleteBot = false;
       modalMode = 'bot-settings';
       renderModal();
     } else if (target.id === 'mbot-add-routine-btn') {
@@ -743,12 +862,19 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
     } else if (target.dataset['toggleRoutine']) {
       const id = target.dataset['toggleRoutine']!;
       const paused = target.dataset['paused'] === '1';
+      confirmDeleteRoutineId = undefined;
       void api
         .updateBotRoutine(id, { paused: !paused })
         .then(() => refreshStatus())
         .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
     } else if (target.dataset['deleteRoutine']) {
       const id = target.dataset['deleteRoutine']!;
+      if (confirmDeleteRoutineId !== id) {
+        confirmDeleteRoutineId = id;
+        renderAll(true);
+        return;
+      }
+      confirmDeleteRoutineId = undefined;
       void api
         .deleteBotRoutine(id)
         .then(() => refreshStatus())
@@ -773,6 +899,11 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
         })
         .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
     } else if (raw.id === 'mbot-settings-delete') {
+      if (!confirmDeleteBot) {
+        confirmDeleteBot = true;
+        renderModal();
+        return;
+      }
       void api
         .deleteBot(activeBot.id)
         .then(() => {
@@ -802,20 +933,10 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
       if (budgetRaw !== '') payload['maxCostPerDayUsd'] = Number(budgetRaw);
       void api
         .createBot(payload)
-        .then(async (created) => {
+        .then((created) => {
           selectedBotId = created.id;
           closeModal();
           options.toast(`${created.name} created.`);
-          if (instructions !== '') {
-            pendingOptimisticPrompt = { botId: created.id, text: instructions, prevRunCount: 0 };
-            renderAll(true);
-            try {
-              await api.triggerBot(created.id, { prompt: instructions });
-            } catch (err) {
-              pendingOptimisticPrompt = undefined;
-              options.toast(err instanceof Error ? err.message : String(err));
-            }
-          }
           return refreshStatus();
         })
         .catch((err) => options.toast(err instanceof Error ? err.message : String(err)));
@@ -829,9 +950,9 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
       if (kind === 'cron') trigger = { kind: 'schedule', schedule: { mode: 'cron', expression: val || '0 9 * * *' }, missedPolicy };
       else if (kind === 'every') trigger = { kind: 'schedule', schedule: { mode: 'every', intervalSeconds: Number(val || '300') }, missedPolicy };
       else if (kind === 'at') trigger = { kind: 'schedule', schedule: { mode: 'at', isoTime: val }, missedPolicy };
-      else if (kind === 'file_watch') trigger = { kind: 'file_watch', paths: val ? val.split(',').map((s) => s.trim()).filter(Boolean) : ['.'] };
+      else if (kind === 'file_watch') trigger = { kind: 'file_watch', paths: val ? val.split(',').map((s) => s.trim()).filter(Boolean) : ['src'] };
       else if (kind === 'git_watch') trigger = { kind: 'git_watch', ...(val ? { refs: [val] } : {}) };
-      else if (kind === 'webhook') trigger = { kind: 'webhook', pathSlug: val || 'hook', enabled: true };
+      else if (kind === 'webhook') trigger = { kind: 'webhook', pathSlug: val || 'ci-hook', enabled: true };
       void api
         .createBotRoutine({
           botId: activeBot.id,
@@ -854,7 +975,7 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
         instructions: String(fd.get('instructions') ?? '').trim(),
         permissionMode: String(fd.get('permissionMode') ?? 'auto'),
         worktreeMode: String(fd.get('worktreeMode') ?? 'isolated'),
-        ...(budgetRaw === '' ? {} : { maxCostPerDayUsd: Number(budgetRaw) }),
+        maxCostPerDayUsd: budgetRaw === '' ? null : Number(budgetRaw),
       };
       void api
         .updateBot(activeBot.id, patch)
@@ -877,6 +998,9 @@ export const mountBotsView = (container: HTMLElement, options: MountBotsOptions)
     destroy() {
       destroyed = true;
       stopPolling();
+    },
+    onBotStatus() {
+      if (!destroyed) void refreshStatus();
     },
   };
 };

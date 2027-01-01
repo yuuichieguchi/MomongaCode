@@ -1,8 +1,10 @@
+import path from 'node:path';
 import type { MomongaPaths } from '@momonga/foundation';
 import {
   BOT_DEFAULT_MISSED_POLICY,
   BOT_DEFAULT_OVERLAP_POLICY,
   BOT_DEFAULT_PERMISSION_MODE,
+  BOT_MIN_EVERY_SECONDS,
   BOT_MISSED_POLICIES,
   BOT_OVERLAP_POLICIES,
   BOT_PERMISSION_MODES,
@@ -125,37 +127,45 @@ export const botCreateCommand = (
     maxCostPerDayUsd?: number;
     json: boolean;
   },
-): Promise<number> =>
-  withRuntime(ports, paths, async (client) => {
-    if (options.role !== undefined && !isBotRole(options.role)) {
-      throw new UsageError(`--role must be one of ${BOT_ROLES.join(', ')}`);
-    }
-    if (options.permissionMode !== undefined && !isBotPermissionMode(options.permissionMode)) {
-      throw new UsageError(`--permission-mode must be one of ${BOT_PERMISSION_MODES.join(', ')}`);
-    }
-    if (options.worktreeMode !== undefined && !isBotWorktreeMode(options.worktreeMode)) {
-      throw new UsageError(`--worktree-mode must be one of ${BOT_WORKTREE_MODES.join(', ')}`);
-    }
-    if (options.overlapPolicy !== undefined && !isBotOverlapPolicy(options.overlapPolicy)) {
-      throw new UsageError(`--overlap must be one of ${BOT_OVERLAP_POLICIES.join(', ')}`);
-    }
-    const request: BotCreateRequest = {
-      name: options.name,
-      role: (options.role ?? 'specialist') as BotRole,
-      ...(options.description === undefined ? {} : { description: options.description }),
-      ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
-      cwd: options.cwd ?? ports.cwd,
-      ...(options.model === undefined ? {} : { model: options.model }),
-      permissionMode: (options.permissionMode ?? BOT_DEFAULT_PERMISSION_MODE) as BotPermissionMode,
-      ...(options.worktreeMode === undefined ? {} : { worktreeMode: options.worktreeMode as BotWorktreeMode }),
-      overlapPolicy: (options.overlapPolicy ?? BOT_DEFAULT_OVERLAP_POLICY) as BotOverlapPolicy,
-      ...(options.maxCostPerRunUsd === undefined ? {} : { maxCostPerRunUsd: options.maxCostPerRunUsd }),
-      ...(options.maxCostPerDayUsd === undefined ? {} : { maxCostPerDayUsd: options.maxCostPerDayUsd }),
-    };
+): Promise<number> => {
+  if (options.role !== undefined && !isBotRole(options.role)) {
+    throw new UsageError(`--role must be one of ${BOT_ROLES.join(', ')}`);
+  }
+  if (options.permissionMode !== undefined && !isBotPermissionMode(options.permissionMode)) {
+    throw new UsageError(`--permission-mode must be one of ${BOT_PERMISSION_MODES.join(', ')}`);
+  }
+  if (options.worktreeMode !== undefined && !isBotWorktreeMode(options.worktreeMode)) {
+    throw new UsageError(`--worktree-mode must be one of ${BOT_WORKTREE_MODES.join(', ')}`);
+  }
+  if (options.overlapPolicy !== undefined && !isBotOverlapPolicy(options.overlapPolicy)) {
+    throw new UsageError(`--overlap must be one of ${BOT_OVERLAP_POLICIES.join(', ')}`);
+  }
+  if (options.maxCostPerRunUsd !== undefined && (!Number.isFinite(options.maxCostPerRunUsd) || options.maxCostPerRunUsd <= 0)) {
+    throw new UsageError('--max-cost-run must be a positive finite number');
+  }
+  if (options.maxCostPerDayUsd !== undefined && (!Number.isFinite(options.maxCostPerDayUsd) || options.maxCostPerDayUsd <= 0)) {
+    throw new UsageError('--max-cost-day must be a positive finite number');
+  }
+  const resolvedCwd = options.cwd === undefined ? ports.cwd : path.resolve(ports.cwd, options.cwd);
+  const request: BotCreateRequest = {
+    name: options.name,
+    role: (options.role ?? 'specialist') as BotRole,
+    ...(options.description === undefined ? {} : { description: options.description }),
+    ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
+    cwd: resolvedCwd,
+    ...(options.model === undefined ? {} : { model: options.model }),
+    permissionMode: (options.permissionMode ?? BOT_DEFAULT_PERMISSION_MODE) as BotPermissionMode,
+    ...(options.worktreeMode === undefined ? {} : { worktreeMode: options.worktreeMode as BotWorktreeMode }),
+    overlapPolicy: (options.overlapPolicy ?? BOT_DEFAULT_OVERLAP_POLICY) as BotOverlapPolicy,
+    ...(options.maxCostPerRunUsd === undefined ? {} : { maxCostPerRunUsd: options.maxCostPerRunUsd }),
+    ...(options.maxCostPerDayUsd === undefined ? {} : { maxCostPerDayUsd: options.maxCostPerDayUsd }),
+  };
+  return withRuntime(ports, paths, async (client) => {
     const bot = await client.createBot(request, ports.interrupt);
     ports.stdout.write(`${options.json ? JSON.stringify(bot) : `Created bot: ${formatBotRecord(bot)}`}\n`);
     return 0;
   });
+};
 
 export const botRemoveCommand = (ports: CliPorts, paths: MomongaPaths, bot: string, json: boolean): Promise<number> =>
   withRuntime(ports, paths, async (client) => {
@@ -170,17 +180,21 @@ export const botPauseCommand = (
   target: string | undefined,
   all: boolean,
   json: boolean,
-): Promise<number> =>
-  withRuntime(ports, paths, async (client) => {
-    if (all || target === undefined) {
+): Promise<number> => {
+  if (!all && (target === undefined || target.trim() === '')) {
+    throw new UsageError('Specify a bot name/id or pass --all.');
+  }
+  return withRuntime(ports, paths, async (client) => {
+    if (all) {
       const snap = await client.pauseAllBots(undefined, ports.interrupt);
       ports.stdout.write(`${json ? JSON.stringify(snap) : 'Paused all bots.'}\n`);
       return 0;
     }
-    const updated = await client.updateBot(target, { paused: true, pausedReason: 'paused manually' }, ports.interrupt);
+    const updated = await client.updateBot(target!, { paused: true, pausedReason: 'paused manually' }, ports.interrupt);
     ports.stdout.write(`${json ? JSON.stringify(updated) : `Paused bot: ${updated.name}`}\n`);
     return 0;
   });
+};
 
 export const botResumeCommand = (
   ports: CliPorts,
@@ -188,17 +202,21 @@ export const botResumeCommand = (
   target: string | undefined,
   all: boolean,
   json: boolean,
-): Promise<number> =>
-  withRuntime(ports, paths, async (client) => {
-    if (all || target === undefined) {
+): Promise<number> => {
+  if (!all && (target === undefined || target.trim() === '')) {
+    throw new UsageError('Specify a bot name/id or pass --all.');
+  }
+  return withRuntime(ports, paths, async (client) => {
+    if (all) {
       const snap = await client.resumeAllBots(ports.interrupt);
       ports.stdout.write(`${json ? JSON.stringify(snap) : 'Resumed all bots.'}\n`);
       return 0;
     }
-    const updated = await client.updateBot(target, { paused: false, pausedReason: null }, ports.interrupt);
+    const updated = await client.updateBot(target!, { paused: false, pausedReason: null }, ports.interrupt);
     ports.stdout.write(`${json ? JSON.stringify(updated) : `Resumed bot: ${updated.name}`}\n`);
     return 0;
   });
+};
 
 export const botRunCommand = (
   ports: CliPorts,
@@ -229,39 +247,54 @@ export const botRoutineAddCommand = (
     dryRun: boolean;
     json: boolean;
   },
-): Promise<number> =>
-  withRuntime(ports, paths, async (client) => {
-    if (options.missed !== undefined && !isBotMissedPolicy(options.missed)) {
-      throw new UsageError(`--missed must be one of ${BOT_MISSED_POLICIES.join(', ')}`);
-    }
-    const missedPolicy = (options.missed ?? BOT_DEFAULT_MISSED_POLICY) as BotMissedPolicy;
-    let trigger: BotTrigger;
-    if (options.cron !== undefined) {
-      trigger = { kind: 'schedule', schedule: { mode: 'cron', expression: options.cron }, missedPolicy };
-    } else if (options.every !== undefined) {
-      trigger = { kind: 'schedule', schedule: { mode: 'every', intervalSeconds: options.every }, missedPolicy };
-    } else if (options.at !== undefined) {
-      trigger = { kind: 'schedule', schedule: { mode: 'at', isoTime: options.at }, missedPolicy };
-    } else if (options.watch !== undefined && options.watch.length > 0) {
-      trigger = { kind: 'file_watch', paths: options.watch };
-    } else if (options.gitWatch === true) {
-      trigger = { kind: 'git_watch' };
-    } else if (options.webhook !== undefined) {
-      trigger = { kind: 'webhook', pathSlug: options.webhook, enabled: true };
-    } else {
-      trigger = { kind: 'manual' };
-    }
-    const request: BotRoutineCreateRequest = {
-      botId: options.bot,
-      name: options.name,
-      prompt: options.prompt,
-      trigger,
-      dryRun: options.dryRun,
-    };
+): Promise<number> => {
+  if (options.missed !== undefined && !isBotMissedPolicy(options.missed)) {
+    throw new UsageError(`--missed must be one of ${BOT_MISSED_POLICIES.join(', ')}`);
+  }
+  const chosenTriggers = [
+    options.cron !== undefined ? '--cron' : undefined,
+    options.every !== undefined ? '--every' : undefined,
+    options.at !== undefined ? '--at' : undefined,
+    options.watch !== undefined && options.watch.length > 0 ? '--watch' : undefined,
+    options.gitWatch === true ? '--git-watch' : undefined,
+    options.webhook !== undefined ? '--webhook' : undefined,
+  ].filter((entry): entry is string => entry !== undefined);
+  if (chosenTriggers.length > 1) {
+    throw new UsageError(`Specify only one trigger option (got ${chosenTriggers.join(', ')}).`);
+  }
+  if (options.every !== undefined && (!Number.isInteger(options.every) || options.every < BOT_MIN_EVERY_SECONDS)) {
+    throw new UsageError(`--every must be an integer >= ${BOT_MIN_EVERY_SECONDS}`);
+  }
+  const missedPolicy = (options.missed ?? BOT_DEFAULT_MISSED_POLICY) as BotMissedPolicy;
+  let trigger: BotTrigger;
+  if (options.cron !== undefined) {
+    trigger = { kind: 'schedule', schedule: { mode: 'cron', expression: options.cron }, missedPolicy };
+  } else if (options.every !== undefined) {
+    trigger = { kind: 'schedule', schedule: { mode: 'every', intervalSeconds: options.every }, missedPolicy };
+  } else if (options.at !== undefined) {
+    trigger = { kind: 'schedule', schedule: { mode: 'at', isoTime: options.at }, missedPolicy };
+  } else if (options.watch !== undefined && options.watch.length > 0) {
+    trigger = { kind: 'file_watch', paths: options.watch };
+  } else if (options.gitWatch === true) {
+    trigger = { kind: 'git_watch' };
+  } else if (options.webhook !== undefined) {
+    trigger = { kind: 'webhook', pathSlug: options.webhook, enabled: true };
+  } else {
+    trigger = { kind: 'manual' };
+  }
+  const request: BotRoutineCreateRequest = {
+    botId: options.bot,
+    name: options.name,
+    prompt: options.prompt,
+    trigger,
+    dryRun: options.dryRun,
+  };
+  return withRuntime(ports, paths, async (client) => {
     const res = await client.createBotRoutine(request, ports.interrupt);
     ports.stdout.write(`${options.json ? JSON.stringify(res) : formatBotRoutineMutation(res)}\n`);
     return 0;
   });
+};
 
 export const botRoutineRemoveCommand = (
   ports: CliPorts,
@@ -272,6 +305,25 @@ export const botRoutineRemoveCommand = (
   withRuntime(ports, paths, async (client) => {
     await client.deleteBotRoutine(routineId, ports.interrupt);
     ports.stdout.write(`${json ? JSON.stringify({ ok: true, routineId }) : `Removed routine: ${routineId}`}\n`);
+    return 0;
+  });
+
+export const botRoutinePauseCommand = (
+  ports: CliPorts,
+  paths: MomongaPaths,
+  routineId: string,
+  paused: boolean,
+  json: boolean,
+): Promise<number> =>
+  withRuntime(ports, paths, async (client) => {
+    const res = await client.updateBotRoutine(
+      routineId,
+      paused ? { paused: true, pausedReason: 'paused manually' } : { paused: false, pausedReason: null },
+      ports.interrupt,
+    );
+    ports.stdout.write(
+      `${json ? JSON.stringify(res) : `${paused ? 'Paused' : 'Resumed'} routine: ${res.routine.name} (${res.routine.id})`}\n`,
+    );
     return 0;
   });
 

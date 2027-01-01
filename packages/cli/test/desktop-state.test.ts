@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import type { MomongaPaths } from '@momonga/foundation';
+import { createTempDir, removeTempDir } from '@momonga/testkit';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CliPorts } from '../src/ports.ts';
 import { desktopStateFileOf, loadDesktopState, recordRecentFolder } from '../src/webui/desktop-state.ts';
@@ -37,7 +37,7 @@ const makePorts = (): CliPorts =>
 const makePaths = (): MomongaPaths => ({ state: stateDir }) as unknown as MomongaPaths;
 
 beforeEach(() => {
-  tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'momonga-ds-'));
+  tempRoot = createTempDir({ prefix: 'momonga-ds-' });
   stateDir = path.join(tempRoot, 'state');
   realDir = path.join(tempRoot, 'real-project');
   otherDir = path.join(tempRoot, 'other-project');
@@ -50,9 +50,9 @@ beforeEach(() => {
   otherDirCanonical = fs.realpathSync(otherDir);
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (tempRoot !== '') {
-    fs.rmSync(tempRoot, { recursive: true, force: true });
+    await removeTempDir(tempRoot);
     tempRoot = '';
   }
 });

@@ -18,7 +18,7 @@ export const NETWORK_ENV_NAMES = [
   'SSL_CERT_FILE',
   'NODE_EXTRA_CA_CERTS',
 ] as const;
-export const INSTALLER_ENV_NAMES = ['MOMONGA_REPO', 'MOMONGA_VERSION', 'MOMONGA_RELEASE_BASE_URL', 'MOMONGA_RELEASE_PUBLIC_KEY', 'MOMONGA_INSTALL_PREFIX', 'MOMONGA_MODIFY_PATH'] as const;
+export const INSTALLER_ENV_NAMES = ['MOMONGA_REPO', 'MOMONGA_VERSION', 'MOMONGA_RELEASE_BASE_URL', 'MOMONGA_RELEASE_PUBLIC_KEY', 'MOMONGA_INSTALL_PREFIX', 'MOMONGA_MODIFY_PATH', 'MOMONGA_INSTALL_DESKTOP'] as const;
 
 export const ENVIRONMENT_VARIABLE_KINDS = ['read', 'given', 'installer'] as const;
 
@@ -53,6 +53,7 @@ const INSTALLER_MEANINGS: Readonly<Record<(typeof INSTALLER_ENV_NAMES)[number], 
   MOMONGA_RELEASE_PUBLIC_KEY: 'the release signing key (an ssh-ed25519 line), used instead of the key in the installer',
   MOMONGA_INSTALL_PREFIX: 'where momonga is installed (default ~/.local on macOS and Linux, %LOCALAPPDATA%\\Programs\\momonga on Windows)',
   MOMONGA_MODIFY_PATH: '0 leaves PATH as it is',
+  MOMONGA_INSTALL_DESKTOP: '1 also downloads and installs the native Desktop App package alongside the CLI',
 };
 
 export const ENVIRONMENT_VARIABLES: readonly EnvironmentVariable[] = [

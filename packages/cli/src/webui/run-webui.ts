@@ -88,6 +88,7 @@ export const runWebUi = async (
   };
 
   let current = await createHubForFolder(activeCwd, options.reopen);
+  let switchChain: Promise<unknown> = Promise.resolve();
   const shutdownController = new AbortController();
   const stopSignal = AbortSignal.any([ports.interrupt, shutdownController.signal]);
 
@@ -103,18 +104,27 @@ export const runWebUi = async (
       cwd: () => activeCwd,
       recentFolders: () => (desktopState.recentFolders.length > 0 ? desktopState.recentFolders : [activeCwd]),
       switchFolder: async (folder: string) => {
-        const resolved = await canonicalizeFolder(
-          path.isAbsolute(folder) ? folder : path.resolve(activeCwd, folder),
-          ports.interrupt,
-        );
-        const next = await createHubForFolder(resolved);
-        const prev = current;
-        current = next;
-        activeCwd = resolved;
-        desktopState = await recordRecentFolder(ports, paths, resolved);
-        prev.hub.dispose();
-        await prev.backend.close();
-        return { backend: current.backend, hub: current.hub, cwd: activeCwd };
+        const runSwitch = async () => {
+          const resolved = await canonicalizeFolder(
+            path.isAbsolute(folder) ? folder : path.resolve(activeCwd, folder),
+            ports.interrupt,
+          );
+          const stat = await ports.files.stat(resolved).catch(() => undefined);
+          if (stat === undefined || !stat.isDirectory()) {
+            throw new Error(`Folder does not exist or is not a folder: ${resolved}`);
+          }
+          const next = await createHubForFolder(resolved);
+          const prev = current;
+          current = next;
+          activeCwd = resolved;
+          desktopState = await recordRecentFolder(ports, paths, resolved);
+          prev.hub.dispose();
+          await prev.backend.close();
+          return { backend: current.backend, hub: current.hub, cwd: activeCwd };
+        };
+        const resultPromise = switchChain.catch(() => undefined).then(runSwitch);
+        switchChain = resultPromise;
+        return resultPromise;
       },
       shutdown: () => shutdownController.abort(),
       withBotClient: async (use) => {

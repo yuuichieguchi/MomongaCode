@@ -1041,15 +1041,22 @@ export const startRuntimeProcess = async (options: StartRuntimeProcessOptions): 
       home: canonicalHome,
       clock,
       timers,
+      lock: kernelLock,
+      protectedRootAreas: protectedRootAreasOf(paths),
       random: systemRandom,
       worktree: workflowService,
-      gitHead: createGitHeadPort(),
+      gitHead: createGitHeadPort(minimalChildEnv(process.env)),
       runner: createRuntimeBotRunner({
         store,
         timers,
+        env: minimalChildEnv(process.env),
         defaultModel: async () => {
           const listing = await gatewayClient.listing({ signal: lifetime.signal });
           return listing.start ?? undefined;
+        },
+        readRunCost: async (runId, sessionId, sig) => {
+          const res = await runCostFn([{ runId, sessionId }], sig, false);
+          return res.report.total.amount ?? undefined;
         },
         defaults: RUNTIME_DEFAULTS,
       }),

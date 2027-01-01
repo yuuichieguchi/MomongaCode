@@ -53,4 +53,19 @@ describe('bot-cron', () => {
     expect(coalesced.fireNow).toBe(true);
     expect(coalesced.nextFireAt).toBe(nowAfterSleep + 300_000);
   });
+
+  it('finds leap-day cron fire dates across up to 4 years', () => {
+    const afterLeap = new Date(2025, 2, 1, 0, 0, 0, 0).getTime();
+    const next = computeNextFireAt({ mode: 'cron', expression: '0 0 29 2 *' }, afterLeap);
+    expect(next).toBe(new Date(2028, 1, 29, 0, 0, 0, 0).getTime());
+  });
+
+  it('caps every-schedule skip grace to half the interval', () => {
+    const schedule = { mode: 'every' as const, intervalSeconds: 10 };
+    const nextFire = Date.parse('2026-12-31T08:00:00.000Z');
+    const lateByEightSec = nextFire + 8_000;
+    const result = evaluateMissedSchedule(schedule, 'skip', undefined, nextFire, lateByEightSec);
+    expect(result.fireNow).toBe(false);
+    expect(result.nextFireAt).toBe(lateByEightSec + 10_000);
+  });
 });

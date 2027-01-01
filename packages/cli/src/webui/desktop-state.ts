@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { hostPaths } from '@momonga/foundation';
+import { hostPaths, parseOutsideJson } from '@momonga/foundation';
 import type { MomongaPaths } from '@momonga/foundation';
 import type { CliPorts } from '../ports.ts';
 
@@ -46,7 +46,7 @@ export const loadDesktopState = async (ports: CliPorts, paths: MomongaPaths): Pr
     if (raw === undefined) {
       return { version: 1, recentFolders: [], launchAtLogin: false };
     }
-    const parsed = JSON.parse(raw) as Partial<DesktopState>;
+    const parsed = parseOutsideJson(raw) as Partial<DesktopState>;
     if (parsed === null || typeof parsed !== 'object' || parsed.version !== 1) {
       return { version: 1, recentFolders: [], launchAtLogin: false };
     }

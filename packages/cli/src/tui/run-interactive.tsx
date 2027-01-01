@@ -219,6 +219,10 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
         await hub.boot();
         let activeCwd = await canonicalizeFolder(ports.cwd, ports.interrupt);
         let desktopState = await loadDesktopState(ports, paths);
+        let currentWebUiBackend = backend;
+        let currentWebUiHub = hub;
+        let ownsCurrentBackend = false;
+        let switchChain: Promise<unknown> = Promise.resolve();
         const server = await startWebUiServer({
           ports,
           backend,
@@ -230,13 +234,56 @@ export const runInteractive = async (ports: CliPorts, paths: MomongaPaths, termi
             cwd: () => activeCwd,
             recentFolders: () => (desktopState.recentFolders.length > 0 ? desktopState.recentFolders : [activeCwd]),
             switchFolder: async (folder: string) => {
-              const resolved = await canonicalizeFolder(
-                path.isAbsolute(folder) ? folder : path.resolve(activeCwd, folder),
-                ports.interrupt,
-              );
-              activeCwd = resolved;
-              desktopState = await recordRecentFolder(ports, paths, resolved);
-              return { backend, hub, cwd: activeCwd };
+              const runSwitch = async () => {
+                const resolved = await canonicalizeFolder(
+                  path.isAbsolute(folder) ? folder : path.resolve(activeCwd, folder),
+                  ports.interrupt,
+                );
+                const stat = await ports.files.stat(resolved).catch(() => undefined);
+                if (stat === undefined || !stat.isDirectory()) {
+                  throw new Error(`Folder does not exist or is not a folder: ${resolved}`);
+                }
+                const folderPorts: CliPorts = { ...ports, cwd: resolved };
+                const nextBackend = createTuiBackend(
+                  folderPorts,
+                  paths,
+                  options,
+                  createHistoryStore(folderPorts.files, path.join(paths.state, 'history.jsonl')),
+                  defaultNoticeSources(folderPorts, update, () => resolveLayoutLocks(paths).mechanism, {
+                    updateSource: updateNoticeSource(update),
+                  }),
+                );
+                const nextHub = createWebUiSessionHub({
+                  ports: folderPorts,
+                  paths,
+                  backend: nextBackend,
+                  shell,
+                  autoMode,
+                  webuiPort,
+                  updateStatus: webuiUpdateStatus,
+                  ...(options.model === undefined ? {} : { initialModel: options.model }),
+                  ...(options.permissionMode === undefined ? {} : { initialPermissionMode: options.permissionMode }),
+                  ...(options.effort === undefined ? {} : { initialEffort: options.effort }),
+                });
+                await nextHub.boot();
+                const prevHub = currentWebUiHub;
+                const prevBackend = currentWebUiBackend;
+                const shouldClosePrevBackend = ownsCurrentBackend;
+                currentWebUiBackend = nextBackend;
+                currentWebUiHub = nextHub;
+                ownsCurrentBackend = true;
+                activeCwd = resolved;
+                desktopState = await recordRecentFolder(ports, paths, resolved);
+                webuiInstance = { hub: currentWebUiHub, server, lan: requestedLan, port: requestedPort };
+                prevHub.dispose();
+                if (shouldClosePrevBackend) {
+                  await prevBackend.close();
+                }
+                return { backend: currentWebUiBackend, hub: currentWebUiHub, cwd: activeCwd };
+              };
+              const nextPromise = switchChain.catch(() => undefined).then(runSwitch);
+              switchChain = nextPromise;
+              return nextPromise;
             },
             shutdown: () => undefined,
             withBotClient: async (use) => {

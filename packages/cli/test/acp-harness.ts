@@ -416,6 +416,7 @@ export const fakeRuntime = (): FakeRuntime => {
     runAppProof: unexpected('runAppProof'),
     workspaceChanges: unexpected('workspaceChanges'),
     botStatus: unexpected('botStatus'),
+    streamBotEvents: unexpected('streamBotEvents'),
     createBot: unexpected('createBot'),
     getBot: unexpected('getBot'),
     updateBot: unexpected('updateBot'),

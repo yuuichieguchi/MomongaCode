@@ -24,7 +24,7 @@ import { ruleAdd, ruleHistory, ruleList, ruleRetire } from './rule.ts';
 import { listJobs, watchJob } from './jobs.ts';
 import { advisorConsultCommand, forkSessionCommand, parseUndoScope, undoSessionCommand, worktreeCommand } from './workflow.ts';
 import { oracleCheckCommand, oracleEvolveCommand, oracleListCommand, oracleMutateCommand } from './oracle.ts';
-import { botCreateCommand, botInboxCommand, botListCommand, botPauseCommand, botRemoveCommand, botResolveCommand, botResumeCommand, botRoutineAddCommand, botRoutineRemoveCommand, botRunCommand } from './bot.ts';
+import { botCreateCommand, botInboxCommand, botListCommand, botPauseCommand, botRemoveCommand, botResolveCommand, botResumeCommand, botRoutineAddCommand, botRoutinePauseCommand, botRoutineRemoveCommand, botRunCommand } from './bot.ts';
 import { checkModels, detectModels, listModels, modelsShellOf, runModelsForm } from './models.ts';
 import type { FormOption, ModelsForm, ModelsShell } from './models.ts';
 import { computerUseDoctor, computerUseVerify } from './computer-use.ts';
@@ -1405,6 +1405,20 @@ const registerBot: CommandGroup = (program, deps) => {
     .option('--json', 'print the result as JSON')
     .action(async (routineId: string, options: { json?: true }) => {
       deps.complete(await botRoutineRemoveCommand(deps.ports, await pathsOf(deps.ports), routineId, options.json === true));
+    });
+  routine
+    .command('pause <routineId>')
+    .description('pause a routine')
+    .option('--json', 'print the result as JSON')
+    .action(async (routineId: string, options: { json?: true }) => {
+      deps.complete(await botRoutinePauseCommand(deps.ports, await pathsOf(deps.ports), routineId, true, options.json === true));
+    });
+  routine
+    .command('resume <routineId>')
+    .description('resume a paused routine (resets auto-pause failure count)')
+    .option('--json', 'print the result as JSON')
+    .action(async (routineId: string, options: { json?: true }) => {
+      deps.complete(await botRoutinePauseCommand(deps.ports, await pathsOf(deps.ports), routineId, false, options.json === true));
     });
   bot
     .command('inbox')

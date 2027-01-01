@@ -231,6 +231,8 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
       home: options.home,
       clock: options.clock,
       timers,
+      lock: options.lock,
+      protectedRootAreas: options.protectedRootAreas,
       random: systemRandom,
       worktree: workflowService,
       onError: report,
@@ -439,15 +441,24 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
     }),
   });
 
+  let stopping = false;
+  let botsActive = false;
+
   const applyRole = (): void => {
-    if (closeController.signal.aborted) return;
+    if (stopping || closeController.signal.aborted) return;
     if (options.role.current() !== 'serving') {
       void closeSweepers().catch(report);
       void hookHost?.retire().catch(report);
-      void botService.stop().catch(report);
+      if (botsActive) {
+        botsActive = false;
+        void botService.stop().catch(report);
+      }
       return;
     }
-    void botService.start().catch(report);
+    if (!botsActive) {
+      botsActive = true;
+      void botService.start().catch(report);
+    }
     hookHost ??= startHookHost({ ...options.hookCommands, store: options.store, generation, hooksOf, acceptWake: routes.acceptWake, record: recordHostResult, onError: report });
     hostCommits ??= options.notifier.subscribe(() => void hookHost?.tick());
     sweepers ??= startSweepers();
@@ -462,6 +473,8 @@ export const createRunService = async (options: RunServiceOptions): Promise<RunS
   };
 
   const stop = async (): Promise<void> => {
+    stopping = true;
+    botsActive = false;
     await botService.stop().catch(report);
     await closeSweepers();
     hostCommits?.();

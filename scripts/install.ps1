@@ -106,8 +106,14 @@
     if ($env:MOMONGA_INSTALL_DESKTOP -eq '1') {
       $desktopAsset = 'MomongaCode-windows-x64-setup.exe'
       $desktopCandidate = Join-Path $staging $desktopAsset
+      $desktopDownloaded = $false
       try {
         Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/$desktopAsset" -OutFile $desktopCandidate -ErrorAction Stop
+        $desktopDownloaded = $true
+      } catch {
+        Write-Output "note: desktop package $desktopAsset is not available in this release yet; launch Web UI with momonga --webui"
+      }
+      if ($desktopDownloaded) {
         $desktopExpected = Get-ExpectedHash -Lines $checksumLines -Asset $desktopAsset
         $desktopActual = (Get-FileHash -Algorithm SHA256 -LiteralPath $desktopCandidate).Hash.ToLowerInvariant()
         if ($desktopActual -ne $desktopExpected) {
@@ -116,8 +122,6 @@
         $desktopTarget = Join-Path $prefix $desktopAsset
         Move-Item -Force -LiteralPath $desktopCandidate -Destination $desktopTarget
         Write-Output "installed desktop installer to $desktopTarget"
-      } catch {
-        Write-Output "note: desktop package $desktopAsset is not available in this release yet; launch Web UI with momonga --webui"
       }
     }
   } finally {

@@ -27,12 +27,13 @@ import type {
   SessionForkRequest,
   SessionUndoRequest,
 } from '@momonga/protocol';
-import { JsonDepthError, isRecord, parseOutsideJson } from '@momonga/foundation';
+import { JsonDepthError, isLoopbackAddress, isRecord, parseOutsideJson } from '@momonga/foundation';
 import { describeFailure } from '../failure.ts';
 import type { CliPorts } from '../ports.ts';
 import type { MemoryFilter } from '../client/runtime-client.ts';
 import type { TuiBackend } from '../tui/backend.ts';
 import { SETTING_ROWS, SETTING_SECTIONS, currentOf, settingLeaves } from '../tui/settings-screen.tsx';
+import { canonicalizeFolder } from './desktop-state.ts';
 import { renderQrSvg, renderQrTerminal } from './qr.ts';
 import {
   SECURITY_HEADERS,
@@ -82,6 +83,8 @@ export type WebUiServerHandle = {
 };
 
 const SSE_KEEPALIVE_INTERVAL = 15_000;
+const BOT_STREAM_RETRY_INITIAL_MS = 1_000;
+const BOT_STREAM_RETRY_MAX_MS = 10_000;
 const DESKTOP_SHUTDOWN_GRACE_MS = 50;
 
 const MANIFEST_JSON = JSON.stringify({
@@ -154,6 +157,23 @@ const listenOn = (server: Server, host: string, port: number): Promise<number> =
     server.once('listening', onListening);
     server.listen(port, host);
   });
+
+const decodeSegment = (raw: string): string | undefined => {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+};
+
+const isLoopbackRemote = (remoteAddr: string): boolean => {
+  if (remoteAddr === '') return false;
+  try {
+    return isLoopbackAddress(remoteAddr);
+  } catch {
+    return false;
+  }
+};
 
 const stringField = (body: Record<string, unknown>, key: string): string | undefined => (typeof body[key] === 'string' ? body[key] : undefined);
 
@@ -259,6 +279,10 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
 
     // Desktop readiness probe (unauthenticated loopback only)
     if (method === 'GET' && pathname === '/api/desktop/health') {
+      if (!isLoopbackRemote(req.socket.remoteAddress ?? '')) {
+        sendJson(res, 403, { error: 'Desktop health check accepts loopback requests only.' });
+        return;
+      }
       sendJson(res, 200, {
         ok: true,
         desktopMode: desktop?.desktopMode === true,
@@ -269,9 +293,7 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
 
     // Loopback Bot webhook ingress (Bearer-authenticated by BotService)
     if (method === 'POST' && pathname.startsWith('/api/bots/webhook/')) {
-      const remoteAddr = req.socket.remoteAddress ?? '';
-      const isLoopback = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1';
-      if (!isLoopback) {
+      if (!isLoopbackRemote(req.socket.remoteAddress ?? '')) {
         sendJson(res, 403, { error: 'Bot webhooks accept loopback requests only.' });
         return;
       }
@@ -279,7 +301,11 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         sendJson(res, 501, { error: 'Bot runtime is unavailable.' });
         return;
       }
-      const slug = decodeURIComponent(pathname.slice('/api/bots/webhook/'.length));
+      const slug = decodeSegment(pathname.slice('/api/bots/webhook/'.length));
+      if (slug === undefined || slug === '') {
+        sendJson(res, 400, { error: 'Invalid webhook slug encoding.' });
+        return;
+      }
       const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
       const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
       const bearer = match?.[1]?.trim();
@@ -290,6 +316,10 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         payload = {};
       }
       const answer = await desktop.withBotClient((client) => client.triggerBotWebhook(slug, bearer, payload, ports.interrupt));
+      if (answer.accepted) {
+        const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
+        if (snap !== undefined) broadcastBotStatus(snap);
+      }
       sendJson(res, answer.status, answer);
       return;
     }
@@ -831,6 +861,37 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       return;
     }
     if (method === 'GET' && pathname === '/api/proof/changes') {
+      const requestedCwd = parsedUrl.searchParams.get('cwd')?.trim();
+      if (requestedCwd !== undefined && requestedCwd !== '') {
+        if (desktop === undefined) {
+          sendJson(res, 403, { error: 'Cross-folder proof view is unavailable.' });
+          return;
+        }
+        const activeCwd = desktop.cwd();
+        const canonicalRequested = await canonicalizeFolder(requestedCwd, ports.interrupt);
+        const canonicalActive = await canonicalizeFolder(activeCwd, ports.interrupt);
+        if (canonicalRequested !== canonicalActive) {
+          const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt));
+          const allowedPaths = new Set<string>();
+          for (const bot of snap.bots) {
+            allowedPaths.add(await canonicalizeFolder(bot.cwd, ports.interrupt));
+            if (bot.worktreePath !== undefined) {
+              allowedPaths.add(await canonicalizeFolder(bot.worktreePath, ports.interrupt));
+            }
+          }
+          for (const run of snap.runs) {
+            if (run.worktreePath !== undefined) {
+              allowedPaths.add(await canonicalizeFolder(run.worktreePath, ports.interrupt));
+            }
+          }
+          if (!allowedPaths.has(canonicalRequested)) {
+            sendJson(res, 403, { error: 'Requested folder is not an active workspace or bot worktree.' });
+            return;
+          }
+        }
+        sendJson(res, 200, await desktop.withBotClient((client) => client.workspaceChanges({ cwd: canonicalRequested }, ports.interrupt)));
+        return;
+      }
       if (backend.workspaceChanges === undefined) {
         sendJson(res, 501, { error: 'Workspace changes view is not available.' });
         return;
@@ -1141,7 +1202,11 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         return;
       }
       if (pathname.startsWith('/api/bots/routines/')) {
-        const routineId = decodeURIComponent(pathname.slice('/api/bots/routines/'.length));
+        const routineId = decodeSegment(pathname.slice('/api/bots/routines/'.length));
+        if (routineId === undefined || routineId === '') {
+          sendJson(res, 400, { error: 'Invalid routine id encoding.' });
+          return;
+        }
         if (method === 'PATCH') {
           const body = (await readJsonBody(req)) as unknown as BotRoutineUpdateRequest;
           const resBody = await desktop.withBotClient((client) => client.updateBotRoutine(routineId, body, ports.interrupt));
@@ -1164,7 +1229,11 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         return;
       }
       if (method === 'POST' && pathname.startsWith('/api/bots/inbox/') && pathname.endsWith('/read')) {
-        const itemId = decodeURIComponent(pathname.slice('/api/bots/inbox/'.length, -'/read'.length));
+        const itemId = decodeSegment(pathname.slice('/api/bots/inbox/'.length, -'/read'.length));
+        if (itemId === undefined || itemId === '') {
+          sendJson(res, 400, { error: 'Invalid inbox item id encoding.' });
+          return;
+        }
         const updated = await desktop.withBotClient((client) => client.markBotInboxRead(itemId, ports.interrupt));
         const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
         if (snap !== undefined) broadcastBotStatus(snap);
@@ -1172,7 +1241,11 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         return;
       }
       if (method === 'POST' && pathname.startsWith('/api/bots/inbox/') && pathname.endsWith('/resolve')) {
-        const itemId = decodeURIComponent(pathname.slice('/api/bots/inbox/'.length, -'/resolve'.length));
+        const itemId = decodeSegment(pathname.slice('/api/bots/inbox/'.length, -'/resolve'.length));
+        if (itemId === undefined || itemId === '') {
+          sendJson(res, 400, { error: 'Invalid inbox item id encoding.' });
+          return;
+        }
         const body = await readJsonBody(req);
         const decision = stringField(body, 'decision');
         if (decision === undefined || !isBotInboxResolveDecision(decision)) {
@@ -1188,7 +1261,11 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         return;
       }
       if (method === 'POST' && pathname.startsWith('/api/bots/') && pathname.endsWith('/run')) {
-        const botId = decodeURIComponent(pathname.slice('/api/bots/'.length, -'/run'.length));
+        const botId = decodeSegment(pathname.slice('/api/bots/'.length, -'/run'.length));
+        if (botId === undefined || botId === '') {
+          sendJson(res, 400, { error: 'Invalid bot id encoding.' });
+          return;
+        }
         const body = (await readJsonBody(req)) as unknown as BotTriggerRequest;
         const resBody = await desktop.withBotClient((client) => client.triggerBot(botId, body, ports.interrupt));
         const snap = await desktop.withBotClient((client) => client.botStatus(ports.interrupt)).catch(() => undefined);
@@ -1197,7 +1274,11 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
         return;
       }
       if (pathname.startsWith('/api/bots/')) {
-        const botId = decodeURIComponent(pathname.slice('/api/bots/'.length));
+        const botId = decodeSegment(pathname.slice('/api/bots/'.length));
+        if (botId === undefined || botId === '') {
+          sendJson(res, 400, { error: 'Invalid bot id encoding.' });
+          return;
+        }
         if (method === 'GET') {
           sendJson(res, 200, await desktop.withBotClient((client) => client.getBot(botId, ports.interrupt)));
           return;
@@ -1250,6 +1331,50 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
     }
   }
 
+  const botStreamAbort = new AbortController();
+  let botStreamTask: Promise<void> | undefined;
+  let botStreamStarted = false;
+  const ensureBotStream = (): void => {
+    if (desktop === undefined || botStreamStarted || botStreamAbort.signal.aborted) return;
+    botStreamStarted = true;
+    const loop = async (): Promise<void> => {
+      let retryMs = BOT_STREAM_RETRY_INITIAL_MS;
+      while (!botStreamAbort.signal.aborted && sseClients.size > 0) {
+        try {
+          await desktop.withBotClient(async (client) => {
+            if (typeof client.streamBotEvents !== 'function') return;
+            retryMs = BOT_STREAM_RETRY_INITIAL_MS;
+            await client.streamBotEvents((snap) => broadcastBotStatus(snap), botStreamAbort.signal);
+          });
+        } catch {
+          // Daemon may be stopped or restarting; retry with backoff while clients are attached.
+        }
+        if (botStreamAbort.signal.aborted || sseClients.size === 0) break;
+        await new Promise<void>((resolve) => {
+          const timer = ports.timers.setTimeout(() => {
+            botStreamAbort.signal.removeEventListener('abort', onAbort);
+            resolve();
+          }, retryMs);
+          const onAbort = (): void => {
+            ports.timers.clearTimeout(timer);
+            resolve();
+          };
+          botStreamAbort.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        retryMs = Math.min(retryMs * 2, BOT_STREAM_RETRY_MAX_MS);
+      }
+      botStreamStarted = false;
+    };
+    botStreamTask = loop();
+  };
+
+  const originalSseAdd = sseClients.add.bind(sseClients);
+  sseClients.add = (handle) => {
+    const res = originalSseAdd(handle);
+    ensureBotStream();
+    return res;
+  };
+
   return {
     info: serverInfo,
     terminalQr: () => {
@@ -1257,7 +1382,9 @@ export const startWebUiServer = async (options: WebUiServerOptions): Promise<Web
       return primary === undefined ? undefined : renderQrTerminal(primary);
     },
     close: async () => {
+      botStreamAbort.abort();
       for (const client of [...sseClients]) client.close();
+      await botStreamTask?.catch(() => undefined);
       await closeLanServers();
       server.closeAllConnections?.();
       await new Promise<void>((resolve) => {

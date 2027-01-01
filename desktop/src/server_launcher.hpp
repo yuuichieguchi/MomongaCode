@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 
 namespace momonga_desktop {
@@ -26,10 +27,11 @@ public:
     void stop();
     bool is_running() const;
 
-    uint16_t port() const { return port_; }
+    uint16_t port() const;
     std::string base_url() const;
     std::string tokenized_url() const;
-    std::string binary_path() const { return binary_path_; }
+    std::string binary_path() const;
+    std::string origin() const;
 
     DesktopStatus query_desktop_status(int timeout_ms = 1500) const;
     bool post_pause_all() const;
@@ -49,14 +51,18 @@ public:
                                    int timeout_ms = 2000);
 
 private:
+    bool is_running_locked() const;
+    void stop_locked();
+
+    mutable std::mutex mu_;
     std::string binary_path_;
     std::string token_;
     uint16_t port_ = 0;
 #if defined(_WIN32)
-    void* proc_handle_ = nullptr;
+    mutable void* proc_handle_ = nullptr;
     void* job_handle_ = nullptr;
 #else
-    int pid_ = -1;
+    mutable int pid_ = -1;
 #endif
 };
 

@@ -332,6 +332,7 @@ export type RuntimeClient = {
   runAppProof(request: AppProofRequest, signal?: AbortSignal): Promise<AppProofResponse>;
   workspaceChanges(request: WorkspaceChangesRequest, signal?: AbortSignal): Promise<WorkspaceChangesResponse>;
   botStatus(signal?: AbortSignal): Promise<BotStatusSnapshot>;
+  streamBotEvents(onSnapshot: (snapshot: BotStatusSnapshot) => void, signal: AbortSignal): Promise<void>;
   createBot(request: BotCreateRequest, signal?: AbortSignal): Promise<BotRecord>;
   getBot(botIdOrName: string, signal?: AbortSignal): Promise<{ bot: BotRecord; memory: string }>;
   updateBot(botIdOrName: string, request: BotUpdateRequest, signal?: AbortSignal): Promise<BotRecord>;
@@ -1537,6 +1538,20 @@ const clientOver = (options: RuntimeClientOptions, http: ReturnType<typeof creat
     botStatus: async (signal) => {
       const { body } = await send('GET', '/v1/bots/status', [200], signal === undefined ? {} : { signal });
       return body as BotStatusSnapshot;
+    },
+    streamBotEvents: async (onSnapshot, signal) => {
+      const description = 'GET /v1/bots/events';
+      const response = await http.request({
+        method: 'GET',
+        path: '/v1/bots/events',
+        headers: await personHeaders(),
+        signal,
+      });
+      if (response.status !== 200) throw new RunApiError(description, response.status, await response.text());
+      for await (const event of decodeSse(response.body, { maxEventBytes: SSE_EVENT_MAX_BYTES })) {
+        if (event.event !== 'bot.status') continue;
+        onSnapshot(parsed(event.data, description) as BotStatusSnapshot);
+      }
     },
     createBot: async (request, signal) => {
       const { body } = await send('POST', '/v1/bots', [201], { body: request, ...(signal === undefined ? {} : { signal }) });

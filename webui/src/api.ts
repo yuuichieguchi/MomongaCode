@@ -90,7 +90,8 @@ export const api = {
   mutateOracle: (ruleId: string, action: string) =>
     request<Record<string, unknown>>('/api/oracles/mutate', { method: 'POST', body: JSON.stringify({ ruleId, action }) }),
   runAppProof: (body: Record<string, unknown>) => request<Record<string, unknown>>('/api/proof/run', { method: 'POST', body: JSON.stringify(body) }),
-  workspaceChanges: () => request<Record<string, unknown>>('/api/proof/changes'),
+  workspaceChanges: (cwd?: string) =>
+    request<Record<string, unknown>>(cwd ? `/api/proof/changes?cwd=${encodeURIComponent(cwd)}` : '/api/proof/changes'),
   worktrees: () => request<Record<string, unknown>>('/api/worktrees'),
   mutateWorktree: (body: Record<string, unknown>) => request<Record<string, unknown>>('/api/worktrees', { method: 'POST', body: JSON.stringify(body) }),
   settings: () =>
@@ -127,7 +128,8 @@ export const api = {
   createBot: (body: Record<string, unknown>) => request<BotRecord>('/api/bots', { method: 'POST', body: JSON.stringify(body) }),
   updateBot: (id: string, body: Record<string, unknown>) => request<BotRecord>(`/api/bots/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteBot: (id: string) => request<{ ok: boolean }>(`/api/bots/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  triggerBot: (id: string, body: Record<string, unknown>) => request<{ accepted: boolean; status: string; message: string }>(`/api/bots/${encodeURIComponent(id)}/run`, { method: 'POST', body: JSON.stringify(body) }),
+  triggerBot: (id: string, body: Record<string, unknown>) =>
+    request<{ accepted: boolean; status: string; message: string; run?: { id: string } }>(`/api/bots/${encodeURIComponent(id)}/run`, { method: 'POST', body: JSON.stringify(body) }),
   createBotRoutine: (body: Record<string, unknown>) => request<{ routine: Record<string, unknown>; webhookToken?: string; nextFirePreviews?: string[] }>('/api/bots/routines', { method: 'POST', body: JSON.stringify(body) }),
   updateBotRoutine: (id: string, body: Record<string, unknown>) => request<Record<string, unknown>>(`/api/bots/routines/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteBotRoutine: (id: string) => request<{ ok: boolean }>(`/api/bots/routines/${encodeURIComponent(id)}`, { method: 'DELETE' }),

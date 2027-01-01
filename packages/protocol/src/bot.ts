@@ -1,3 +1,5 @@
+export const BOT_MANAGE_TOOL_NAME = 'BotManage' as const;
+
 export const BOT_PERMISSION_MODES = ['auto', 'manual', 'acceptEdits', 'plan'] as const;
 export type BotPermissionMode = (typeof BOT_PERMISSION_MODES)[number];
 
@@ -108,6 +110,7 @@ export type BotRunRecord = {
   readonly sessionId?: string;
   readonly runtimeRunId?: string;
   readonly worktreePath?: string;
+  readonly diffSummary?: string;
   readonly status: BotRunStatus;
   readonly summary?: string;
   readonly error?: string;

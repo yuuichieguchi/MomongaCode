@@ -1,11 +1,12 @@
 #include "server_launcher.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <random>
 #include <sstream>
@@ -41,11 +42,68 @@ namespace {
 
 namespace fs = std::filesystem;
 
+#if defined(_WIN32)
+struct WsaGuard {
+    bool ok = false;
+    WsaGuard() {
+        WSADATA wsa{};
+        ok = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    }
+    ~WsaGuard() {
+        if (ok) WSACleanup();
+    }
+};
+
+std::wstring utf8_to_wide(const std::string& s) {
+    if (s.empty()) return {};
+    int needed = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (needed <= 0) return {};
+    std::wstring out(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+    return out;
+}
+
+std::string wide_to_utf8(const std::wstring& s) {
+    if (s.empty()) return {};
+    int needed = WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return {};
+    std::string out(static_cast<size_t>(needed), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed, nullptr, nullptr);
+    return out;
+}
+
+std::vector<wchar_t> build_child_env_block(const std::string& token) {
+    std::vector<std::wstring> entries;
+    const std::wstring prefix = L"MOMONGA_WEBUI_TOKEN=";
+    LPWCH raw = GetEnvironmentStringsW();
+    if (raw) {
+        const wchar_t* p = raw;
+        while (*p != L'\0') {
+            std::wstring entry(p);
+            size_t len = entry.size();
+            if (entry.size() < prefix.size() || _wcsnicmp(entry.c_str(), prefix.c_str(), prefix.size()) != 0) {
+                entries.push_back(std::move(entry));
+            }
+            p += len + 1;
+        }
+        FreeEnvironmentStringsW(raw);
+    }
+    entries.push_back(prefix + utf8_to_wide(token));
+    std::vector<wchar_t> block;
+    for (const auto& e : entries) {
+        block.insert(block.end(), e.begin(), e.end());
+        block.push_back(L'\0');
+    }
+    block.push_back(L'\0');
+    return block;
+}
+#endif
+
 std::string executable_path() {
 #if defined(_WIN32)
     wchar_t buf[MAX_PATH] = {};
     DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    return (n > 0) ? fs::path(std::wstring(buf, n)).string() : std::string();
+    return (n > 0) ? wide_to_utf8(std::wstring(buf, n)) : std::string();
 #elif defined(__APPLE__)
     uint32_t sz = 0;
     _NSGetExecutablePath(nullptr, &sz);
@@ -74,37 +132,100 @@ bool is_exec_file(const fs::path& p) {
 #endif
 }
 
+std::string to_lower_ascii(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
 int parse_http_status(const std::string& raw) {
     size_t sp = raw.find(' ');
     if (sp == std::string::npos || sp + 4 > raw.size()) return 0;
     return std::atoi(raw.c_str() + sp + 1);
 }
 
+std::string decode_chunked(const std::string& body) {
+    std::string out;
+    size_t pos = 0;
+    while (pos < body.size()) {
+        size_t crlf = body.find("\r\n", pos);
+        if (crlf == std::string::npos) break;
+        std::string size_str = body.substr(pos, crlf - pos);
+        size_t semi = size_str.find(';');
+        if (semi != std::string::npos) size_str.resize(semi);
+        char* end = nullptr;
+        unsigned long chunk_len = std::strtoul(size_str.c_str(), &end, 16);
+        if (end == size_str.c_str()) break;
+        pos = crlf + 2;
+        if (chunk_len == 0) break;
+        if (pos + chunk_len > body.size()) {
+            out.append(body, pos, body.size() - pos);
+            break;
+        }
+        out.append(body, pos, chunk_len);
+        pos += chunk_len;
+        if (pos + 2 <= body.size() && body[pos] == '\r' && body[pos + 1] == '\n') pos += 2;
+    }
+    return out;
+}
+
 std::string parse_http_body(const std::string& raw) {
     size_t pos = raw.find("\r\n\r\n");
     if (pos == std::string::npos) return {};
-    return raw.substr(pos + 4);
+    std::string headers_lower = to_lower_ascii(raw.substr(0, pos));
+    std::string body = raw.substr(pos + 4);
+    if (headers_lower.find("transfer-encoding: chunked") != std::string::npos ||
+        headers_lower.find("transfer-encoding:chunked") != std::string::npos) {
+        return decode_chunked(body);
+    }
+    return body;
+}
+
+bool find_json_value_pos(const std::string& json, const char* key, size_t& out_pos) {
+    const std::string needle = std::string("\"") + key + "\"";
+    bool in_str = false;
+    int depth = 0;
+    for (size_t i = 0; i < json.size(); ++i) {
+        char c = json[i];
+        if (in_str) {
+            if (c == '\\' && i + 1 < json.size()) {
+                ++i;
+            } else if (c == '"') {
+                in_str = false;
+            }
+            continue;
+        }
+        if (c == '{' || c == '[') {
+            ++depth;
+        } else if (c == '}' || c == ']') {
+            --depth;
+        } else if (c == '"') {
+            if (depth == 1 && json.compare(i, needle.size(), needle) == 0) {
+                size_t p = i + needle.size();
+                while (p < json.size() && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n')) ++p;
+                if (p < json.size() && json[p] == ':') {
+                    ++p;
+                    while (p < json.size() && (json[p] == ' ' || json[p] == '\t' || json[p] == '\r' || json[p] == '\n')) ++p;
+                    out_pos = p;
+                    return true;
+                }
+            }
+            in_str = true;
+        }
+    }
+    return false;
 }
 
 int json_int_field(const std::string& json, const char* key, int fallback = 0) {
-    const std::string needle = std::string("\"") + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return fallback;
-    pos = json.find(':', pos + needle.size());
-    if (pos == std::string::npos) return fallback;
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-    return std::atoi(json.c_str() + pos);
+    size_t pos = 0;
+    if (!find_json_value_pos(json, key, pos)) return fallback;
+    char* end = nullptr;
+    long v = std::strtol(json.c_str() + pos, &end, 10);
+    return (end == json.c_str() + pos) ? fallback : static_cast<int>(v);
 }
 
 bool json_bool_field(const std::string& json, const char* key, bool fallback = false) {
-    const std::string needle = std::string("\"") + key + "\"";
-    size_t pos = json.find(needle);
-    if (pos == std::string::npos) return fallback;
-    pos = json.find(':', pos + needle.size());
-    if (pos == std::string::npos) return fallback;
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    size_t pos = 0;
+    if (!find_json_value_pos(json, key, pos)) return fallback;
     if (json.compare(pos, 4, "true") == 0) return true;
     if (json.compare(pos, 5, "false") == 0) return false;
     return fallback;
@@ -161,7 +282,6 @@ std::string ServerLauncher::find_momonga_binary() {
         self_dir / "momonga",
         self_dir.parent_path() / "Resources" / "momonga",
         self_dir.parent_path() / "bin" / "momonga",
-        self_dir.parent_path().parent_path().parent_path() / "momonga",
     };
 #else
     const std::vector<fs::path> cands = {
@@ -173,7 +293,13 @@ std::string ServerLauncher::find_momonga_binary() {
     for (const auto& c : cands) {
         if (is_exec_file(c)) return c.string();
     }
-#if !defined(_WIN32)
+#if defined(_WIN32)
+    wchar_t found[MAX_PATH] = {};
+    DWORD n = SearchPathW(nullptr, L"momonga.exe", nullptr, MAX_PATH, found, nullptr);
+    if (n > 0 && n < MAX_PATH) {
+        return wide_to_utf8(std::wstring(found, n));
+    }
+#else
     if (const char* path_env = std::getenv("PATH"); path_env && *path_env != '\0') {
         std::istringstream iss(path_env);
         std::string dir;
@@ -189,8 +315,8 @@ std::string ServerLauncher::find_momonga_binary() {
 
 uint16_t ServerLauncher::allocate_free_loopback_port() {
 #if defined(_WIN32)
-    WSADATA wsa{};
-    WSAStartup(MAKEWORD(2, 2), &wsa);
+    WsaGuard wsa;
+    if (!wsa.ok) return 0;
     SOCKET fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd == INVALID_SOCKET) return 0;
 #else
@@ -227,8 +353,8 @@ bool ServerLauncher::http_request_local(uint16_t port,
     status_out = 0;
     body_out.clear();
 #if defined(_WIN32)
-    WSADATA wsa{};
-    WSAStartup(MAKEWORD(2, 2), &wsa);
+    WsaGuard wsa;
+    if (!wsa.ok) return false;
     SOCKET fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd == INVALID_SOCKET) return false;
     DWORD tv = static_cast<DWORD>(timeout_ms);
@@ -267,7 +393,19 @@ bool ServerLauncher::http_request_local(uint16_t port,
     }
     req << "Connection: close\r\n\r\n" << body;
     const std::string raw_req = req.str();
-    ::send(fd, raw_req.data(), static_cast<int>(raw_req.size()), 0);
+    size_t sent = 0;
+    while (sent < raw_req.size()) {
+        int n = static_cast<int>(::send(fd, raw_req.data() + sent, static_cast<int>(raw_req.size() - sent), 0));
+        if (n <= 0) {
+#if defined(_WIN32)
+            ::closesocket(fd);
+#else
+            ::close(fd);
+#endif
+            return false;
+        }
+        sent += static_cast<size_t>(n);
+    }
     std::string raw;
     char buf[4096];
     while (true) {
@@ -286,35 +424,66 @@ bool ServerLauncher::http_request_local(uint16_t port,
     return status_out > 0;
 }
 
-std::string ServerLauncher::base_url() const {
+uint16_t ServerLauncher::port() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return port_;
+}
+
+std::string ServerLauncher::binary_path() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return binary_path_;
+}
+
+std::string ServerLauncher::origin() const {
+    std::lock_guard<std::mutex> lock(mu_);
     if (port_ == 0) return {};
     return "http://127.0.0.1:" + std::to_string(port_);
 }
 
+std::string ServerLauncher::base_url() const {
+    return origin();
+}
+
 std::string ServerLauncher::tokenized_url() const {
+    std::lock_guard<std::mutex> lock(mu_);
     if (port_ == 0) return {};
     return "http://127.0.0.1:" + std::to_string(port_) + "/#token=" + token_;
 }
 
-bool ServerLauncher::is_running() const {
+bool ServerLauncher::is_running_locked() const {
 #if defined(_WIN32)
     if (!proc_handle_) return false;
     DWORD code = 0;
-    return GetExitCodeProcess(static_cast<HANDLE>(proc_handle_), &code) && code == STILL_ACTIVE;
+    if (!GetExitCodeProcess(static_cast<HANDLE>(proc_handle_), &code)) return false;
+    return code == STILL_ACTIVE;
 #else
     if (pid_ <= 0) return false;
     int status = 0;
     pid_t r = ::waitpid(static_cast<pid_t>(pid_), &status, WNOHANG);
-    return r == 0;
+    if (r == 0) return true;
+    pid_ = -1;
+    return false;
 #endif
+}
+
+bool ServerLauncher::is_running() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return is_running_locked();
 }
 
 DesktopStatus ServerLauncher::query_desktop_status(int timeout_ms) const {
     DesktopStatus out{};
-    if (port_ == 0 || token_.empty()) return out;
+    uint16_t port = 0;
+    std::string token;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        port = port_;
+        token = token_;
+    }
+    if (port == 0 || token.empty()) return out;
     int status = 0;
     std::string body;
-    if (!http_request_local(port_, "GET", "/api/desktop/status", token_, {}, status, body, timeout_ms) || status != 200) {
+    if (!http_request_local(port, "GET", "/api/desktop/status", token, {}, status, body, timeout_ms) || status != 200) {
         return out;
     }
     out.ok = true;
@@ -327,77 +496,94 @@ DesktopStatus ServerLauncher::query_desktop_status(int timeout_ms) const {
 }
 
 bool ServerLauncher::post_pause_all() const {
-    if (port_ == 0 || token_.empty()) return false;
+    uint16_t port = 0;
+    std::string token;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        port = port_;
+        token = token_;
+    }
+    if (port == 0 || token.empty()) return false;
     int status = 0;
     std::string body;
-    return http_request_local(port_, "POST", "/api/bots/pause-all", token_, "{\"reason\":\"Paused from system tray\"}", status, body, 3000) && status == 200;
+    return http_request_local(port, "POST", "/api/bots/pause-all", token, "{\"reason\":\"Paused from system tray\"}", status, body, 3000) && status == 200;
 }
 
 bool ServerLauncher::start(std::string& err_out, int timeout_ms) {
-    stop();
-    binary_path_ = find_momonga_binary();
-    if (binary_path_.empty()) {
-        err_out = "Could not locate bundled momonga backend binary.";
-        return false;
-    }
-    port_ = allocate_free_loopback_port();
-    if (port_ == 0) {
-        err_out = "Failed to allocate a free loopback TCP port.";
-        return false;
-    }
-    token_ = generate_token_hex(32);
-    const std::string port_str = std::to_string(port_);
+    uint16_t probe_port = 0;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        stop_locked();
+        binary_path_ = find_momonga_binary();
+        if (binary_path_.empty()) {
+            err_out = "Could not locate bundled momonga backend binary.";
+            return false;
+        }
+        port_ = allocate_free_loopback_port();
+        if (port_ == 0) {
+            err_out = "Failed to allocate a free loopback TCP port.";
+            return false;
+        }
+        token_ = generate_token_hex(32);
+        probe_port = port_;
+        const std::string port_str = std::to_string(port_);
 
 #if defined(_WIN32)
-    SetEnvironmentVariableA("MOMONGA_WEBUI_TOKEN", token_.c_str());
-    HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    if (job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
-        jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
-    }
-    std::string cmd = "\"" + binary_path_ + "\" --webui --desktop --no-browser --webui-port " + port_str;
-    std::vector<char> cmd_buf(cmd.begin(), cmd.end());
-    cmd_buf.push_back('\0');
-    STARTUPINFOA si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessA(nullptr, cmd_buf.data(), nullptr, nullptr, FALSE,
-                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        if (job) CloseHandle(job);
-        err_out = "CreateProcess failed for momonga backend.";
-        return false;
-    }
-    if (job) AssignProcessToJobObject(job, pi.hProcess);
-    CloseHandle(pi.hThread);
-    proc_handle_ = pi.hProcess;
-    job_handle_ = job;
-#else
-    pid_t child = ::fork();
-    if (child < 0) {
-        err_out = "fork() failed while starting momonga backend.";
-        return false;
-    }
-    if (child == 0) {
-#if defined(__linux__)
-        ::prctl(PR_SET_PDEATHSIG, SIGTERM);
-#endif
-        ::setenv("MOMONGA_WEBUI_TOKEN", token_.c_str(), 1);
-        int dn = ::open("/dev/null", O_RDONLY);
-        if (dn >= 0) {
-            ::dup2(dn, STDIN_FILENO);
-            ::close(dn);
+        HANDLE job = CreateJobObjectW(nullptr, nullptr);
+        if (job) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+            jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(job, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
         }
-        ::execl(binary_path_.c_str(), binary_path_.c_str(),
-                "--webui", "--desktop", "--no-browser",
-                "--webui-port", port_str.c_str(),
-                static_cast<char*>(nullptr));
-        ::_exit(127);
-    }
-    pid_ = static_cast<int>(child);
+        std::wstring cmd = L"\"" + utf8_to_wide(binary_path_) + L"\" --webui --desktop --no-browser --webui-port " + utf8_to_wide(port_str);
+        std::vector<wchar_t> cmd_buf(cmd.begin(), cmd.end());
+        cmd_buf.push_back(L'\0');
+        std::vector<wchar_t> env_block = build_child_env_block(token_);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd_buf.data(), nullptr, nullptr, FALSE,
+                            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                            env_block.data(), nullptr, &si, &pi)) {
+            if (job) CloseHandle(job);
+            port_ = 0;
+            token_.clear();
+            err_out = "CreateProcessW failed for momonga backend.";
+            return false;
+        }
+        if (job) AssignProcessToJobObject(job, pi.hProcess);
+        CloseHandle(pi.hThread);
+        proc_handle_ = pi.hProcess;
+        job_handle_ = job;
+#else
+        pid_t child = ::fork();
+        if (child < 0) {
+            port_ = 0;
+            token_.clear();
+            err_out = "fork() failed while starting momonga backend.";
+            return false;
+        }
+        if (child == 0) {
+#if defined(__linux__)
+            ::prctl(PR_SET_PDEATHSIG, SIGTERM);
 #endif
+            ::setenv("MOMONGA_WEBUI_TOKEN", token_.c_str(), 1);
+            int dn = ::open("/dev/null", O_RDONLY);
+            if (dn >= 0) {
+                ::dup2(dn, STDIN_FILENO);
+                ::close(dn);
+            }
+            ::execl(binary_path_.c_str(), binary_path_.c_str(),
+                    "--webui", "--desktop", "--no-browser",
+                    "--webui-port", port_str.c_str(),
+                    static_cast<char*>(nullptr));
+            ::_exit(127);
+        }
+        pid_ = static_cast<int>(child);
+#endif
+    }
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (std::chrono::steady_clock::now() < deadline) {
@@ -408,7 +594,7 @@ bool ServerLauncher::start(std::string& err_out, int timeout_ms) {
         }
         int status = 0;
         std::string body;
-        if (http_request_local(port_, "GET", "/api/desktop/health", {}, {}, status, body, 1000) && status == 200) {
+        if (http_request_local(probe_port, "GET", "/api/desktop/health", {}, {}, status, body, 1000) && status == 200) {
             return true;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -418,8 +604,8 @@ bool ServerLauncher::start(std::string& err_out, int timeout_ms) {
     return false;
 }
 
-void ServerLauncher::stop() {
-    if (port_ != 0 && !token_.empty() && is_running()) {
+void ServerLauncher::stop_locked() {
+    if (port_ != 0 && !token_.empty() && is_running_locked()) {
         int status = 0;
         std::string body;
         http_request_local(port_, "POST", "/api/desktop/shutdown", token_, "{}", status, body, 1500);
@@ -471,6 +657,11 @@ void ServerLauncher::stop() {
 #endif
     port_ = 0;
     token_.clear();
+}
+
+void ServerLauncher::stop() {
+    std::lock_guard<std::mutex> lock(mu_);
+    stop_locked();
 }
 
 int ServerLauncher::run_smoke_test() {

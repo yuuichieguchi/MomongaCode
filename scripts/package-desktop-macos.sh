@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package native macOS arm64 MomongaCode.app into dist/MomongaCode-v<VER>-macos-arm64.dmg (+ .sha256)
+# Package native macOS arm64 MomongaCode.app into dist/desktop/MomongaCode-macos-arm64.dmg (+ .sha256)
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,10 +10,11 @@ TAG="v${VER}"
 OUT_DIR="dist/desktop"
 APP_BUNDLE="${OUT_DIR}/MomongaCode.app"
 STAGE_DIR="${OUT_DIR}/dmg-stage"
-DMG_NAME="MomongaCode-${TAG}-macos-arm64.dmg"
+DMG_NAME="MomongaCode-macos-arm64.dmg"
 DMG_PATH="${OUT_DIR}/${DMG_NAME}"
 
 test -d "${APP_BUNDLE}" || node scripts/desktop.ts --out-dir "${OUT_DIR}"
+test -x "${APP_BUNDLE}/Contents/MacOS/momonga" || { echo "ERROR: ${APP_BUNDLE}/Contents/MacOS/momonga missing. Build SEA binary first or pass --momonga-bin." >&2; exit 1; }
 rm -rf "${STAGE_DIR}" "${DMG_PATH}" "${DMG_PATH}.sha256"
 mkdir -p "${STAGE_DIR}"
 cp -R "${APP_BUNDLE}" "${STAGE_DIR}/MomongaCode.app"

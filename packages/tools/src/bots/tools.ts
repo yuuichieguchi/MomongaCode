@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type {
   BotHandoffRequest,
   BotInboxItem,
@@ -13,11 +14,11 @@ import type {
   BotTriggerRequest,
   BotTriggerResponse,
 } from '@momonga/protocol';
-import { BOT_MISSED_POLICIES } from '@momonga/protocol';
+import { BOT_MANAGE_TOOL_NAME, BOT_MISSED_POLICIES } from '@momonga/protocol';
 import { ToolInputError, defineTool } from '../types.ts';
 import type { AnyTool } from '../types.ts';
 
-export const BOT_MANAGE_TOOL_NAME = 'BotManage' as const;
+export { BOT_MANAGE_TOOL_NAME };
 
 const BOT_TOOL_TIMEOUT_MS = 30_000;
 
@@ -50,7 +51,6 @@ export type BotManageInput = {
   paused?: boolean;
   unreadOnly?: boolean;
   toBot?: string;
-  hopCount?: number;
   dryRun?: boolean;
 };
 
@@ -68,10 +68,36 @@ export type BotManageToolPort = {
 export type BotToolsOptions = {
   readonly port: BotManageToolPort;
   readonly currentBotId?: string;
+  readonly currentHopCount?: number;
+};
+
+const VALID_TRIGGER_KINDS = new Set(['schedule', 'file_watch', 'git_watch', 'manual', 'handoff']);
+const FORBIDDEN_WATCH_SEGMENTS = new Set(['.git', '.momonga', '.worktrees', '.momonga-worktrees']);
+
+const validateWatchPath = (rawPath: string): string => {
+  const trimmed = rawPath.trim();
+  if (trimmed === '') {
+    throw new ToolInputError('file_watch watchPaths entries must be non-empty relative paths');
+  }
+  if (path.isAbsolute(trimmed) || /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith('~')) {
+    throw new ToolInputError(`file_watch path "${trimmed}" must be relative to the bot folder`);
+  }
+  const normalized = trimmed.replaceAll('\\', '/');
+  const segments = normalized.split('/').filter((seg) => seg !== '' && seg !== '.');
+  if (segments.some((seg) => seg === '..')) {
+    throw new ToolInputError(`file_watch path "${trimmed}" must not escape the bot folder`);
+  }
+  if (segments.some((seg) => FORBIDDEN_WATCH_SEGMENTS.has(seg))) {
+    throw new ToolInputError(`file_watch path "${trimmed}" cannot target internal metadata directories (.git/.momonga)`);
+  }
+  return trimmed;
 };
 
 const buildTrigger = (input: BotManageInput): BotTrigger => {
   const kind = input.triggerKind ?? 'manual';
+  if (!VALID_TRIGGER_KINDS.has(kind)) {
+    throw new ToolInputError(`unsupported triggerKind "${String(kind)}": expected schedule, file_watch, git_watch, manual, or handoff`);
+  }
   if (kind === 'schedule') {
     let schedule: BotSchedule;
     if (input.cron !== undefined && input.cron.trim() !== '') {
@@ -93,7 +119,7 @@ const buildTrigger = (input: BotManageInput): BotTrigger => {
     if (!input.watchPaths || input.watchPaths.length === 0) {
       throw new ToolInputError('file_watch trigger requires watchPaths');
     }
-    return { kind: 'file_watch', paths: input.watchPaths };
+    return { kind: 'file_watch', paths: input.watchPaths.map(validateWatchPath) };
   }
   if (kind === 'git_watch') {
     return { kind: 'git_watch', ...(input.gitRefs ? { refs: input.gitRefs } : {}) };
@@ -112,10 +138,13 @@ export const createBotTools = (options: BotToolsOptions): AnyTool[] => [
     name: BOT_MANAGE_TOOL_NAME,
     tier: 'optional',
     deferByDefault: true,
+    planModePerCall: true,
+    output: 'harness',
     kind: 'other',
-    sideEffect: 'read_only',
+    sideEffect: 'write',
+    subjectKind: 'none',
     description:
-      'Inspect and operate safe Bot Mode workflows: check bot status, inspect a bot and its routines, read Bot Inbox items, create or update routines (with offline dryRun validation), trigger a bot run, or hand off work to another named bot. Human-only actions (permission mode changes, bypassPermissions, approval card resolution, webhook secrets, deleting bots, and clearing global pause) are intentionally excluded.',
+      'Inspect and operate safe Bot Mode workflows: check bot status, inspect a bot and its routines, read Bot Inbox items, create or update routines (with offline dryRun validation), trigger a bot run, or hand off work to another named bot. Human-only actions (permission mode changes, bypassPermissions, approval card resolution, webhook secrets, deleting bots, unpausing routines, and clearing global pause) are intentionally excluded.',
     conciseDescription: 'Inspect bots, inbox, and routines; create/update routines, trigger runs, or hand off work safely.',
     inputSchema: {
       type: 'object',
@@ -180,7 +209,7 @@ export const createBotTools = (options: BotToolsOptions): AnyTool[] => [
         },
         paused: {
           type: 'boolean',
-          description: 'Pause or unpause the routine.',
+          description: 'Set to true to pause the routine (unpausing a paused routine is human-only).',
         },
         unreadOnly: {
           type: 'boolean',
@@ -189,11 +218,6 @@ export const createBotTools = (options: BotToolsOptions): AnyTool[] => [
         toBot: {
           type: 'string',
           description: 'Target bot id or name for handoff.',
-        },
-        hopCount: {
-          type: 'integer',
-          minimum: 0,
-          description: 'Current handoff hop depth (bounded by maxHandoffHops).',
         },
         dryRun: {
           type: 'boolean',
@@ -214,18 +238,17 @@ export const createBotTools = (options: BotToolsOptions): AnyTool[] => [
       cron: '5-field cron string.',
       at: 'ISO-8601 timestamp.',
       missedPolicy: 'skip or coalesce.',
-      watchPaths: 'Watched paths.',
+      watchPaths: 'Relative watched paths.',
       gitRefs: 'Git refs.',
       enabled: 'Enable routine.',
-      paused: 'Pause routine.',
+      paused: 'Pause routine (true only).',
       unreadOnly: 'Unread items only.',
       toBot: 'Target bot.',
-      hopCount: 'Handoff hop count.',
       dryRun: 'Preview only.',
     },
     timeoutMs: BOT_TOOL_TIMEOUT_MS,
     title: (input) => `BotManage ${input.action}`,
-    subject: (input) => ({ kind: 'none', tool: `${BOT_MANAGE_TOOL_NAME}:${input.action}` }),
+    subject: () => ({ kind: 'none', tool: BOT_MANAGE_TOOL_NAME }),
     execute: async (input, ctx) => {
       const { action } = input;
       if (!BOT_MANAGE_ACTIONS.includes(action)) {
@@ -275,6 +298,9 @@ export const createBotTools = (options: BotToolsOptions): AnyTool[] => [
       }
       if (action === 'update_routine') {
         if (!input.routineId) throw new ToolInputError('update_routine requires routineId');
+        if (input.paused === false) {
+          throw new ToolInputError('Unpausing a paused routine is a human-only action; use MomongaBot UI or /bot routine resume.');
+        }
         const update: BotRoutineUpdateRequest = {
           ...(input.name === undefined ? {} : { name: input.name }),
           ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
@@ -308,7 +334,7 @@ export const createBotTools = (options: BotToolsOptions): AnyTool[] => [
             toBot: input.toBot,
             prompt: input.prompt,
             ...(options.currentBotId === undefined ? {} : { fromBotId: options.currentBotId }),
-            ...(input.hopCount === undefined ? {} : { hopCount: input.hopCount }),
+            ...(options.currentHopCount === undefined ? {} : { hopCount: options.currentHopCount }),
             ...(input.dryRun === undefined ? {} : { dryRun: input.dryRun }),
           },
           ctx.signal,

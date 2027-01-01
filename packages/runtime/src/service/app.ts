@@ -1358,6 +1358,8 @@ export const createRunRoutes = (deps: RunAppDeps): RunRoutes => {
       maxBodyBytes: deps.maxBodyBytes,
       closeSignal: deps.closeSignal,
       refuseWhileRetiring,
+      timers: deps.timers,
+      keepAliveMs: deps.keepAliveMs,
     });
   }
 

@@ -10,10 +10,11 @@ export const botCommand: SlashCommand = {
   subcommands: [
     { name: 'list', description: 'show bots, routines, and inbox counts' },
     { name: 'create', description: 'create a named bot' },
+    { name: 'remove', description: 'remove a named bot and its routines' },
     { name: 'pause', description: 'pause a bot or --all bots' },
     { name: 'resume', description: 'resume a bot or --all bots' },
     { name: 'run', description: 'trigger a manual run on a bot' },
-    { name: 'routine', description: 'add, list, or remove bot routines' },
+    { name: 'routine', description: 'add, list, pause, resume, or remove bot routines' },
     { name: 'inbox', description: 'list Bot inbox items and approval cards' },
     { name: 'approve', description: 'approve a pending Bot approval card' },
     { name: 'deny', description: 'deny a pending Bot approval card' },
