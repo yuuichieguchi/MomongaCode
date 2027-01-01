@@ -390,26 +390,6 @@ const scriptedReplyOf = (reply: DemoReply, callId: number): FakeScriptedReply =>
   };
 };
 
-const scriptAndRoutesOfReplies = (replies: readonly DemoReply[]): { script: FakeScriptedReply[]; routes: FakeRoute[] } => {
-  let toolCalls = 0;
-  const script: FakeScriptedReply[] = [];
-  const routes: FakeRoute[] = [];
-  for (const reply of replies) {
-    const callId = 'tool' in reply ? (toolCalls += 1) : 0;
-    const scripted = scriptedReplyOf(reply, callId);
-    if (reply.match !== undefined) {
-      const needle = reply.match;
-      routes.push({
-        match: (body) => JSON.stringify(body).includes(needle),
-        reply: scripted,
-      });
-    } else {
-      script.push(scripted);
-    }
-  }
-  return { script, routes };
-};
-
 const lastUserMessageText = (body: unknown): string => {
   if (typeof body !== 'object' || body === null || !('messages' in body)) return '';
   const messages = (body as { messages?: unknown }).messages;
@@ -422,6 +402,31 @@ const lastUserMessageText = (body: unknown): string => {
     }
   }
   return '';
+};
+
+const scriptAndRoutesOfReplies = (replies: readonly DemoReply[]): { script: FakeScriptedReply[]; routes: FakeRoute[] } => {
+  let toolCalls = 0;
+  const script: FakeScriptedReply[] = [];
+  const lastUserRoutes: FakeRoute[] = [];
+  const fallbackRoutes: FakeRoute[] = [];
+  for (const reply of replies) {
+    const callId = 'tool' in reply ? (toolCalls += 1) : 0;
+    const scripted = scriptedReplyOf(reply, callId);
+    if (reply.match !== undefined) {
+      const needle = reply.match;
+      lastUserRoutes.push({
+        match: (body) => lastUserMessageText(body).includes(needle),
+        reply: scripted,
+      });
+      fallbackRoutes.push({
+        match: (body) => JSON.stringify(body).includes(needle),
+        reply: scripted,
+      });
+    } else {
+      script.push(scripted);
+    }
+  }
+  return { script, routes: [...lastUserRoutes, ...fallbackRoutes] };
 };
 
 const factorySeedRoutesOf = (seed: DemoFactorySeedSpec | undefined): FakeRoute[] => {
@@ -672,7 +677,7 @@ const firstClickOrigin = (to: CellPoint): CellPoint => {
 type BrowserSurface = 'webui-desktop' | 'webui-mobile';
 
 const WEBUI_VIEWPORTS: Readonly<Record<BrowserSurface, { readonly width: number; readonly height: number; readonly deviceScaleFactor: number; readonly mobile: boolean }>> = {
-  'webui-desktop': { width: 1414, height: 730, deviceScaleFactor: 1.25, mobile: false },
+  'webui-desktop': { width: 1414, height: 730, deviceScaleFactor: 1, mobile: false },
   'webui-mobile': { width: 390, height: 740, deviceScaleFactor: 2, mobile: true },
 };
 

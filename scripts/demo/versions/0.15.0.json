@@ -48,8 +48,8 @@
     {
       "id": "intake-and-qa-gate",
       "surface": "webui-desktop",
-      "badge": "1/3 · Live Floor, Rule Forge & QA Gate",
-      "caption": "1/3  Six operator bays run live — log a defect, watch it clear QA, and inspect its stamped proof drawer.",
+      "badge": "1/4 · Live Floor, Rule Forge & QA Gate",
+      "caption": "1/4  Six operator bays run live — log a defect, watch it clear QA, and inspect its stamped proof drawer.",
       "steps": [
         { "do": "hold", "ms": 100 },
         { "do": "clickWeb", "selector": "#mode-factory-btn", "zoom": 1.0 },
@@ -71,8 +71,8 @@
     {
       "id": "release-qa-gate",
       "surface": "webui-desktop",
-      "badge": "2/3 · One-Click Release N",
-      "caption": "2/3  Click Release directly on the 3D QA Gate — the barrier lifts and ships all four verified crates live.",
+      "badge": "2/4 · One-Click Release N",
+      "caption": "2/4  Click Release directly on the 3D QA Gate — the barrier lifts and ships all four verified crates live.",
       "steps": [
         { "do": "clickWeb", "selector": "#mf-approve-all-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#mf-batch-confirm", "maxMs": 10000 },
@@ -85,8 +85,8 @@
     {
       "id": "build-worktree-factorymanage",
       "surface": "webui-desktop",
-      "badge": "3/3 · Work Orders via FactoryManage",
-      "caption": "3/3  Queue Work Orders from chat with FactoryManage — verified crates ride straight through the QA Gate.",
+      "badge": "3/4 · Work Orders via FactoryManage",
+      "caption": "3/4  Queue Work Orders from chat with FactoryManage — verified crates ride straight through the QA Gate.",
       "steps": [
         { "do": "clickWeb", "selector": "#mode-code-btn", "zoom": 1.0 },
         { "do": "waitWeb", "selector": "#composer-input", "maxMs": 10000 },
@@ -103,9 +103,37 @@
         { "do": "waitWeb", "text": "Released 1 ticket(s)", "maxMs": 10000 },
         { "do": "hold", "ms": 1500 }
       ]
+    },
+    {
+      "id": "momongabot-messenger",
+      "surface": "webui-desktop",
+      "badge": "4/4 · MomongaBot 3-Pane Messenger & Routines",
+      "caption": "4/4  Switch to MomongaBot — chat directly with any operator in its isolated worktree and schedule daily routines.",
+      "steps": [
+        { "do": "clickWeb", "selector": "#mode-bot-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#mbot-list .mbot-row", "maxMs": 10000 },
+        { "do": "hold", "ms": 800 },
+        { "do": "clickWeb", "selector": ".mbot-row", "text": "Reviewer", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "Reviewer's workspace", "maxMs": 10000 },
+        { "do": "hold", "ms": 700 },
+        { "do": "typeWeb", "selector": "#mbot-message-input", "text": "Run the test suite in an isolated worktree and check for regressions.", "submit": true, "zoom": 1.0 },
+        { "do": "waitWeb", "text": "All 2 tests passed in isolated worktree", "maxMs": 10000 },
+        { "do": "hold", "ms": 1200 },
+        { "do": "clickWeb", "selector": "#mbot-add-routine-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#mbot-routine-form input[name=\"name\"]", "maxMs": 10000 },
+        { "do": "typeWeb", "selector": "#mbot-routine-form input[name=\"name\"]", "text": "Nightly test check", "submit": false, "zoom": 1.0 },
+        { "do": "typeWeb", "selector": "#mbot-routine-form textarea[name=\"prompt\"]", "text": "Run node --test and summarize regressions.", "submit": false, "zoom": 1.0 },
+        { "do": "clickWeb", "selector": "#mbot-routine-form button[type=\"submit\"]", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "Every day at 9:00 AM", "maxMs": 10000 },
+        { "do": "hold", "ms": 1500 }
+      ]
     }
   ],
   "replies": [
+    {
+      "match": "Run the test suite in an isolated worktree",
+      "text": "All 2 tests passed in isolated worktree (0 regressions). Verified src/app.test.mjs cleanly — ready to ship."
+    },
     {
       "match": "Factory Self-Improvement Task #",
       "text": "Root cause identified: empty-input edge cases were skipped.\n\nFACTORY_RULE_JSON: {\"target\":\"factory/tests\",\"text\":\"Always verify empty-input and whitespace edge cases before declaring tests clean.\",\"scope\":\"project\"}"
