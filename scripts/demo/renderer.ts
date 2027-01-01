@@ -553,8 +553,10 @@ export const buildCompositorHtml = (plan: DemoPlan, recording: DemoRecording): s
     margin-bottom: 42px;
   }
   .install-box {
-    width: 780px;
+    min-width: 780px;
+    max-width: 1520px;
     height: 76px;
+    gap: 24px;
     border-radius: 14px;
     background: #262538;
     border: 2px solid #383752;

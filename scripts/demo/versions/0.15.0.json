@@ -1,0 +1,120 @@
+{
+  "subtitle": "MomongaFactory — self-improving bot team & dual-lane software factory with isolated worktrees and human approval gates.",
+  "installCommand": "curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash",
+  "websiteUrl": "https://momongacode.com",
+  "highlights": [
+    "Self-Improving Rules Loop",
+    "Isolated Build Worktrees",
+    "One-Click Approve N Gate"
+  ],
+  "project": {
+    "gitCommit": true,
+    "files": {
+      ".gitignore": ".momonga/\n",
+      ".momonga/settings.json": "{\n  \"permissions\": {\n    \"defaultMode\": \"acceptEdits\"\n  },\n  \"memory\": {\n    \"reflection\": { \"enabled\": false }\n  }\n}\n",
+      "package.json": "{\n  \"name\": \"factory-demo\",\n  \"type\": \"module\"\n}\n",
+      "src/app.ts": "export const verifiedHandler = (input: string): string => {\n  return input.trim();\n};\n",
+      "src/app.test.mjs": "import assert from 'node:assert/strict';\nimport test from 'node:test';\n\nconst trim = (input) => input.trim();\n\ntest('verifiedHandler trims surrounding spaces', () => {\n  assert.equal(trim('  momonga  '), 'momonga');\n});\n\ntest('verifiedHandler keeps inner spaces', () => {\n  assert.equal(trim(' flying squirrel '), 'flying squirrel');\n});\n"
+    }
+  },
+  "scenes": [
+    {
+      "id": "improve-and-review",
+      "surface": "webui-desktop",
+      "badge": "1/3 · Improve Lane & Rule Review",
+      "caption": "1/3  Log a recurring mistake — your bot drafts a standing rule, runs replay verification, and opens it for review.",
+      "steps": [
+        { "do": "hold", "ms": 100 },
+        { "do": "clickWeb", "selector": "#mode-bot-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#mbot-empty-create-btn", "maxMs": 10000 },
+        { "do": "clickWeb", "selector": "#mbot-empty-create-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#mbot-create-form input[name=\"name\"]", "maxMs": 10000 },
+        { "do": "typeWeb", "selector": "#mbot-create-form input[name=\"name\"]", "text": "Scheduler", "submit": false, "zoom": 1.0 },
+        { "do": "typeWeb", "selector": "#mbot-create-form textarea[name=\"instructions\"]", "text": "Guard test edge cases and draft concise standing rules.", "submit": false, "zoom": 1.0 },
+        { "do": "clickWeb", "selector": "#mbot-create-form button[type=\"submit\"]", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "Scheduler is ready", "maxMs": 10000 },
+        { "do": "clickWeb", "selector": "#mode-factory-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#mf-add-mistake-btn", "maxMs": 10000 },
+        { "do": "clickWeb", "selector": "#mf-add-mistake-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#mf-f-title", "maxMs": 10000 },
+        { "do": "typeWeb", "selector": "#mf-f-title", "text": "Skipped edge-case test check", "submit": false, "zoom": 1.0 },
+        { "do": "typeWeb", "selector": "#mf-f-desc", "text": "Bot reported green without checking empty-input edge cases.", "submit": false, "zoom": 1.0 },
+        { "do": "clickWeb", "selector": "#mf-create-form button[type=\"submit\"]", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "Test passed", "maxMs": 10000 },
+        { "do": "hold", "ms": 900 },
+        { "do": "clickWeb", "selector": ".mf-card-review", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "target: factory/tests", "maxMs": 10000 },
+        { "do": "hold", "ms": 1400 },
+        { "do": "clickWeb", "selector": "#mf-drawer-close", "zoom": 1.0 }
+      ]
+    },
+    {
+      "id": "approve-live-rule",
+      "surface": "webui-desktop",
+      "badge": "2/3 · One-Click Approve N Gate",
+      "caption": "2/3  Approve N activates verified rules live while skipping conflicts or failures automatically.",
+      "steps": [
+        { "do": "clickWeb", "selector": "#mf-approve-all-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#mf-batch-confirm", "maxMs": 10000 },
+        { "do": "hold", "ms": 900 },
+        { "do": "clickWeb", "selector": "#mf-batch-confirm", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "0 repeats", "maxMs": 10000 },
+        { "do": "hold", "ms": 1300 }
+      ]
+    },
+    {
+      "id": "build-lane-factorymanage",
+      "surface": "webui-desktop",
+      "badge": "3/3 · Build Lane with FactoryManage",
+      "caption": "3/3  Queue Build tasks from chat with FactoryManage — verified in isolated worktrees before human approval.",
+      "steps": [
+        { "do": "clickWeb", "selector": "#mode-code-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#composer-input", "maxMs": 10000 },
+        { "do": "typeWeb", "selector": "#composer-input", "text": "Queue a Build task \"Add empty-input handler test\" with FactoryManage.", "submit": true, "zoom": 1.0 },
+        { "do": "waitWeb", "text": "Queued Build item", "maxMs": 10000 },
+        { "do": "hold", "ms": 1000 },
+        { "do": "clickWeb", "selector": "#mode-factory-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "Add empty-input handler test", "maxMs": 10000 },
+        { "do": "waitWeb", "selector": ".mf-card-review", "maxMs": 10000 },
+        { "do": "waitWeb", "text": "Test passed", "maxMs": 10000 },
+        { "do": "hold", "ms": 1000 },
+        { "do": "clickWeb", "selector": "#mf-approve-all-btn", "zoom": 1.0 },
+        { "do": "waitWeb", "selector": "#mf-batch-confirm", "maxMs": 10000 },
+        { "do": "clickWeb", "selector": "#mf-batch-confirm", "zoom": 1.0 },
+        { "do": "waitWeb", "text": "Shipped", "maxMs": 10000 },
+        { "do": "hold", "ms": 1500 }
+      ]
+    }
+  ],
+  "replies": [
+    {
+      "match": "Factory Self-Improvement Task #",
+      "text": "Root cause identified: empty-input edge cases were skipped.\n\nFACTORY_RULE_JSON: {\"target\":\"factory/tests\",\"text\":\"Always verify empty-input and whitespace edge cases before declaring tests clean.\",\"scope\":\"project\"}"
+    },
+    {
+      "match": "Factory Build Task #",
+      "text": "Added the empty-input edge case test in the isolated git worktree and verified all checks pass."
+    },
+    {
+      "tool": "LoadTools",
+      "args": {
+        "names": ["FactoryManage"]
+      }
+    },
+    {
+      "tool": "FactoryManage",
+      "args": {
+        "action": "create_task",
+        "title": "Add empty-input handler test",
+        "description": "Add an empty-input edge case test in an isolated git worktree.",
+        "category": "tests"
+      }
+    },
+    {
+      "text": "Queued Build item #102 \"Add empty-input handler test\" via FactoryManage."
+    },
+    {
+      "text": "Open MomongaFactory to review and approve #102"
+    }
+  ]
+}
