@@ -12,6 +12,7 @@ type BurnDown = { kinds: Partial<Record<TimeSyncKind, number>>; owner: string };
 
 const KEPT: Readonly<Record<string, Kept>> = {
   'packages/cli/test/broken-pipe-entry.ts': { kinds: { 'timer wait': 1 }, reason: 'the flooding command gives the event loop a turn so that the broken pipe of its output is delivered while it still writes: the turn is the event the case needs' },
+  'packages/cli/test/tui/screen-history-view-frames.test.tsx': { kinds: { 'wall-clock reading': 1 }, reason: "Ink wraps onRender in es-toolkit/compat's throttle, whose trailing flush enforces a real wall-clock cooldown with no idle event" },
   'packages/eval/test/runner.test.ts': { kinds: { 'timer wait': 2 }, reason: 'node reports an unhandled rejection only after a macrotask: the turn is the event the case waits for' },
   'packages/foundation/test/file-pattern-linear.test.ts': { kinds: { 'timer wait': 1 }, reason: 'a backtracking matcher blocks its thread so no test timeout can fire: the bound that ends the worker running the pathological rule is the only way such a regression fails instead of holding the run' },
   'packages/foundation/test/outbound-trust-off-loop.test.ts': { kinds: { 'wall-clock reading': 1 }, reason: 'the fake worker spends a fixed span of CPU so the case can show it runs off the event loop' },
