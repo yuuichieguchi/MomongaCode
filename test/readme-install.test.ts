@@ -33,8 +33,8 @@ const blocksOf = (section: string): Block[] => {
 describe('README section 1 and the installers of the site', () => {
   it('names the two installers of the site with their tabs, languages and commands', () => {
     expect(INSTALLERS).toEqual([
-      { file: 'install.sh', source: 'scripts/install.sh', tab: 'macOS and Linux', language: 'sh', command: 'curl -fsSL https://momongacode.com/install.sh | bash' },
-      { file: 'install.ps1', source: 'scripts/install.ps1', tab: 'Windows, in PowerShell', language: 'powershell', command: 'irm https://momongacode.com/install.ps1 | iex' },
+      { file: 'install.sh', source: 'scripts/install.sh', tab: 'macOS and Linux', language: 'sh', command: 'curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash' },
+      { file: 'install.ps1', source: 'scripts/install.ps1', tab: 'Windows, in PowerShell', language: 'powershell', command: "$env:MOMONGA_INSTALL_DESKTOP='1'; irm https://momongacode.com/install.ps1 | iex" },
     ]);
   });
 

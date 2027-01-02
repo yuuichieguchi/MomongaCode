@@ -1,6 +1,6 @@
 # MomongaCode
 
-MomongaCode is an open-source coding agent for your terminal and browser that stops false-done edits on real codebases. Every `Edit` and `Write` that changes an exported symbol reports referencing callers, co-change contract files, static mismatches, and caller LSP errors right inside the tool result, and a non-destructive completion gate checks structural oracles, impacted LSP diagnostics, and auto-discovered impacted tests before a run can finish. `CodeGraph` and `OracleCheck` load eagerly on `64K+` models while still fitting `4K-16K` local windows, live sessions hand off between terminal UI, browser, and mobile over LAN (`momonga --webui`, `/webui --lan`), and commands run inside an operating-system sandbox. The command is `momonga`.
+MomongaCode is an open-source coding agent with a lightweight native Desktop App, autonomous MomongaBot & MomongaFactory workflows, and automatic false-done prevention across real codebases. Runs locally or with hosted models inside an OS sandbox; the command is `momonga`.
 
 
 ## 1. Installation
@@ -8,26 +8,59 @@ MomongaCode is an open-source coding agent for your terminal and browser that st
 macOS and Linux:
 
 ```sh
-curl -fsSL https://momongacode.com/install.sh | bash
+curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash
 ```
 
 Windows, in PowerShell:
 
 ```powershell
-irm https://momongacode.com/install.ps1 | iex
+$env:MOMONGA_INSTALL_DESKTOP='1'; irm https://momongacode.com/install.ps1 | iex
 ```
 
-Then connect a local server (like Ollama, LM Studio, or Phollama) or a hosted model and run a first prompt, as [Getting Started](#3-getting-started) shows.
+Drop `MOMONGA_INSTALL_DESKTOP=1` to install the CLI only, then connect a local or hosted model in [Getting Started](#3-getting-started).
 
 ## 2. Why MomongaCode?
 
-MomongaCode stops false-done edits on real repositories while keeping context lean across both `64K+` hosted or local models and tight `4K-16K` local windows:
+A native desktop coding agent built for autonomous multi-bot workflows, zero false-done edits, and lean local-or-hosted context:
 
-- **Small-Window & Token Efficiency Engineering**
+- **Native Desktop App**
+- **MomongaBot**
+- **MomongaFactory**
 - **Evolving CodeGraph Oracles**
-- **Capability-Aware Prompts for Local & Hosted Models**
+- **Small-Window & Token Efficiency Engineering**
 - **Adaptive Agent Memory & Context Orchestration**
-- **Output Clarity Engineering**
+
+### Native Desktop App
+
+A lightweight native WebView desktop app for macOS, Linux, and Windows—zero Electron, automatic daemon management, and tray presence only while bots run.
+
+- **Platform-native shell (`MomongaCode.app` / `momonga --desktop`):** Wraps the embedded Web UI in `WKWebView` (macOS), `GTK3+WebKitGTK` (Linux), or `Win32+WebView2` with browser fallback (Windows).
+- **Safe, automatic daemon lifecycle:** Starts and stops the local daemon with a loopback token, switches repository folders in-place, shows a safe onboarding banner when no model is configured (no automatic sign-in), and keeps running in the menu bar or system tray only while bots are active.
+
+### MomongaBot
+
+Named autonomous bots run in isolated git worktrees on schedules or triggers, guarded by Auto-Review, interactive Approval Cards, and daily budgets.
+
+- **Isolated, scheduled, and event-driven:** Manage multiple named bots via `/bot`, `momonga bot`, or the deferred `BotManage` tool (excluding human-only authority changes). Bots run in dedicated git worktrees (fail-closed if worktree creation fails) with `cron`, `every`, and `at` schedules (`skip` missed slots by default; `coalesce` optional), `file_watch`, `git_watch`, Bearer-authenticated loopback `webhook` triggers, and bot-to-bot handoff with server-tracked hop bounds.
+- **Human guardrails by default:** Defaults to `auto` Auto-Review with interactive Approval Cards (`Allow once`, `Always allow`, `Deny`) and 24-hour expiry auto-deny, daily USD budgets, and auto-pause after 3 consecutive failures. Bot instructions act strictly as system instructions (bots wait until your first message or routine fire). Use `/bot routine pause <id>` / `/bot routine resume <id>` to manage paused routines. Human-only mutations (permission modes, approvals, webhook secrets, deleting bots, unpausing routines, and clearing global pause) stay restricted to the UI and CLI.
+
+### MomongaFactory
+
+A 2.5D isometric software factory that pairs isolated Build lanes with a self-improving Improve rule forge behind a one-click Release gate.
+
+- **Live isometric factory floor (`/factory`, `momonga factory`, `FactoryManage`):** Operates up to 16 double-sided Momonga operator bays, robotic welding arms, 2-tier Intake steel racks and feed belt, parallel Assembly spurs, a Glass QA Cleanroom with laser scan and physical **`Release N`** switch anchored atop the barrier gate, and Dispatch Dock wooden shipping pallets. Includes floating crate hover cards, a slide-over Ticket Inspector Drawer, operator bay filtering, live search dimming/highlighting, and pan/zoom (`+`/`-`/`Fit`, drag, scroll).
+- **Dual-lane autonomy with safe dispatch:** **Build** runs code items in isolated git worktrees verified by CodeGraph Oracles and `git merge-tree` dry-run before human release. **Improve** ingests recurring bot failures into Defect Intake, drafts standing rules in Rule Forge, runs parse and replay checks, and tracks `0 defects` after activation in Live Rules. One-click **`Release N`** deploys only verified, conflict-free tickets; auto-feed runs `maxConcurrent` bays (`1..12`, default `3`) with exponential retry backoff (max 3), linked to bot budgets and `Pause All`. Security-safe operations are exposed via deferred `FactoryManage` (`sideEffect: 'write'`, `planModePerCall: true`).
+
+### Evolving CodeGraph Oracles
+
+Automatic post-write blast radius and a non-destructive completion gate catch broken callers, forbidden edges, and failing impacted tests across real monorepos. Nothing to set up: protection runs automatically on every file edit and before completion.
+
+- **Live post-write blast radius on `Edit` and `Write`.** Changing an exported signature, removing an export, or mutating a destructured options object or exported `interface`/`type` immediately follows multi-hop barrel re-exports (`index.ts`, `@scope/pkg`, `__init__.py`, `pub use`) across up to `5,000` incrementally cached source files and appends referencing callers, `co_change` companion files, static arity/property/reference mismatches, and caller LSP `[error]` diagnostics directly to the tool output. Body-only edits skip the scan with zero added latency.
+- **Mined and proved against your history.** Three deterministic predicates (`co_change`, `forbid_edge`, and `impact_verified`, including intra-package `packages/<pkg>/src/<layer>/` edges) are mined from up to `30` recent commits (`600` prioritized source files per commit) and replayed against consecutive historical commits. Only rules with zero false positives become active (`.momonga/oracles.json`), and workspace-wide `impact_verified` always runs.
+- **Non-destructive completion gate with `tsc --noEmit` and impacted tests.** On a violation at Stage 1, MomongaCode keeps valid edits on disk for incremental repair (up to 2 retries), checks LSP errors across modified and impacted files, runs zero-config `tsc --noEmit` when TypeScript files change and no manual check command is set, and runs auto-discovered impacted tests inside the OS sandbox. When a broken caller or contract is caught and fixed, a one-line `Caught before completion:` notice reports it. If a change is intentional, `/oracle override <rule-id>` demotes the rule.
+- **Measured on a multi-package monorepo suite and a 4B local model.** Across `6` multi-package monorepo false-done cases, MomongaCode caught `6/6` cross-package breaks (`0` false positives, `0` false-done) where standard public-test loops shipped `6/6` false-done edits; on MomongaCode's own `1,704` source files, warm cached rebuilds finish in about `40ms`. End-to-end through `momonga -p` with `qwen3.5:4b` on a Colab T4 (`32,768`-token window), false-done dropped from `6/6` to `1/6`, with `4/6` passing both public and hidden contract suites and `1/6` hard-blocked on a forbidden package edge (`packages/eval/results/real-llm-monorepo-false-done.json`). With `qwen3.5:4b` on `6` earlier cases and `4` arms, the oracle arm reached `4/6` strict passes and `6/6` public test passes, against `3/6` and `5/6` for the baseline, a static skill prompt, and graph-only context, with `0` backtest false positives.
+
+See [Evolving oracles](evolving-oracles.md) for how it works, the monorepo suite and scale numbers, all `24` runs of the `qwen3.5:4b` eval, and the `/oracle` commands.
 
 ### Small-Window & Token Efficiency Engineering
 
@@ -101,43 +134,9 @@ See [Natural-language prompt recipes](#natural-language-prompt-recipes) for copy
 
 All of these optimizations are on by default and can be toggled individually (see [Configuration](#6-configuration)).
 
-### Desktop App and Bot Mode
-
-Install the native Desktop App (macOS `.dmg`, Linux `.AppImage`, Windows `.exe`) with the installer flag:
-
-```sh
-curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash
-```
-
-- **Native Desktop App (`momonga --desktop`):** Lightweight platform-native WebView wrapper (`WKWebView` / `WebKitGTK` / `WebView2` with browser fallback, no Electron) that launches the local daemon with a loopback token, lets you switch folders cleanly, shows a safe onboarding banner when no model is configured (no automatic sign-in), and stays in the menu bar / system tray only while bots are active.
-- **MomongaBot (`/bot`, `momonga bot`, `BotManage`):** Configure multiple named bots isolated in dedicated git worktrees (fail-closed if worktree creation fails) with `auto` Auto-Review by default, scheduled (`cron`, `every`, `at` with `skip` missed slots by default; `coalesce` optional) and event-driven (`file_watch`, `git_watch`, loopback Bearer `webhook`) routines, bot-to-bot handoff with server-tracked hop bounds, Approval Cards (`Allow once`, `Always allow`, `Deny`) with 24-hour expiry auto-deny, daily USD budgets, and auto-pause after 3 consecutive failures. Bot instructions act strictly as system instructions (bots wait until your first message or routine fire). Use `/bot routine pause <id>` / `/bot routine resume <id>` to manage paused routines. AI tools expose only security-safe operations via the deferred optional `BotManage` tool (`sideEffect: 'write'`, `planModePerCall: true`; human-only mutations such as permission mode changes, approvals, webhook secrets, deleting bots, unpausing routines, and clearing global pause stay restricted to the UI and CLI).
-- **MomongaFactory (`/factory`, `momonga factory`, `FactoryManage`):** Dual-lane autonomous software factory rendered as a full-screen 2.5D isometric live factory floor (up to 16 double-sided Momonga operator bays, robotic welding arms with live sparks, 2-tier Intake steel racks and feed belt, parallel Assembly spurs, Glass QA Cleanroom with laser scan and physical **`Release N`** switch anchored atop the barrier gate, and Dispatch Dock wooden shipping pallets). Supports rich floating crate hover cards, slide-over Ticket Inspector Drawer on crate click, operator bay filtering, live search dimming/highlighting, and pan/zoom (`+`/`-`/`Fit`, drag, scroll). Combines **Build** (code items executed in isolated git worktrees, verified with CodeGraph Oracles and `git merge-tree` dry-run before human release and merge) and **Improve** (self-improving loop that ingests recurring bot failures into Defect Intake, drafts standing rules in Rule Forge, runs rule parse and replay checks, and tracks `0 defects` after activation in Live Rules). One-click **`Release N`** deploys only verified, conflict-free tickets and holds conflicted or failing items automatically. Auto-feed runs up to `maxConcurrent` parallel operator bays (`1..12`, default `3`) with exponential retry backoff (max 3), linked to bot budgets and `Pause All`. Security-safe operations are exposed via the deferred optional `FactoryManage` tool (`sideEffect: 'write'`, `planModePerCall: true`; human-only approval, batch approval, rejection, deletion, resume, and config mutations stay restricted to the UI and CLI).
-
-### Evolving CodeGraph Oracles
-
-MomongaCode detects broken callers, missing companion files, forbidden import edges, compiler errors, and failing impacted tests automatically across multi-package monorepos so a model cannot declare a change done while something downstream is still broken. Nothing to set up: protection runs automatically on every file edit and before completion.
-
-- **Live post-write blast radius on `Edit` and `Write`.** Changing an exported signature, removing an export, or mutating a destructured options object or exported `interface`/`type` immediately follows multi-hop barrel re-exports (`index.ts`, `@scope/pkg`, `__init__.py`, `pub use`) across up to `5,000` incrementally cached source files and appends referencing callers, `co_change` companion files, static arity/property/reference mismatches, and caller LSP `[error]` diagnostics directly to the tool output. Body-only edits skip the scan with zero added latency.
-- **Mined and proved against your history.** Three deterministic predicates (`co_change`, `forbid_edge`, and `impact_verified`, including intra-package `packages/<pkg>/src/<layer>/` edges) are mined from up to `30` recent commits (`600` prioritized source files per commit) and replayed against consecutive historical commits. Only rules with zero false positives become active (`.momonga/oracles.json`), and workspace-wide `impact_verified` always runs.
-- **Non-destructive completion gate with `tsc --noEmit` and impacted tests.** On a violation at Stage 1, MomongaCode keeps valid edits on disk for incremental repair (up to 2 retries), checks LSP errors across modified and impacted files, runs zero-config `tsc --noEmit` when TypeScript files change and no manual check command is set, and runs auto-discovered impacted tests inside the OS sandbox. When a broken caller or contract is caught and fixed, a one-line `Caught before completion:` notice reports it. If a change is intentional, `/oracle override <rule-id>` demotes the rule.
-- **Measured on a multi-package monorepo suite and a 4B local model.** Across `6` multi-package monorepo false-done cases, MomongaCode caught `6/6` cross-package breaks (`0` false positives, `0` false-done) where standard public-test loops shipped `6/6` false-done edits; on MomongaCode's own `1,704` source files, warm cached rebuilds finish in about `40ms`. End-to-end through `momonga -p` with `qwen3.5:4b` on a Colab T4 (`32,768`-token window), false-done dropped from `6/6` to `1/6`, with `4/6` passing both public and hidden contract suites and `1/6` hard-blocked on a forbidden package edge (`packages/eval/results/real-llm-monorepo-false-done.json`). With `qwen3.5:4b` on `6` earlier cases and `4` arms, the oracle arm reached `4/6` strict passes and `6/6` public test passes, against `3/6` and `5/6` for the baseline, a static skill prompt, and graph-only context, with `0` backtest false positives.
-
-See [Evolving oracles](evolving-oracles.md) for how it works, the monorepo suite and scale numbers, all `24` runs of the `qwen3.5:4b` eval, and the `/oracle` commands.
-
-### Capability-Aware Prompts for Local & Hosted Models
-
-MomongaCode builds its system prompt from measured server and model capabilities—never hardcoded model names—so local Ollama, LM Studio, or Phollama models and hosted models alike get concise, cache-friendly instructions.
-
-- **Three-tier modular assembly for prompt caching.** An immutable core tier comes first (preserving the longest provider cache prefix across turns and folders), followed by active tool guidelines and capability-driven execution rules, with session-specific environment and data-boundary details placed last.
-- **Explicit four-tier instruction hierarchy.** System safety and truthfulness rules come first, followed by the user's direct messages, developer instructions (closest `AGENTS.md` over parent and user `AGENTS.md`), and external data (tool outputs, attached files, user shell outputs, and MCP content—always fenced as data, never instructions).
-- **Five core behavioral principles.** Evidence first (inspect before editing; never claim unverified work), root cause first (diagnose failures and refusals instead of retrying blindly), minimal scope, verify changes, and handle uncertainty without guessing.
-- **Data-driven adaptation without model-name branches.** Parallel read guidance is injected only when `parallelToolCalls` is measured as supported; step-by-step vs. goal-focused execution guidance adapts from configured `effort`; concise phrasing activates automatically for small context windows or when `tools.conciseDescriptions` is enabled; guidelines for inactive or denied tools are omitted completely.
-- **Constraint-aware auditing.** `packages/eval` audits the prompt matrix against explicit constraints—token budgets, four-tier precedence, zero inactive-tool leakage, capability alignment, and stable cache prefixes—so additions cannot bloat or contradict existing rules.
-- **Auto-detected local servers and hybrid escalation.** Auto-detect local Ollama, LM Studio, and Phollama servers from `/model` (`+ Add a model`), run managed local servers such as Apple's `fm`, and escalate hard architectural questions to a stronger model on demand with `/advisor` or switch models mid-session with `/model`.
-
 ### Adaptive Agent Memory & Context Orchestration
 
-In MomongaCode, repository memory and context compaction are built by the runtime from recorded events, keeping long sessions sharp even on small local models.
+HMAC-sealed repository memory, taint tracking, auto-review, and budgeted compaction keep long sessions accurate without manual cleanup.
 
 #### Evidence, taint, and cryptographic seals
 
@@ -184,25 +183,18 @@ Three automatic background loops keep long-running sessions fast and relevant wi
 - **Enforced standing rules (`/rule`):** Apply rules to a single folder or globally. Rules added with `--deny` or `--ask` are enforced by the permission system—not merely pasted into the prompt.
 - **Benchmarked compaction improvements (`/context improve`):** Generates candidate compaction guidelines and benchmarks them against your current guideline; nothing takes effect until you explicitly adopt a winner with `/context guideline adopt`.
 
-### Output Clarity Engineering
-
-MomongaCode separates everyday terminal responses from high-stakes technical documents, optimizing everyday replies at zero extra latency while offering bounded, codebase-verified revision on demand.
-
-- **Everyday Edit Policy and `/style`.** Every response follows a built-in Edit Policy: match length to the weight of the ask, drop filler and visible-action narration, separate verified facts from inferences, cite exact file paths, and never invent facts absent from code or user input. Switch between `standard`, `concise`, and `explanatory` with `/style [standard|concise|explanatory] [--session] | reset` (stored under `output.style` unless `--session` is passed).
-- **Bounded document revision with `/polish`.** Run `/polish [<file>] [--audience <reader>]` to polish the previous assistant response or a chosen file for a specific reader (default: repository developers). Instead of fragile numeric scores, the workflow identifies concrete defects (`undefined_term`, `missing_context`, `logical_gap`, `vague_action`, `excessive_abstraction`), checks technical claims against the actual codebase via read-only tools, applies localized edits only to high/medium defects within a hard two-iteration bound, lists unresolvable gaps as unresolved items rather than guessing, and applies file changes through the normal confirmation flow.
-
 > **Sandbox and formal verification:** MomongaCode also runs commands inside an OS sandbox and backs its permission rules, skills, and ledgers with Z3 proofs and 44 TLA+ specifications—see [Formal verification](verification.md) and [Threat model](threat-model.md).
 
 ## 3. Getting Started
 
-Launch the browser Web UI in your repository:
+Open the **MomongaCode Desktop App** (`MomongaCode.app` on macOS, or run `momonga --desktop` in your repository):
 
 ```sh
 cd your-repository
-momonga --webui
+momonga --desktop
 ```
 
-Pass `--lan` to print a QR code and continue from a phone or tablet over local Wi-Fi:
+For browser-only use or phone/tablet handoff over local Wi-Fi (prints a QR code):
 
 ```sh
 momonga --webui --lan
@@ -278,7 +270,7 @@ For non-interactive shell setup, store the key in the OS secret store with `momo
 
 ### The first prompt
 
-Type a request in the browser Web UI or terminal UI and press Enter. A line that starts with `/` is a command to the session instead: typing `/` lists the commands that match what you have typed, `/help` lists every command and key, `/model` switches the model, `/mode` changes the permission mode, `/webui` hands off to the browser, `/inspect` shows live token and prompt-cache usage, `/clear` starts a new session, and `/exit` leaves. [Interactive session](#interactive-session) describes the commands you will use most, [Browser Web UI](#browser-web-ui) covers the browser interface, and [the reference](reference.md#slash-commands) lists them all.
+Type a request in the Desktop App, browser Web UI, or terminal UI and press Enter. A line that starts with `/` is a command to the session instead: typing `/` lists the commands that match what you have typed, `/help` lists every command and key, `/factory` operates MomongaFactory, `/bot` manages MomongaBot, `/model` switches the model, `/mode` changes the permission mode, `/webui` hands off to the browser, `/inspect` shows live token and prompt-cache usage, `/clear` starts a new session, and `/exit` leaves. [Interactive session](#interactive-session) describes the commands you will use most, [Browser Web UI](#browser-web-ui) covers the browser interface, and [the reference](reference.md#slash-commands) lists them all.
 
 To run one prompt from a script without an interactive UI:
 
@@ -292,9 +284,10 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 
 ### Interface, models & tools
 
-- **Terminal UI and headless mode.** Work interactively in the terminal with slash commands (see [Interactive session](#interactive-session)), or script runs with `momonga -p` (`--output-format text|json|stream-json`).
-- **Browser Web UI.** Start directly with `momonga --webui` or hand off a live session with `/webui` (`--lan` adds a QR code for phones and tablets); see [Browser Web UI](#browser-web-ui).
-- **Terminal pane.** `/terminal` opens a real `$SHELL` in the lower half of the fullscreen UI (`ctrl+x t` switches focus; `/terminal close` ends it); see [Terminal pane](#terminal-pane).
+- **Native Desktop App.** Launch `MomongaCode.app` or `momonga --desktop` for the lightweight native WebView shell (macOS `WKWebView`, Linux `GTK3+WebKitGTK`, Windows `Win32+WebView2` with browser fallback—no Electron) with automatic daemon management, folder switching, and tray presence only while bots run.
+- **MomongaBot.** Run multiple named autonomous bots in isolated git worktrees with scheduled (`cron` / `every` / `at`) or event-driven (`file_watch` / `git_watch` / loopback `webhook`) routines, Auto-Review, Approval Cards, daily budgets, `/bot`, and `BotManage`.
+- **MomongaFactory.** Operate the 2.5D isometric dual-lane software factory floor (`Build` worktrees verified by CodeGraph Oracles + `Improve` self-improving rule forge + one-click `Release N` QA gate) via the Desktop App, `/factory`, or `FactoryManage`.
+- **Terminal UI, Web UI & headless mode.** Work in the terminal UI (`momonga`, `/terminal` shell pane via `ctrl+x t`), open the browser Web UI (`momonga --webui --lan` or `/webui`), or script runs with `momonga -p` (`--output-format text|json|stream-json`).
 - **Local and hosted models.** Connect Ollama, LM Studio, Phollama, Apple's `fm`, or hosted APIs and subscriptions via `/login` and `/model`, configure `models.fallback`, and probe capabilities with `/gateway probe <model>`.
 - **Small-window and CodeGraph efficiency.** Keep `Read`, `Edit`, `Write`, `Glob`, `Grep`, and `Bash` available even in `4096`-token windows while optional tools defer behind `LoadTools`; map L0 skeletons with `/context graph` (`CodeGraph`), inspect cache diffs with `/inspect` (`Ctrl+X i`), and escalate hard questions with `/advisor`.
 - **Built-in tools.** Use tools via natural language in any session (or see [the reference](reference.md) for the full schema list):
@@ -302,8 +295,8 @@ The first time you open an interactive session in a folder, MomongaCode asks whe
 | Group | Built-in tools |
 | --- | --- |
 | Editing & search | `Read`, `Write`, `Edit`, `Glob`, `Grep`, `LSP`, `CodeGraph`, `Bash`, `BashOutput`, `KillBash`, `PowerShell` (Windows), `WebFetch`, `WebSearch` |
-| Verification & diagnostics | `PolicyVerify`, `SandboxCheck`, `OracleCheck`, `AdvisorConsult`, `TraceAttest`, `TraceInspect`, `SkillEvolve`, `SkillInspect`, `CostInspect`, `MemoryVerify`, `McpInspect`, `SettingsManage` |
-| Memory, workflow & sessions | `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `UpdatePlan`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `ListSessions`, `SendMessage`, `SessionFork`, `WorktreeManage`, `Agent` (`general-purpose`), `LoadTools`, `activate_skill`, `JobWatch`, `ReadOutput` |
+| Verification & diagnostics | `PolicyVerify`, `SandboxCheck`, `OracleCheck`, `AppProof`, `AdvisorConsult`, `TraceAttest`, `TraceInspect`, `SkillEvolve`, `SkillInspect`, `CostInspect`, `MemoryVerify`, `McpInspect`, `SettingsManage` |
+| Memory, workflow & sessions | `MemorySave`, `MemorySearch`, `HistorySearch`, `HistoryRead`, `RulePropose`, `UpdatePlan`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode`, `ListSessions`, `SendMessage`, `SessionFork`, `WorktreeManage`, `BotManage`, `FactoryManage`, `Agent` (`general-purpose`), `LoadTools`, `activate_skill`, `JobWatch`, `ReadOutput` |
 | Desktop & Git | `ComputerObserve`, `ComputerAct`, `ComputerVerify`, `GitStage`, `GitCommit`, `GitPush` (and related PR/issue tools) |
 
 - **Output styles and bounded polish.** Switch reply density with `/style [standard|concise|explanatory] [--session] | reset`, or revise technical answers and docs with `/polish [<file>] [--audience <reader>]`.

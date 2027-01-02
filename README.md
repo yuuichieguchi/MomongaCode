@@ -9,16 +9,16 @@ MomongaCode is an open-source coding agent built to stop **false-done edits** on
 macOS and Linux:
 
 ```sh
-curl -fsSL https://momongacode.com/install.sh | bash
+curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash
 ```
 
 Windows, in PowerShell:
 
 ```powershell
-irm https://momongacode.com/install.ps1 | iex
+$env:MOMONGA_INSTALL_DESKTOP='1'; irm https://momongacode.com/install.ps1 | iex
 ```
 
-To also download the native Desktop App package (macOS `.dmg`, Linux `.AppImage`, Windows NSIS `.exe`) during installation, set `MOMONGA_INSTALL_DESKTOP=1` (`curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash` on macOS/Linux, or `$env:MOMONGA_INSTALL_DESKTOP='1'; irm https://momongacode.com/install.ps1 | iex` in PowerShell). Both installers verify release checksums against an embedded Ed25519 public key before installing. Prebuilt binaries are also available on [GitHub Releases](https://github.com/yuuichieguchi/MomongaCode/releases); see [CONTRIBUTING.md](CONTRIBUTING.md) to build from source (`npm run desktop:build`).
+Drop `MOMONGA_INSTALL_DESKTOP=1` to install the CLI only (`curl -fsSL https://momongacode.com/install.sh | bash` on macOS/Linux, or `irm https://momongacode.com/install.ps1 | iex` in PowerShell). Both installers verify release checksums against an embedded Ed25519 public key before installing. Prebuilt binaries are also available on [GitHub Releases](https://github.com/yuuichieguchi/MomongaCode/releases); see [CONTRIBUTING.md](CONTRIBUTING.md) to build from source (`npm run desktop:build`).
 
 ## Quickstart
 

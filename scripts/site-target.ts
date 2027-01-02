@@ -9,8 +9,8 @@ export const SITE_OUTPUT = 'dist/site';
 export type Installer = { file: string; source: string; tab: string; language: string; command: string };
 
 export const INSTALLERS: readonly Installer[] = [
-  { file: 'install.sh', source: 'scripts/install.sh', tab: 'macOS and Linux', language: 'sh', command: `curl -fsSL ${SITE_ORIGIN}/install.sh | bash` },
-  { file: 'install.ps1', source: 'scripts/install.ps1', tab: 'Windows, in PowerShell', language: 'powershell', command: `irm ${SITE_ORIGIN}/install.ps1 | iex` },
+  { file: 'install.sh', source: 'scripts/install.sh', tab: 'macOS and Linux', language: 'sh', command: `curl -fsSL ${SITE_ORIGIN}/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash` },
+  { file: 'install.ps1', source: 'scripts/install.ps1', tab: 'Windows, in PowerShell', language: 'powershell', command: `$env:MOMONGA_INSTALL_DESKTOP='1'; irm ${SITE_ORIGIN}/install.ps1 | iex` },
 ];
 
 export const INSTALLER_CONTENT_TYPE = 'text/plain; charset=utf-8';

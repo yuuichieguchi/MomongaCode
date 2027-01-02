@@ -384,8 +384,8 @@ describe('the website', () => {
     expect(SITE_ORIGIN).toBe('https://momongacode.com');
     expect(SITE_BRANCH).toBe('site');
     expect(INSTALLERS.map((installer) => [installer.file, installer.source, installer.tab, installer.language, installer.command])).toEqual([
-      ['install.sh', 'scripts/install.sh', 'macOS and Linux', 'sh', 'curl -fsSL https://momongacode.com/install.sh | bash'],
-      ['install.ps1', 'scripts/install.ps1', 'Windows, in PowerShell', 'powershell', 'irm https://momongacode.com/install.ps1 | iex'],
+      ['install.sh', 'scripts/install.sh', 'macOS and Linux', 'sh', 'curl -fsSL https://momongacode.com/install.sh | MOMONGA_INSTALL_DESKTOP=1 bash'],
+      ['install.ps1', 'scripts/install.ps1', 'Windows, in PowerShell', 'powershell', "$env:MOMONGA_INSTALL_DESKTOP='1'; irm https://momongacode.com/install.ps1 | iex"],
     ]);
   });
 
@@ -817,6 +817,7 @@ describe('the website', () => {
     const html = text('index.html');
     const areaCards = readmeAreaCards();
     expect(areaCards.length).toBeGreaterThan(0);
+    expect(areaCards.length).toBeLessThanOrEqual(6);
     const cards = cardsOf(html).filter((card) => card.href.startsWith('/docs/why-momongacode'));
     expect(cards).toEqual(areaCards.map((card) => ({ href: `/docs/why-momongacode#${card.anchor}`, heading: true, title: card.title, text: card.text })));
     for (const card of cards) expect(resolves('index.html', card.href), card.href).toBe(true);
